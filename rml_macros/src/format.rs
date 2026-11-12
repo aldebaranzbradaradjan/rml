@@ -12,17 +12,15 @@ pub fn collect_children<'a>(
     id: &'a str,
     out: &mut Vec<&'a str>,
 ) {
-    // find the node and its children
-    let children = node_hierarchy
+    let Some(children) = node_hierarchy
         .iter()
         .find(|(curr_id, _)| curr_id == id)
         .map(|(_, v)| v)
-        .unwrap();
+    else { return };
 
-    // iterate over the childrens
     for child in children {
         out.push(child.as_str());
-        collect_children(node_hierarchy, child, out); // recurse
+        collect_children(node_hierarchy, child, out);
     }
 }
 
@@ -173,7 +171,9 @@ pub fn transform_dollar_syntax(
                     .collect::<Vec<_>>()
                     .join("\n")
             })
-            .unwrap();
+            .unwrap_or_else(|| {
+                panic!("Node '{}' not found in hierarchy for children assignment", node_id)
+            });
 
         code
     }).to_string();
@@ -214,7 +214,9 @@ pub fn transform_dollar_syntax(
                     .collect::<Vec<_>>()
                     .join("\n")
             })
-            .unwrap();
+            .unwrap_or_else(|| {
+                panic!("Node '{}' not found in hierarchy for children value read", node_id)
+            });
 
         code
     }).to_string();
@@ -229,7 +231,6 @@ pub fn transform_dollar_syntax(
         let node_id = &caps[1];
         let index   = &caps[2];
         let property = &caps[3];
-
 
         let code = node_hierarchy_map
             .iter()
@@ -251,17 +252,15 @@ pub fn transform_dollar_syntax(
                     parts.push(cond);
                 }
 
-                // cas final : else { $.last_child.prop }
                 if let Some(last_child) = v.last() {
                     parts.push(format!("else {{ $.{last_child}.{property} }}"));
                 }
 
                 format!("{{ {} }}", parts.join(" "))
-
             })
-            .unwrap();
-
-            println!("code: {}", code);
+            .unwrap_or_else(|| {
+                panic!("Node '{}' not found in hierarchy for children indexed read", node_id)
+            });
 
         code
     }).to_string();

@@ -437,7 +437,7 @@ impl RmlEngine {
                             }
                         }
 
-                        true;
+                        return true;
                     }
                 }
             }

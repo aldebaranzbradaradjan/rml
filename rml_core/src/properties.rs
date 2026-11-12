@@ -90,20 +90,20 @@ impl From<Color> for AbstractValue {
 
 impl std::fmt::Display for AbstractValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.to_string())
+        match self {
+            AbstractValue::Bool(b) => write!(f, "{}", b),
+            AbstractValue::String(s) => write!(f, "{}", s),
+            AbstractValue::Number(n) => write!(f, "{}", n),
+            AbstractValue::Color(c) => write!(f, "rgba({}, {}, {}, {})", c.r, c.g, c.b, c.a),
+            AbstractValue::Array(arr) => write!(f, "{:?}", arr),
+            AbstractValue::Null => write!(f, "null"),
+        }
     }
 }
 
 impl AbstractValue {
     pub fn to_string(&self) -> String {
-        match self {
-            AbstractValue::Bool(b) => b.to_string(),
-            AbstractValue::String(s) => s.clone(),
-            AbstractValue::Number(n) => n.to_string(),
-            AbstractValue::Color(c) => format!("rgba({}, {}, {}, {})", c.r, c.g, c.b, c.a),
-            AbstractValue::Array(arr) => format!("{:?}", arr),
-            AbstractValue::Null => "null".to_string(),
-        }
+        format!("{}", self)
     }
 
     pub fn to_number(&self) -> Option<f32> {

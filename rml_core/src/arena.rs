@@ -1,6 +1,5 @@
 
 use std::collections::{HashMap};
-use macroquad::color::Color;
 use proc_macro2::TokenStream;
 use quote::{quote, ToTokens};
 
@@ -101,9 +100,8 @@ impl ToTokens for AbstractValue {
             AbstractValue::String(s) => quote! { AbstractValue::String(#s.to_string()) },
             AbstractValue::Number(n) => quote! { AbstractValue::Number(#n) },
             AbstractValue::Color(c) => {
-                let tokenized = quote! { Color::new(#self.r, #self.g, #self.b, #self.a) };
-                tokenized.to_tokens(tokens);
-                quote! { #tokenized }
+                let (r, g, b, a) = (c.r, c.g, c.b, c.a);
+                quote! { Color::new(#r, #g, #b, #a) }
             },
             AbstractValue::Array(arr) => {
                 let items = arr.iter().map(|item| quote! { #item });
@@ -231,14 +229,35 @@ impl ArenaTree {
         // remove node from children of parent
         if let Some(parent_id) = parent_node {
             if let Some(parent) = self.nodes.get_mut(parent_id) {
-                parent.children.remove(&node_id);
+                parent.children.shift_remove(&node_id);
             }
         }
-        // remove children
-        for &child_id in &children {
+        // remove children recursively (collect ids first to avoid borrow issues)
+        let children_vec: Vec<NodeId> = children.into_iter().collect();
+        for child_id in children_vec {
             self.remove_node(child_id);
         }
-        self.id_to_node_id.remove(&id);
-        self.nodes.remove(node_id);
+        // After recursive removals the node may have shifted; look it up again by string id
+        if let Some(&current_node_id) = self.id_to_node_id.get(&id) {
+            self.id_to_node_id.remove(&id);
+            self.nodes.remove(current_node_id);
+            // Update all NodeId references in id_to_node_id that shifted after the removal
+            for v in self.id_to_node_id.values_mut() {
+                if *v > current_node_id {
+                    *v -= 1;
+                }
+            }
+            // Update parent/children references that may have shifted
+            for node in &mut self.nodes {
+                if let Some(ref mut p) = node.parent {
+                    if *p > current_node_id {
+                        *p -= 1;
+                    }
+                }
+                node.children = node.children.iter().map(|&c| {
+                    if c > current_node_id { c - 1 } else { c }
+                }).collect();
+            }
+        }
     }
 }

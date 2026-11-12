@@ -5,7 +5,6 @@ use rml_core::prelude::{warn, RED};
 use syn::parse::{Parse, ParseBuffer, ParseStream};
 use syn::{Ident, Lit, Token, Expr, ExprPath, Member, LitStr};
 use rml_core::{AbstractValue, ItemTypeEnum};
-use uuid::fmt::Simple;
 use std::collections::HashMap;
 use std::fs;
 use regex::Regex;
@@ -713,6 +712,7 @@ impl RmlNode {
                     value
                 }
                 // it's an initializer
+                // todo add bindings for ready event
                 else if k_string.starts_with("on_ready") {
                     let value = match v {
                         Value::Block(oblock) => {
