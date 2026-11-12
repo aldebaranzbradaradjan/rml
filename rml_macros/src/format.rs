@@ -81,6 +81,12 @@ fn try_dollar(
     let prop = as_ident(t.get(i + 4)?)?;
 
     // --- special built-in virtual properties ---
+    // Skip when node_id is empty (unresolved $.this / $.parent in the global pre-pass);
+    // they'll be handled later by the per-node transform with the actual ids.
+    if node_id.is_empty() {
+        return None;
+    }
+
     if prop == "children_count" {
         let ts = quote! { engine.get_children_count_by_id(#node_id) };
         return Some((ts, 5));
