@@ -58,11 +58,15 @@ impl PropertyKey {
 }
 
 
+/// A property value: literal, identifier, or raw block tokens (may contain `$.` sugar).
 #[derive(Clone)]
 pub enum Value {
     Lit(Lit),
     Ident(Ident),
-    Block(syn::Block),
+    /// Raw token content of a `{ ... }` block, **without** the outer braces.
+    /// Stored as-is so that `$.node.prop` expressions (which are not valid Rust)
+    /// can be parsed without errors, then transformed during code generation.
+    Block(proc_macro2::TokenStream),
 }
 
 impl Debug for Value {
@@ -70,7 +74,7 @@ impl Debug for Value {
         match self {
             Value::Lit(_lit) => write!(f, "Lit()"),
             Value::Ident(ident) => write!(f, "Ident({})", ident),
-            Value::Block(_block) => write!(f, "Block()"),
+            Value::Block(ts) => write!(f, "Block({})", ts),
         }
     }
 }
@@ -111,7 +115,7 @@ pub fn value_to_abstract_value(value: &Value) -> AbstractValue {
             _ => AbstractValue::Null,
         },
         Value::Ident(ident) => AbstractValue::String(ident.to_string()),
-        Value::Block(_block) => AbstractValue::Null,
+        Value::Block(_ts) => AbstractValue::Null,
     }
 }
 
@@ -120,7 +124,7 @@ impl ToString for Value {
         match self {
             Value::Lit(literal) => lit_to_string(literal).unwrap_or_default(),
             Value::Ident(ident) => ident.to_string(),
-            Value::Block(_) => "<block>".to_string(),
+            Value::Block(ts) => ts.to_string(),
         }
     }
 }

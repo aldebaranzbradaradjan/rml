@@ -24,31 +24,22 @@ pub fn rml(input: TokenStream) -> TokenStream {
         Err(_e) => RmlParser::empty(),
     };
 
-    println!("Res : {:#?}", res);
-
-    // now we need equivalent process to parsed_node.generate_with_components(&components);
-    // but only to develop children components, and be sure to use a deterministic way to rename items (a global counter should do the tricks)
-    // after that we could be able to map a list of property name with theirs types
     let (mut parsed_node, components) = (res.root_node, res.components);
     let (properties_mapping, node_hierarchy) = parsed_node.pre_generate_with_components_and_counter(&components, &mut 0);
 
-    println!("Res : {:#?}", properties_mapping);
-    println!("Res : {:#?}", node_hierarchy);
+    // Pre-transform explicit $.node.prop references in the whole input so that
+    // `fn` bodies (which must be valid Rust) are parseable.  We use "" for
+    // this_id / parent_id so that $.this.* and $.parent.* are left untouched
+    // here and resolved later per-node during code generation.
+    let input_ts2: proc_macro2::TokenStream = input.clone().into();
+    let transformed_input_ts = format::transform_dollar_tokens(
+        input_ts2, "", "", &properties_mapping, &node_hierarchy,
+    );
+    let transformed_input: TokenStream = transformed_input_ts.into();
 
-    // println!("Res : {:#?}", properties_mapping);
-    // we have the struct of the application, and can infer property type, and use it in transform_dollar_syntax
-
-    // transform the input to replace $ syntax before parsing
-    let input_string = input.to_string();
-    let input_string = transform_dollar_syntax(&input_string, &properties_mapping, &node_hierarchy);
-
-    //println!("Transformed input: {}", input_string);
-
-    // Parse the transformed input
-    let transformed_input: TokenStream = input_string.parse().unwrap();
     let res = syn::parse::Parser::parse(
-        |transformed_input: ParseStream| {
-            RmlParser::parse_with_path(transformed_input, "".to_string(), false)
+        |input: ParseStream| {
+            RmlParser::parse_with_path(input, "".to_string(), false)
         },
         transformed_input.clone(),
     )
