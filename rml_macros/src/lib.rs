@@ -1,6 +1,7 @@
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse::ParseStream;
+use syn::{parse_macro_input, DeriveInput, Data, Fields};
 
 mod structs;
 use structs::*;
@@ -107,4 +108,57 @@ pub fn rml(input: TokenStream) -> TokenStream {
     // };
 
     TokenStream::from(result)
+}
+
+/// Derive `RmlModelItem` for a struct whose field names match RML property names.
+///
+/// Supported field types: `String`, `bool`, `f32`, `f64`, `i32`, `u32`, `i64`, `u64`,
+/// `usize`, `isize`, `Color`.
+/// Other types fall back to a `format!("{:?}")` string representation.
+#[proc_macro_derive(RmlModelItem)]
+pub fn derive_rml_model_item(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    let name = &input.ident;
+
+    let named_fields = match &input.data {
+        Data::Struct(s) => match &s.fields {
+            Fields::Named(f) => &f.named,
+            _ => panic!("RmlModelItem only supports structs with named fields"),
+        },
+        _ => panic!("RmlModelItem only supports structs"),
+    };
+
+    let writes: Vec<_> = named_fields.iter().map(|f| {
+        let field = f.ident.as_ref().unwrap();
+        let prop_name = field.to_string();
+
+        let type_name = match &f.ty {
+            syn::Type::Path(tp) => tp.path.segments.last()
+                .map(|s| s.ident.to_string())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+
+        let value = match type_name.as_str() {
+            "String" => quote! { rml_core::AbstractValue::String(self.#field.clone()) },
+            "bool"   => quote! { rml_core::AbstractValue::Bool(self.#field) },
+            "f32"    => quote! { rml_core::AbstractValue::Number(self.#field) },
+            "f64" | "i32" | "u32" | "i64" | "u64" | "usize" | "isize" =>
+                quote! { rml_core::AbstractValue::Number(self.#field as f32) },
+            "Color"  => quote! { rml_core::AbstractValue::Color(self.#field) },
+            _ => quote! { rml_core::AbstractValue::String(format!("{:?}", self.#field)) },
+        };
+
+        quote! {
+            engine.set_property_of_node(node_id, #prop_name, #value);
+        }
+    }).collect();
+
+    TokenStream::from(quote! {
+        impl rml_core::RmlModelItem for #name {
+            fn write_to_engine(&self, engine: &mut rml_core::RmlEngine, node_id: &str) {
+                #(#writes)*
+            }
+        }
+    })
 }

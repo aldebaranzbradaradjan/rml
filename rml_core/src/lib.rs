@@ -3,11 +3,13 @@ pub mod properties;
 pub mod arena;
 pub mod draw;
 pub mod events;
+pub mod model;
 
 use arena::ArenaNodeId;
 pub use arena::{ArenaNode, ArenaTree, NodeId, PropertyMap, PropertyName, ItemTypeEnum};
 pub use properties::{AbstractValue, Property};
 pub use events::{SystemEvent, EventType, EventManager};
+pub use model::{RmlModel, RmlModelItem};
 
 use std::{collections::{HashMap}, sync::{Arc}};
 use macroquad::{color::Color};
@@ -951,6 +953,8 @@ pub mod prelude {
         get_key_event,
         SystemEvent,
         NodeId,
+        RmlModel,
+        RmlModelItem,
         get_mouse_event_pos,
         get_mouse_wheel_delta_x,
         get_mouse_wheel_delta_y,
