@@ -1,6 +1,5 @@
 use rml_core::prelude::*;
 use rml_macros::rml;
-use std::sync::Arc;
 
 fn window_conf() -> Conf {
     Conf {

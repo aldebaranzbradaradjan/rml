@@ -128,7 +128,7 @@ pub fn derive_rml_model_item(input: TokenStream) -> TokenStream {
         _ => panic!("RmlModelItem only supports structs"),
     };
 
-    let writes: Vec<_> = named_fields.iter().map(|f| {
+    let (writes, reads): (Vec<_>, Vec<_>) = named_fields.iter().map(|f| {
         let field = f.ident.as_ref().unwrap();
         let prop_name = field.to_string();
 
@@ -139,7 +139,7 @@ pub fn derive_rml_model_item(input: TokenStream) -> TokenStream {
             _ => String::new(),
         };
 
-        let value = match type_name.as_str() {
+        let write_value = match type_name.as_str() {
             "String" => quote! { rml_core::AbstractValue::String(self.#field.clone()) },
             "bool"   => quote! { rml_core::AbstractValue::Bool(self.#field) },
             "f32"    => quote! { rml_core::AbstractValue::Number(self.#field) },
@@ -149,15 +149,64 @@ pub fn derive_rml_model_item(input: TokenStream) -> TokenStream {
             _ => quote! { rml_core::AbstractValue::String(format!("{:?}", self.#field)) },
         };
 
-        quote! {
-            engine.set_property_of_node(node_id, #prop_name, #value);
-        }
-    }).collect();
+        let field_ty = &f.ty;
+        let read_value = match type_name.as_str() {
+            "String" => quote! {
+                #field: engine.get_string_property_of_node(node_id, #prop_name, String::new()),
+            },
+            "bool" => quote! {
+                #field: engine.get_bool_property_of_node(node_id, #prop_name, false),
+            },
+            "f32" => quote! {
+                #field: engine.get_number_property_of_node(node_id, #prop_name, 0.0),
+            },
+            "f64" => quote! {
+                #field: engine.get_number_property_of_node(node_id, #prop_name, 0.0) as f64,
+            },
+            "i32" => quote! {
+                #field: engine.get_number_property_of_node(node_id, #prop_name, 0.0) as i32,
+            },
+            "u32" => quote! {
+                #field: engine.get_number_property_of_node(node_id, #prop_name, 0.0) as u32,
+            },
+            "i64" => quote! {
+                #field: engine.get_number_property_of_node(node_id, #prop_name, 0.0) as i64,
+            },
+            "u64" => quote! {
+                #field: engine.get_number_property_of_node(node_id, #prop_name, 0.0) as u64,
+            },
+            "usize" => quote! {
+                #field: engine.get_number_property_of_node(node_id, #prop_name, 0.0) as usize,
+            },
+            "isize" => quote! {
+                #field: engine.get_number_property_of_node(node_id, #prop_name, 0.0) as isize,
+            },
+            "Color" => quote! {
+                #field: engine.get_color_property_of_node(
+                    node_id, #prop_name,
+                    macroquad::color::Color::from_rgba(0, 0, 0, 0)
+                ),
+            },
+            _ => quote! {
+                #field: <#field_ty as Default>::default(),
+            },
+        };
+
+        (
+            quote! { engine.set_property_of_node(node_id, #prop_name, #write_value); },
+            read_value,
+        )
+    }).unzip();
 
     TokenStream::from(quote! {
         impl rml_core::RmlModelItem for #name {
             fn write_to_engine(&self, engine: &mut rml_core::RmlEngine, node_id: &str) {
                 #(#writes)*
+            }
+            fn read_from_engine(engine: &rml_core::RmlEngine, node_id: &str) -> Self {
+                Self {
+                    #(#reads)*
+                }
             }
         }
     })

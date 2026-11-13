@@ -453,14 +453,14 @@ impl RmlEngine {
         self.arena.id_to_node_id.get(id).copied()
     }
 
-    /// Register an `Arc<Mutex<RmlModel<T>>>` with the engine under `repeater_id`.
+    /// Register a `RmlModel<T>` with the engine under `repeater_id`.
     /// After this, `engine.model_remove(repeater_id, key)` will delete the
-    /// Repeater node AND keep the model's items in sync.
+    /// Repeater node AND keep the model's key list in sync.
     /// Call from an `on_ready` block where the generated delete fn is in scope.
     pub fn attach_model<T: RmlModelItem>(
         &mut self,
         repeater_id: &str,
-        model: std::sync::Arc<std::sync::Mutex<RmlModel<T>>>,
+        model: RmlModel<T>,
         delete_fn: fn(&mut RmlEngine, u32),
     ) {
         self.models.insert(

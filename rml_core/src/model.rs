@@ -1,42 +1,72 @@
 use crate::RmlEngine;
 use std::sync::{Arc, Mutex};
+use std::marker::PhantomData;
 
-/// Implemented by types that can write their fields as RML node properties.
-/// Use `#[derive(RmlModelItem)]` from rml_macros when field names match property names.
+// ---------------------------------------------------------------------------
+// Trait
+// ---------------------------------------------------------------------------
+
+/// A type whose fields map 1-to-1 with RML node properties.
+/// Use `#[derive(RmlModelItem)]` from rml_macros — it generates both
+/// `write_to_engine` (push/update) and `read_from_engine` (get/iter).
 pub trait RmlModelItem: Send + Sync + 'static {
     fn write_to_engine(&self, engine: &mut RmlEngine, node_id: &str);
+    fn read_from_engine(engine: &RmlEngine, node_id: &str) -> Self;
 }
 
 // ---------------------------------------------------------------------------
-// RmlModel<T>
+// Inner state (behind Arc<Mutex<>>)
 // ---------------------------------------------------------------------------
 
-/// A list model that is the source of truth for a Repeater.
+struct RmlModelInner<T: RmlModelItem> {
+    keys: Vec<u32>,
+    next_key: u32,
+    template_id: String,
+    create_fn: Option<fn(&mut RmlEngine, u32) -> u32>,
+    delete_fn: Option<fn(&mut RmlEngine, u32)>,
+    _phantom: PhantomData<T>,
+}
+
+impl<T: RmlModelItem> RmlModelInner<T> {
+    // Remove a key without touching the engine (used by engine.model_remove).
+    fn remove_key(&mut self, key: u32) {
+        self.keys.retain(|k| *k != key);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/// A list model that drives a Repeater, with the engine as the live data store.
 ///
-/// Mutations (`push`, `remove`, `update`) immediately create or delete the
-/// corresponding Repeater nodes in the engine — no explicit sync step.
+/// `RmlModel<T>` is a cheap-to-clone handle (Arc-backed). Share clones freely
+/// with closures — there is no need for `Arc<Mutex<RmlModel<T>>>` on the user side.
 ///
-/// # Setup
-/// Because `{repeater}_create_item` / `{repeater}_delete_item` are generated
-/// inside the `rml!` block, register them via `set_fns` from an `on_ready`
-/// block (which is inlined at engine-init time, so the generated fns are in
-/// scope):
+/// # Design
+/// Items are NOT stored in the model — the engine node properties are the
+/// source of truth. `get` and `iter` always read fresh data via
+/// `T::read_from_engine`. This means UI changes (like toggling `done` via
+/// `$.todo_row.done = !$.todo_row.done`) are automatically visible through
+/// the model without any sync step.
 ///
+/// # Setup (in `on_ready`)
 /// ```ignore
 /// on_ready: {
-///     todos.lock().unwrap().set_fns(todos_create_item, todos_delete_item);
+///     // set_fns while the generated helpers are in scope
+///     todos.set_fns(todos_create_item, todos_delete_item);
+///     // attach so engine.model_remove keeps keys in sync
 ///     engine.attach_model("todos", todos.clone(), todos_delete_item);
 /// }
 /// ```
-///
-/// `attach_model` lets the engine keep the model in sync when a deletion is
-/// triggered from inside a template callback (`engine.model_remove("todos", key)`).
 pub struct RmlModel<T: RmlModelItem> {
-    items: Vec<(u32, T)>,
-    next_key: u32,
-    pub(crate) template_id: String,
-    create_fn: Option<fn(&mut RmlEngine, u32) -> u32>,
-    delete_fn: Option<fn(&mut RmlEngine, u32)>,
+    inner: Arc<Mutex<RmlModelInner<T>>>,
+}
+
+impl<T: RmlModelItem> Clone for RmlModel<T> {
+    fn clone(&self) -> Self {
+        Self { inner: Arc::clone(&self.inner) }
+    }
 }
 
 impl<T: RmlModelItem> RmlModel<T> {
@@ -44,82 +74,100 @@ impl<T: RmlModelItem> RmlModel<T> {
     /// (e.g. `"todo_row"` for nodes `"todo_row_0"`, `"todo_row_1"`, …).
     pub fn new(template_id: impl Into<String>) -> Self {
         Self {
-            items: Vec::new(),
-            next_key: 0,
-            template_id: template_id.into(),
-            create_fn: None,
-            delete_fn: None,
+            inner: Arc::new(Mutex::new(RmlModelInner {
+                keys: Vec::new(),
+                next_key: 0,
+                template_id: template_id.into(),
+                create_fn: None,
+                delete_fn: None,
+                _phantom: PhantomData,
+            })),
         }
     }
 
-    /// Register the Repeater's generated create/delete functions.
-    /// Call from an `on_ready` block where those functions are in scope.
+    /// Register the generated create/delete helpers.
+    /// Call from `on_ready` where those functions are in scope.
     pub fn set_fns(
-        &mut self,
+        &self,
         create_fn: fn(&mut RmlEngine, u32) -> u32,
         delete_fn: fn(&mut RmlEngine, u32),
     ) {
-        self.create_fn = Some(create_fn);
-        self.delete_fn = Some(delete_fn);
+        let mut g = self.inner.lock().unwrap();
+        g.create_fn = Some(create_fn);
+        g.delete_fn = Some(delete_fn);
     }
 
-    /// Append an item and immediately create the corresponding Repeater node.
-    /// Returns the stable key (== `$.node.index` inside the template).
-    pub fn push(&mut self, engine: &mut RmlEngine, item: T) -> u32 {
-        let key = self.next_key;
-        self.next_key += 1;
-        self.items.push((key, item));
-        let create_fn = self.create_fn.expect("RmlModel: call set_fns before push");
+    /// Add an item. Creates the Repeater node immediately.
+    /// Returns the stable key (== `$.node.index` in the template).
+    pub fn push(&self, engine: &mut RmlEngine, item: T) -> u32 {
+        let (key, create_fn, node_id) = {
+            let mut g = self.inner.lock().unwrap();
+            let key = g.next_key;
+            g.next_key += 1;
+            g.keys.push(key);
+            let create_fn = g.create_fn.expect("RmlModel: call set_fns before push");
+            let node_id = format!("{}_{}", g.template_id, key);
+            (key, create_fn, node_id)
+        };
         create_fn(engine, key);
-        if let Some((_, item)) = self.items.last() {
-            let node_id = format!("{}_{}", self.template_id, key);
-            item.write_to_engine(engine, &node_id);
-        }
+        item.write_to_engine(engine, &node_id);
         key
     }
 
-    /// Remove an item and immediately delete the corresponding Repeater node.
-    pub fn remove(&mut self, engine: &mut RmlEngine, key: u32) {
-        if let Some(pos) = self.items.iter().position(|(k, _)| *k == key) {
-            self.items.remove(pos);
-            let delete_fn = self.delete_fn.expect("RmlModel: call set_fns before remove");
-            delete_fn(engine, key);
-        }
+    /// Remove an item by key. Deletes the Repeater node immediately.
+    pub fn remove(&self, engine: &mut RmlEngine, key: u32) {
+        let (found, delete_fn) = {
+            let mut g = self.inner.lock().unwrap();
+            let found = g.keys.contains(&key);
+            if found { g.remove_key(key); }
+            (found, g.delete_fn.expect("RmlModel: call set_fns before remove"))
+        };
+        if found { delete_fn(engine, key); }
     }
 
-    /// Replace an item and re-write its properties in the engine immediately.
-    pub fn update(&mut self, engine: &mut RmlEngine, key: u32, item: T) {
-        if let Some((_, existing)) = self.items.iter_mut().find(|(k, _)| *k == key) {
-            *existing = item;
-            let node_id = format!("{}_{}", self.template_id, key);
-            if let Some((_, item)) = self.items.iter().find(|(k, _)| *k == key) {
-                item.write_to_engine(engine, &node_id);
-            }
-        }
+    /// Replace an item's data and re-write its properties immediately.
+    pub fn update(&self, engine: &mut RmlEngine, key: u32, item: T) {
+        let (found, node_id) = {
+            let g = self.inner.lock().unwrap();
+            (g.keys.contains(&key), format!("{}_{}", g.template_id, key))
+        };
+        if found { item.write_to_engine(engine, &node_id); }
     }
 
-    pub fn get(&self, key: u32) -> Option<&T> {
-        self.items.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+    /// Read one item's current state from the engine.
+    /// Always fresh — reflects any UI changes made via `$.node.prop = ...`.
+    pub fn get(&self, engine: &RmlEngine, key: u32) -> Option<T> {
+        let (found, node_id) = {
+            let g = self.inner.lock().unwrap();
+            (g.keys.contains(&key), format!("{}_{}", g.template_id, key))
+        };
+        if found { Some(T::read_from_engine(engine, &node_id)) } else { None }
     }
 
-    pub fn get_mut(&mut self, key: u32) -> Option<&mut T> {
-        self.items.iter_mut().find(|(k, _)| *k == key).map(|(_, v)| v)
+    /// Iterate all items, reading fresh state from the engine.
+    pub fn iter(&self, engine: &RmlEngine) -> Vec<(u32, T)> {
+        let (keys, template_id) = {
+            let g = self.inner.lock().unwrap();
+            (g.keys.clone(), g.template_id.clone())
+        };
+        keys.into_iter()
+            .map(|key| {
+                let node_id = format!("{}_{}", template_id, key);
+                (key, T::read_from_engine(engine, &node_id))
+            })
+            .collect()
     }
 
-    pub fn len(&self) -> usize { self.items.len() }
-
-    pub fn is_empty(&self) -> bool { self.items.is_empty() }
-
-    pub fn iter(&self) -> impl Iterator<Item = (u32, &T)> {
-        self.items.iter().map(|(k, v)| (*k, v))
+    pub fn keys(&self) -> Vec<u32> {
+        self.inner.lock().unwrap().keys.clone()
     }
 
-    // Called by engine.model_remove — removes from items without touching the engine
-    // (the engine deletion is handled by the caller).
-    pub(crate) fn erased_remove(&mut self, key: u32) {
-        if let Some(pos) = self.items.iter().position(|(k, _)| *k == key) {
-            self.items.remove(pos);
-        }
+    pub fn len(&self) -> usize {
+        self.inner.lock().unwrap().keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.inner.lock().unwrap().keys.is_empty()
     }
 }
 
@@ -127,24 +175,21 @@ impl<T: RmlModelItem> RmlModel<T> {
 // Engine-side attachment (type-erased)
 // ---------------------------------------------------------------------------
 
-/// Stored inside RmlEngine for each attached model.
-/// Holds a type-erased callback that removes an item from the model's Vec,
-/// and the generated delete function pointer for engine-side node deletion.
 pub(crate) struct AttachedModelRef {
-    /// Removes the item from the model's items Vec (no engine call).
+    /// Remove a key from the model (no engine call) — used by engine.model_remove.
     pub erased_remove: Box<dyn Fn(u32) + Send + Sync>,
-    /// Deletes the Repeater node from the engine.
+    /// Delete the Repeater node from the engine.
     pub delete_fn: fn(&mut RmlEngine, u32),
 }
 
 impl AttachedModelRef {
     pub fn new<T: RmlModelItem>(
-        model: Arc<Mutex<RmlModel<T>>>,
+        model: RmlModel<T>,
         delete_fn: fn(&mut RmlEngine, u32),
     ) -> Self {
         Self {
             erased_remove: Box::new(move |key| {
-                model.lock().unwrap().erased_remove(key);
+                model.inner.lock().unwrap().remove_key(key);
             }),
             delete_fn,
         }

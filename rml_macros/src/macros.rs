@@ -681,7 +681,7 @@ impl RmlNode {
             let repeater_create_function = quote! {
                 fn #repeater_create_function_name(engine: &mut RmlEngine, index: u32) -> u32 {
                     let s = format!("{}", index);
-                    let new_id: Arc<str> = Arc::from(s);
+                    let new_id: ::std::sync::Arc<str> = ::std::sync::Arc::from(s);
                     #id_bindings_ts
 
                     let repeater_node = engine.get_node_id(#id).unwrap();
