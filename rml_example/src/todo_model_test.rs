@@ -25,17 +25,15 @@ struct TodoItem {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Model lives here and is shared via Arc<Mutex<>> with the add-button callbacks.
-    // Because template callbacks run inside the generated `todos_create_item` fn item,
-    // they cannot capture outer-scope variables — delete still uses todos_delete_item
-    // directly in the template. Full bidirectional model tracking is a future step.
-    let model: Arc<Mutex<RmlModel<TodoItem>>> =
+    // The model is the source of truth.
+    // Arc<Mutex<>> lets it be shared with add-button callbacks (which are closures
+    // in the outer setup code and CAN capture outer-scope variables).
+    let todos: Arc<Mutex<RmlModel<TodoItem>>> =
         Arc::new(Mutex::new(RmlModel::new("todo_row")));
 
-    // One clone per callback that captures the model.
-    let model_ready  = model.clone(); // on_ready: registers fn pointers
-    let model_submit = model.clone(); // on_submit of todo_input
-    let model_click  = model.clone(); // on_click of add button
+    // One clone per closure that captures the model.
+    let todos_submit = todos.clone();
+    let todos_click  = todos.clone();
 
     let mut engine = rml!(
         Node {
@@ -43,11 +41,11 @@ async fn main() {
             anchors: fill
             color: rgba(245, 245, 245, 255)
 
-            // Register the Repeater helpers while they are in scope.
-            // on_ready blocks are inlined at engine-init time, not closures,
-            // so todos_create_item / todos_delete_item are visible here.
+            // on_ready is inlined at engine-init time (not a closure), so the
+            // generated todos_create_item / todos_delete_item fns are in scope here.
             on_ready: {
-                model_ready.lock().unwrap().set_fns(todos_create_item, todos_delete_item);
+                todos.lock().unwrap().set_fns(todos_create_item, todos_delete_item);
+                engine.attach_model("todos", todos.clone(), todos_delete_item);
             }
 
             Text {
@@ -74,10 +72,11 @@ async fn main() {
                     text_color: rgba(30, 30, 30, 255)
                     font_size: 16
 
+                    // This closure is in outer setup code and can capture todos_submit.
                     on_submit: {
                         let text = $.todo_input.text.clone();
                         if !text.is_empty() {
-                            model_submit.lock().unwrap().push(TodoItem {
+                            todos_submit.lock().unwrap().push(engine, TodoItem {
                                 todo_text: text,
                                 done: false,
                             });
@@ -108,7 +107,7 @@ async fn main() {
                         on_click: {
                             let text = $.todo_input.text.clone();
                             if !text.is_empty() {
-                                model_click.lock().unwrap().push(TodoItem {
+                                todos_click.lock().unwrap().push(engine, TodoItem {
                                     todo_text: text,
                                     done: false,
                                 });
@@ -187,15 +186,15 @@ async fn main() {
                                 color: WHITE
                             }
 
-                            // Template callbacks run inside the generated `todos_create_item`
-                            // fn item and cannot capture outer-scope variables. Use the
-                            // generated helpers directly; call model.remove(key) separately
-                            // from the main loop if you need to keep model.items in sync.
+                            // Template callbacks are inside the generated todos_create_item
+                            // fn item and cannot capture outer-scope Arc<Mutex<>>. Use
+                            // engine.model_remove instead — it deletes the node AND keeps
+                            // the model's items Vec in sync via the attached reference.
                             MouseArea {
                                 id: todo_delete_area
                                 anchors: fill
                                 on_click: {
-                                    todos_delete_item(engine, $.todo_row.index as u32);
+                                    engine.model_remove("todos", $.todo_row.index as u32);
                                 }
                             }
                         }
@@ -205,12 +204,10 @@ async fn main() {
         }
     );
 
+    // Model is the source of truth: push/remove act immediately on the engine.
+    // No sync step needed in the loop.
     loop {
         engine.process_events();
-
-        // Flush model operations (push → create node + write properties).
-        model.lock().unwrap().sync(&mut engine);
-
         clear_background(Color::from_rgba(245, 245, 245, 255));
         rml_core::draw::draw_root(&mut engine);
         next_frame().await

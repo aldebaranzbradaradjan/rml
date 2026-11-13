@@ -10,6 +10,7 @@ pub use arena::{ArenaNode, ArenaTree, NodeId, PropertyMap, PropertyName, ItemTyp
 pub use properties::{AbstractValue, Property};
 pub use events::{SystemEvent, EventType, EventManager};
 pub use model::{RmlModel, RmlModelItem};
+use model::AttachedModelRef;
 
 use std::{collections::{HashMap}, sync::{Arc}};
 use macroquad::{color::Color};
@@ -227,17 +228,19 @@ pub fn decompose_color_string(color_string: &str) -> Color {
 pub struct RmlEngine {
     arena: ArenaTree,
     properties: HashMap<PropertyId, Property>,
-    
+
     callbacks: HashMap<CallbackId, Callback>,
     bindings: HashMap<PropertyId, Vec<CallbackId>>,
     callbacks_to_eval: Vec<CallbackId>,
-    
+
     event_manager: EventManager,
     pub current_event: Option<SystemEvent>,
     pub current_event_consumed: bool,
 
     fonts: HashMap<String, macroquad::prelude::Font>,
     textures: HashMap<String, macroquad::prelude::Texture2D>,
+
+    models: HashMap<String, AttachedModelRef>,
 }
 
 impl RmlEngine {
@@ -253,6 +256,7 @@ impl RmlEngine {
             current_event_consumed: false,
             fonts: HashMap::new(),
             textures: HashMap::new(),
+            models: HashMap::new(),
         }
     }
 
@@ -447,6 +451,36 @@ impl RmlEngine {
     }
     pub fn get_node_id(&self, id: &str) -> Option<NodeId> {
         self.arena.id_to_node_id.get(id).copied()
+    }
+
+    /// Register an `Arc<Mutex<RmlModel<T>>>` with the engine under `repeater_id`.
+    /// After this, `engine.model_remove(repeater_id, key)` will delete the
+    /// Repeater node AND keep the model's items in sync.
+    /// Call from an `on_ready` block where the generated delete fn is in scope.
+    pub fn attach_model<T: RmlModelItem>(
+        &mut self,
+        repeater_id: &str,
+        model: std::sync::Arc<std::sync::Mutex<RmlModel<T>>>,
+        delete_fn: fn(&mut RmlEngine, u32),
+    ) {
+        self.models.insert(
+            repeater_id.to_string(),
+            AttachedModelRef::new(model, delete_fn),
+        );
+    }
+
+    /// Delete the Repeater node for `key` and update the attached model's items.
+    /// Use this inside template callbacks (which cannot capture outer-scope models).
+    /// Panics if no model is attached for `repeater_id`.
+    pub fn model_remove(&mut self, repeater_id: &str, key: u32) {
+        // Pull out the ref to avoid holding a borrow while calling delete_fn(&mut self).
+        let Some(attached) = self.models.remove(repeater_id) else {
+            panic!("model_remove: no model attached for '{}'", repeater_id);
+        };
+        let delete_fn = attached.delete_fn;
+        (attached.erased_remove)(key);     // remove from model.items
+        delete_fn(self, key);              // delete the engine node
+        self.models.insert(repeater_id.to_string(), attached);
     }
     pub fn add_property_to_node(&mut self, node_id: NodeId, name: PropertyName, property_id: PropertyId) {
         if let Some(node) = self.arena.get_node_mut(node_id) {
@@ -955,6 +989,7 @@ pub mod prelude {
         NodeId,
         RmlModel,
         RmlModelItem,
+        // attach_model / model_remove are methods on RmlEngine, re-exported via RmlEngine
         get_mouse_event_pos,
         get_mouse_wheel_delta_x,
         get_mouse_wheel_delta_y,
