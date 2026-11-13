@@ -348,6 +348,7 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
                 engine.set_property_of_node(&child_id, "anchors", crate::AbstractValue::String("horizontal_center__top".to_string()));
                 engine.set_property_of_node(&child_id, "top_margin", crate::AbstractValue::Number(y));
                 let h = engine.get_number_property_of_node(&child_id, "height", 0.0);
+                let h = if h == 0.0 { engine.get_number_property_of_node(&child_id, "computed_height", 0.0) } else { h };
                 y += h + spacing;
             }
         }
@@ -359,6 +360,7 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
                 engine.set_property_of_node(&child_id, "anchors", crate::AbstractValue::String("vertical_center__left".to_string()));
                 engine.set_property_of_node(&child_id, "left_margin", crate::AbstractValue::Number(x));
                 let w = engine.get_number_property_of_node(&child_id, "width", 0.0);
+                let w = if w == 0.0 { engine.get_number_property_of_node(&child_id, "computed_width", 0.0) } else { w };
                 x += w + spacing;
             }
         }

@@ -1,6 +1,6 @@
-use std::sync::Arc;
 use rml_core::prelude::*;
 use rml_macros::rml;
+use std::sync::Arc;
 
 fn window_conf() -> Conf {
     Conf {
@@ -51,9 +51,10 @@ async fn main() {
                     on_submit: {
                         let text = $.todo_input.text.clone();
                         if !text.is_empty() {
-                            let count = engine.get_children_count_by_id("todos") as u32;
-                            todos_create_item(engine, count);
-                            let item_id = format!("todo_row_{}", count);
+                            let idx = $.todos.next_id as u32;
+                            $.todos.next_id += 1.0;
+                            todos_create_item(engine, idx);
+                            let item_id = format!("todo_row_{}", idx);
                             engine.set_property_of_node(&item_id, "todo_text", AbstractValue::String(text));
                         }
                     }
@@ -81,9 +82,10 @@ async fn main() {
                         on_click: {
                             let text = $.todo_input.text.clone();
                             if !text.is_empty() {
-                                let count = engine.get_children_count_by_id("todos") as u32;
-                                todos_create_item(engine, count);
-                                let item_id = format!("todo_row_{}", count);
+                                let idx = $.todos.next_id as u32;
+                                $.todos.next_id += 1.0;
+                                todos_create_item(engine, idx);
+                                let item_id = format!("todo_row_{}", idx);
                                 engine.set_property_of_node(&item_id, "todo_text", AbstractValue::String(text));
                                 engine.set_property_of_node("todo_input", "text", AbstractValue::String(String::new()));
                             }
@@ -100,12 +102,14 @@ async fn main() {
 
                 Repeater {
                     id: todos
+                    number next_id: 0
 
                     Row {
                         id: todo_row
                         string todo_text: ""
                         bool done: false
                         spacing: 8
+                        height: 30
 
                         Rectangle {
                             id: todo_check_bg
@@ -135,7 +139,7 @@ async fn main() {
                             id: todo_label
                             text: { $.todo_row.todo_text.clone() }
                             width: 320
-                            height: 30
+                            //height: 30
                             font_size: 16
                             color: { if $.todo_row.done {
                                 Color::from_rgba(160, 160, 160, 255)
@@ -163,7 +167,7 @@ async fn main() {
                                 id: todo_delete_area
                                 anchors: fill
                                 on_click: {
-                                    todos_delete_item(engine, $.this.index as u32);
+                                    todos_delete_item(engine, $.todo_row.index as u32);
                                 }
                             }
                         }

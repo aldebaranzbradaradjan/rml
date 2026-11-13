@@ -402,7 +402,46 @@ impl RmlEngine {
     }
     
     pub fn remove_node(&mut self, node_id: NodeId) {
+        // Collect all NodeIds in the subtree before removal so we can fix EventManager refs.
+        let mut to_remove = Vec::new();
+        self.collect_subtree_node_ids(node_id, &mut to_remove);
+        to_remove.sort_unstable();
+
         self.arena.remove_node(node_id);
+
+        // Remove handlers for deleted nodes; shift remaining handlers' NodeIds.
+        self.event_manager.handlers.retain(|h| to_remove.binary_search(&h.node_id).is_err());
+        for handler in &mut self.event_manager.handlers {
+            let shift = to_remove.partition_point(|&r| r < handler.node_id);
+            handler.node_id -= shift;
+        }
+
+        // Fix focused_node.
+        if let Some(focused) = self.event_manager.get_focused_node() {
+            if to_remove.binary_search(&focused).is_ok() {
+                self.event_manager.set_focused_node(None);
+            } else {
+                let shift = to_remove.partition_point(|&r| r < focused);
+                self.event_manager.set_focused_node(Some(focused - shift));
+            }
+        }
+
+        // Fix hovered_nodes.
+        self.event_manager.hovered_nodes.retain(|&h| to_remove.binary_search(&h).is_err());
+        for node in &mut self.event_manager.hovered_nodes {
+            let shift = to_remove.partition_point(|&r| r < *node);
+            *node -= shift;
+        }
+    }
+
+    fn collect_subtree_node_ids(&self, node_id: NodeId, ids: &mut Vec<NodeId>) {
+        ids.push(node_id);
+        if let Some(node) = self.arena.get_node(node_id) {
+            let children: Vec<NodeId> = node.children.iter().copied().collect();
+            for child_id in children {
+                self.collect_subtree_node_ids(child_id, ids);
+            }
+        }
     }
     pub fn get_node_id(&self, id: &str) -> Option<NodeId> {
         self.arena.id_to_node_id.get(id).copied()

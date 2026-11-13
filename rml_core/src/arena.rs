@@ -236,10 +236,16 @@ impl ArenaTree {
                 parent.children.shift_remove(&node_id);
             }
         }
-        // remove children recursively (collect ids first to avoid borrow issues)
-        let children_vec: Vec<NodeId> = children.into_iter().collect();
-        for child_id in children_vec {
-            self.remove_node(child_id);
+        // Collect children by string ID so that NodeId shifts during recursion don't cause
+        // wrong nodes to be removed. Each child is looked up fresh before recursing.
+        let children_str_ids: Vec<String> = children
+            .iter()
+            .filter_map(|&child_id| self.nodes.get(child_id).map(|n| n.id.clone()))
+            .collect();
+        for child_str_id in children_str_ids {
+            if let Some(&current_child_id) = self.id_to_node_id.get(&child_str_id) {
+                self.remove_node(current_child_id);
+            }
         }
         // After recursive removals the node may have shifted; look it up again by string id
         if let Some(&current_node_id) = self.id_to_node_id.get(&id) {
