@@ -24,7 +24,7 @@ struct TodoItem {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // No model variable, no on_ready, no Arc — the Repeater auto-registers its model.
+    // Build the UI — the Repeater is just a view, it has no model yet.
     let mut engine = rml!(
         Node {
             id: root
@@ -176,7 +176,9 @@ async fn main() {
         }
     );
 
-    // Initial data: populate after rml!() — the model is already wired.
+    // The Repeater auto-wires its model during rml!() with model_name = repeater_id.
+    // Add `model: "shared_name"` to the Repeater to share one model across multiple views.
+    // Initial data:
     engine.model_push("todos", TodoItem { todo_text: "Buy milk".to_string(), done: false });
     engine.model_push("todos", TodoItem { todo_text: "Call dentist".to_string(), done: true });
 

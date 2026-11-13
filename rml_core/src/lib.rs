@@ -10,7 +10,7 @@ pub use arena::{ArenaNode, ArenaTree, NodeId, PropertyMap, PropertyName, ItemTyp
 pub use properties::{AbstractValue, Property};
 pub use events::{SystemEvent, EventType, EventManager};
 pub use model::RmlModelItem;
-use model::AttachedModel;
+use model::{AttachedModel, ModelView};
 
 use std::{collections::HashMap, sync::Arc};
 use macroquad::{color::Color};
@@ -453,95 +453,106 @@ impl RmlEngine {
         self.arena.id_to_node_id.get(id).copied()
     }
 
-    /// Register a Repeater model with the engine.
+    /// Attach a Repeater view to a named model — call AFTER `rml!()`.
     ///
-    /// After this call, use `engine.model_push`, `engine.model_remove`,
-    /// `engine.model_get` and `engine.model_iter` to manipulate the list.
-    /// Call from an `on_ready` block where the generated fns are in scope:
+    /// `model_name` is the logical model id (e.g. `"todos"`).
+    /// `repeater_id` is the Repeater node id; its template node id is inferred
+    /// from its first child automatically.
+    ///
+    /// Call the same `model_name` with a different `repeater_id` to add a
+    /// second view — both are updated on every `model_push / remove / edit`.
+    ///
+    /// For the simple 1-view case use the same string for both:
     /// ```ignore
-    /// on_ready: {
-    ///     engine.attach_model_fns("todos", "todo_row", todos_create_item, todos_delete_item);
-    /// }
+    /// engine.model_attach("todos", "todos", todos_create_item, todos_delete_item);
+    /// // then $.todos.append(item) works inside the DSL
     /// ```
-    pub fn attach_model_fns(
+    pub fn model_attach(
         &mut self,
+        model_name: &str,
         repeater_id: &str,
-        template_id: &str,
         create_fn: fn(&mut RmlEngine, u32) -> u32,
         delete_fn: fn(&mut RmlEngine, u32),
     ) {
-        self.models.insert(
-            repeater_id.to_string(),
-            AttachedModel::new(template_id, create_fn, delete_fn),
-        );
+        let template_id = self.get_nth_child_str_id(repeater_id, 0);
+        let model = self.models.entry(model_name.to_string()).or_insert_with(AttachedModel::new);
+        model.views.push(ModelView { template_id, create_fn, delete_fn });
     }
 
-    /// Add an item to a registered model. Creates the Repeater node immediately.
-    /// Returns the stable key (accessible as `$.node.index` in the template).
-    pub fn model_push<T: RmlModelItem>(&mut self, repeater_id: &str, item: T) -> u32 {
-        // Extract what we need and drop the borrow before calling create_fn.
-        let (key, node_id, create_fn) = {
-            let attached = self.models.get_mut(repeater_id)
-                .unwrap_or_else(|| panic!("model_push: no model attached for '{}'", repeater_id));
-            let key = attached.next_key;
-            attached.next_key += 1;
-            attached.keys.push(key);
-            (key, format!("{}_{}", attached.template_id, key), attached.create_fn)
+    /// Add an item. Creates a node in every attached view immediately.
+    /// Returns the stable key (`$.node.index` in the template).
+    pub fn model_push<T: RmlModelItem>(&mut self, model_name: &str, item: T) -> u32 {
+        let (key, views) = {
+            let m = self.models.get_mut(model_name)
+                .unwrap_or_else(|| panic!("model_push: no model '{}'", model_name));
+            let key = m.next_key;
+            m.next_key += 1;
+            m.keys.push(key);
+            (key, m.views.clone())
         };
-        create_fn(self, key);
-        item.write_to_engine(self, &node_id);
+        for view in &views {
+            (view.create_fn)(self, key);
+            item.write_to_engine(self, &format!("{}_{}", view.template_id, key));
+        }
         key
     }
 
-    /// Remove an item by key. Deletes the Repeater node immediately.
-    pub fn model_remove(&mut self, repeater_id: &str, key: u32) {
-        let (delete_fn, found) = {
-            let Some(attached) = self.models.get_mut(repeater_id) else {
-                panic!("model_remove: no model attached for '{}'", repeater_id);
+    /// Remove an item by key from every attached view.
+    pub fn model_remove(&mut self, model_name: &str, key: u32) {
+        let (views, found) = {
+            let Some(m) = self.models.get_mut(model_name) else {
+                panic!("model_remove: no model '{}'", model_name);
             };
-            let found = attached.keys.contains(&key);
-            if found { attached.keys.retain(|k| *k != key); }
-            (attached.delete_fn, found)
+            let found = m.keys.contains(&key);
+            if found { m.keys.retain(|k| *k != key); }
+            (m.views.clone(), found)
         };
-        if found { delete_fn(self, key); }
+        if found {
+            for view in &views { (view.delete_fn)(self, key); }
+        }
     }
 
-    /// Read one item's current state from the engine (always fresh).
-    pub fn model_get<T: RmlModelItem>(&self, repeater_id: &str, key: u32) -> Option<T> {
-        let attached = self.models.get(repeater_id)?;
-        if attached.keys.contains(&key) {
-            let node_id = format!("{}_{}", attached.template_id, key);
-            Some(T::read_from_engine(self, &node_id))
+    /// Replace an item's data in every attached view immediately.
+    pub fn model_edit<T: RmlModelItem>(&mut self, model_name: &str, key: u32, item: T) {
+        let (found, views) = {
+            let Some(m) = self.models.get(model_name) else { return; };
+            (m.keys.contains(&key), m.views.clone())
+        };
+        if found {
+            for view in &views {
+                item.write_to_engine(self, &format!("{}_{}", view.template_id, key));
+            }
+        }
+    }
+
+    /// Read one item from the engine (always fresh, from the first view).
+    pub fn model_get<T: RmlModelItem>(&self, model_name: &str, key: u32) -> Option<T> {
+        let m = self.models.get(model_name)?;
+        let view = m.views.first()?;
+        if m.keys.contains(&key) {
+            Some(T::read_from_engine(self, &format!("{}_{}", view.template_id, key)))
         } else {
             None
         }
     }
 
-    /// Iterate all items, reading fresh state from the engine.
-    pub fn model_iter<T: RmlModelItem>(&self, repeater_id: &str) -> Vec<(u32, T)> {
-        let Some(attached) = self.models.get(repeater_id) else { return Vec::new(); };
-        let keys = attached.keys.clone();
-        let template_id = attached.template_id.clone();
+    /// Iterate all items, reading fresh state (from the first view).
+    pub fn model_iter<T: RmlModelItem>(&self, model_name: &str) -> Vec<(u32, T)> {
+        let Some(m) = self.models.get(model_name) else { return Vec::new(); };
+        let Some(view) = m.views.first() else { return Vec::new(); };
+        let keys = m.keys.clone();
+        let tmpl = view.template_id.clone();
         keys.into_iter()
-            .map(|key| (key, T::read_from_engine(self, &format!("{}_{}", template_id, key))))
+            .map(|key| (key, T::read_from_engine(self, &format!("{}_{}", tmpl, key))))
             .collect()
     }
 
-    /// Replace an item's data and re-write its properties immediately.
-    pub fn model_edit<T: RmlModelItem>(&mut self, repeater_id: &str, key: u32, item: T) {
-        let (found, node_id) = {
-            let Some(attached) = self.models.get(repeater_id) else { return; };
-            (attached.keys.contains(&key), format!("{}_{}", attached.template_id, key))
-        };
-        if found { item.write_to_engine(self, &node_id); }
+    pub fn model_len(&self, model_name: &str) -> usize {
+        self.models.get(model_name).map(|m| m.keys.len()).unwrap_or(0)
     }
 
-    pub fn model_len(&self, repeater_id: &str) -> usize {
-        self.models.get(repeater_id).map(|m| m.keys.len()).unwrap_or(0)
-    }
-
-    pub fn model_keys(&self, repeater_id: &str) -> Vec<u32> {
-        self.models.get(repeater_id).map(|m| m.keys.clone()).unwrap_or_default()
+    pub fn model_keys(&self, model_name: &str) -> Vec<u32> {
+        self.models.get(model_name).map(|m| m.keys.clone()).unwrap_or_default()
     }
     pub fn add_property_to_node(&mut self, node_id: NodeId, name: PropertyName, property_id: PropertyId) {
         if let Some(node) = self.arena.get_node_mut(node_id) {

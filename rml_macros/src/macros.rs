@@ -560,7 +560,6 @@ impl RmlNode {
         let child_temp_nodes: Vec<proc_macro2::TokenStream>;
         let child_functions: Vec<proc_macro2::TokenStream>;
         let repeater_child_functions: Vec<proc_macro2::TokenStream>;
-        let mut repeater_template_id: Option<String> = None; // set in Repeater arm
 
         if node_type != ItemTypeEnum::Repeater {
             repeater_child_functions = Vec::new();
@@ -604,7 +603,6 @@ impl RmlNode {
                 panic!("Repeater node must have only one child");
             }
             let r_child_node_id = r_child_nodes_id[0].clone();
-            repeater_template_id = Some(r_child_node_id.clone());
             let child_temp_var = format_ident!("temp_node_{}", r_child_node_id);
             let r_child_node = quote! { #child_temp_var };
 
@@ -823,28 +821,35 @@ impl RmlNode {
                 }
             }).collect();
 
-        // For Repeater nodes: always auto-register the model (so engine.model_push works
-        // without on_ready), and optionally create items from item_count.
-        let auto_repeater_init = if node_type == ItemTypeEnum::Repeater {
-            let template_id = repeater_template_id.as_deref().unwrap_or("");
+        // For Repeater nodes: auto-wire the model and optionally create items from item_count.
+        //
+        // The model name defaults to the Repeater's own id. Add `model: "other_name"` to
+        // the Repeater properties to share a model across multiple Repeaters:
+        //   Repeater { id: list_a  model: "shared"  Row { id: row_a … } }
+        //   Repeater { id: list_b  model: "shared"  Row { id: row_b … } }
+        // Then $.shared.append(item) updates both views.
+        let auto_repeater_init = if node_type == ItemTypeEnum::Repeater
+            && !self.properties.iter().any(|(_, k, _)| k.to_string().starts_with("on_ready"))
+        {
+            // Extract optional `model: "name"` property; default to repeater id.
+            let model_name: String = self.properties.iter().find_map(|(_t, k, v)| {
+                if k.to_string() == "model" {
+                    if let Value::Lit(syn::Lit::Str(s)) = v {
+                        Some(s.value())
+                    } else { None }
+                } else { None }
+            }).unwrap_or_else(|| id.clone());
+
             let repeater_create_fn = format_ident!("{}_create_item", id);
             let repeater_delete_fn = format_ident!("{}_delete_item", id);
-            let has_on_ready = self.properties.iter().any(|(_, k, _)| k.to_string().starts_with("on_ready"));
-            let item_count_loop = if !has_on_ready {
-                quote! {
-                    {
-                        let _r_count = engine.get_number_property_of_node(#id, "item_count", 0.0) as u32;
-                        for _r_i in 0 .. _r_count {
-                            #repeater_create_fn(&mut engine, _r_i);
-                        }
+            quote! {
+                engine.model_attach(#model_name, #id, #repeater_create_fn, #repeater_delete_fn);
+                {
+                    let _r_count = engine.get_number_property_of_node(#id, "item_count", 0.0) as u32;
+                    for _r_i in 0 .. _r_count {
+                        #repeater_create_fn(&mut engine, _r_i);
                     }
                 }
-            } else {
-                quote! {}
-            };
-            quote! {
-                engine.attach_model_fns(#id, #template_id, #repeater_create_fn, #repeater_delete_fn);
-                #item_count_loop
             }
         } else {
             quote! {}
