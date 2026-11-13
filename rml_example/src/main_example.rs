@@ -136,7 +136,7 @@ async fn main() {
                 }
             }
 
-            UI::Column {
+            Column {
                 id: column
                 anchors: bottom | left
 

@@ -27,68 +27,71 @@ async fn main() {
         Node {
             id: root
             anchors: fill
-
-            color color: { DARKGRAY }
+            color: DARKGRAY
 
             UI::Button {
                 anchors: center | bottom
-                margins: 50
+
                 text: "Increment!"
                 font: "liberation"
 
                 on_click: {
                     $.root.childrens[0].text = format!("Clicked !");
+                    println!("button text {}", $.repeater_example.childrens[0].text);
+                    $.repeater_example.childrens[0].text = format!("Reset fils");
+                    println!("button text {}", $.root.childrens[0].text);
                 }
             }
 
-            Repeater {
-                id: repeater_example
+            Column {
+                id: column
+                anchors: center
 
-                number item_count: 3
+                Repeater {
+                    id: repeater_example
+                    item_count: 3
 
-                on_ready: {
-                    let count = $.this.item_count as u32;
-                    for i in 0 .. count {
-                        repeater_example_create_item(&mut engine, i);
+                    UI::ButtonRed {
+                        text: { format!("Item {}", $.this.index) }
+                        font: "liberation"
+
+                        on_click: {
+                            println!("Runtime generated button {} clicked!", $.this.id);
+                            println!("Test {}", $.repeater_example.childrens[0].id);
+                            println!("This button index: {}", $.this.index);
+                            println!("Parent child count: {}", $.parent.children_count);
+                            println!("This child count: {}", $.this.children_count);
+                            println!("Root child count: {}", $.root.children_count);
+
+                            $.this.text = format!("Clicked ! {}", $.this.index);
+                            $.root.childrens[0].text = format!("TESTOFTHEDEVIL {}", $.this.index);
+                        }
                     }
                 }
 
-                UI::ButtonRed {
-                    number index: 0
-                    text: { format!("Item {}", $.this.index) }
-                    font: "liberation"
-                    y: { $.this.index as f32 * 60.0 + 0.0 }
-                    x: { $.this.index as f32 * 60.0 + 0.0 }
-                    
-                    on_click: {
-                        println!("Runtime generated button {} clicked!", $.this.id);
-                        println!("Test {}", $.repeater_example.childrens[0].id);
-                        println!("Parent items count: {}", $.parent.item_count);
-                        println!("This button index: {}", $.this.index);
-                        println!("Parent child count: {}", $.parent.children_count);
-                        println!("This child count: {}", $.this.children_count);
-                        println!("Root child count: {}", $.root.children_count);
-
-                        $.this.text = format!("Clicked ! {}", $.this.index);
-                        $.root.childrens[0].text = format!("TESTOFTHEDEVIL Clicked ! {}", $.this.index);
-                        $.repeater_example.childrens[0].text = format!("Clicked ! {}", $.this.index);
-                    }
-                }
-
-                // todo
-                // the basic idea works, but repeated items are in the repeater node
-                // we need to place them in the parent of the repeater
-                // or maybe, just allow the node in a repeater to be listed as children of the repeater parent
-                // (could allow to use a repeater inside a Column or Row component)
-
-                // todo
-                // we must be able to add and remove items at runtime
-                // repeater_example_delete_item(&mut engine, i);
             }
+
+            Row {
+                anchors: center | top
+
+                Repeater {
+                    item_count: 5
+
+                    Rectangle {
+                        width: 25
+                        height: 25
+                        color: RED
+                    }
+                }
+
+            }
+
         }
     );
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
+    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+        .await
+        .unwrap();
     engine.add_font("liberation".to_string(), font);
 
     loop {
@@ -97,18 +100,4 @@ async fn main() {
         rml_core::draw::draw_root(&mut engine);
         next_frame().await
     }
-
-    // let mut engine = RmlEngine::new();
-    // let new_id = Arc::new("test_node_1".to_string());
-
-    // let n1 = new_id.clone();
-    // let cb_id = engine.add_callback(move |engine| {
-    //     let test = n1.clone();
-    // });
-
-    // let n2 = new_id.clone();
-    // let cb_did = engine.add_callback(move |engine| {
-    //     let testd = n2.clone();
-    // });
-
 }

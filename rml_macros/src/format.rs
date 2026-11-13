@@ -92,9 +92,26 @@ fn try_dollar(
         return Some((ts, 5));
     }
 
+    // flat_children_count / flat_childrens: same as children_count / childrens but
+    // Repeater children are expanded in-place (shows instances, not the Repeater container).
+    if prop == "flat_children_count" {
+        let ts = quote! { engine.get_flat_children_count_by_id(#node_id) };
+        return Some((ts, 5));
+    }
+
+    if prop == "id" {
+        let ts = quote! { #node_id };
+        return Some((ts, 5));
+    }
+
     // --- $.node.childrens[idx].prop ---
     if prop == "childrens" {
-        return try_childrens(t, i, &node_id, this_id, parent_id, pm, nh);
+        return try_childrens(t, i, &node_id, this_id, parent_id, pm, nh, false);
+    }
+
+    // --- $.node.flat_childrens[idx].prop ---
+    if prop == "flat_childrens" {
+        return try_childrens(t, i, &node_id, this_id, parent_id, pm, nh, true);
     }
 
     let key = format!("{}.{}", node_id, prop);
@@ -124,6 +141,7 @@ fn try_childrens(
     parent_id: &str,
     pm: &HashMap<String, AbstractValue>,
     nh: &[(String, Vec<String>)],
+    flat: bool,
 ) -> Option<(TokenStream, usize)> {
     // tokens: i=$ i+1=. i+2=node i+3=. i+4=childrens i+5=[idx] i+6=. i+7=prop
     let idx_group = match t.get(i + 5)? {
@@ -148,38 +166,73 @@ fn try_childrens(
 
     if let Some(ref av) = abs_val {
         if let Some((assign_ts, assign_consumed)) =
-            try_childrens_assign(t, after, children, &prop, av, &idx_ts, this_id, parent_id, pm, nh)
+            try_childrens_assign(t, after, node_id, &prop, av, &idx_ts, this_id, parent_id, pm, nh, flat)
         {
             return Some((assign_ts, 8 + assign_consumed));
         }
     }
 
-    // --- read: generate if / else-if / else chain ---
-    let mut parts: Vec<TokenStream> = Vec::new();
-    for (n, child_id) in children.iter().enumerate() {
-        let mapped = format!("{}.{}", child_id, prop);
-        let getter = make_getter(child_id, &prop, &mapped, pm)?;
-        let branch = if n == 0 {
-            quote! { if ({ #idx_ts }) as usize == #n { #getter } }
+    // --- read: use runtime child ID lookup ---
+    // For flat=true, Repeater children are expanded in-place via get_nth_flat_child_str_id.
+    if prop == "id" {
+        let ts = if flat {
+            quote! { engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize) }
         } else {
-            quote! { else if ({ #idx_ts }) as usize == #n { #getter } }
+            quote! { engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize) }
         };
-        parts.push(branch);
+        return Some((ts, 8));
     }
-    if let Some(last) = children.last() {
-        let mapped = format!("{}.{}", last, prop);
-        if let Some(getter) = make_getter(last, &prop, &mapped, pm) {
-            parts.push(quote! { else { #getter } });
+
+    let first_child = children.first()?;
+    let key = format!("{}.{}", first_child, prop);
+    let getter = if flat {
+        match pm.get(&key)? {
+            AbstractValue::Number(_) => quote! {{
+                let _rml_cid = engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize);
+                engine.get_number_property_of_node(&_rml_cid, #prop, 0.0)
+            }},
+            AbstractValue::String(_) => quote! {{
+                let _rml_cid = engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize);
+                engine.get_string_property_of_node(&_rml_cid, #prop, "".to_string())
+            }},
+            AbstractValue::Bool(_) => quote! {{
+                let _rml_cid = engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize);
+                engine.get_bool_property_of_node(&_rml_cid, #prop, false)
+            }},
+            AbstractValue::Color(_) => quote! {{
+                let _rml_cid = engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize);
+                engine.get_color_property_of_node(&_rml_cid, #prop, RED)
+            }},
+            _ => return None,
         }
-    }
-    let ts = quote! { { #(#parts)* } };
-    Some((ts, 8))
+    } else {
+        match pm.get(&key)? {
+            AbstractValue::Number(_) => quote! {{
+                let _rml_cid = engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize);
+                engine.get_number_property_of_node(&_rml_cid, #prop, 0.0)
+            }},
+            AbstractValue::String(_) => quote! {{
+                let _rml_cid = engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize);
+                engine.get_string_property_of_node(&_rml_cid, #prop, "".to_string())
+            }},
+            AbstractValue::Bool(_) => quote! {{
+                let _rml_cid = engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize);
+                engine.get_bool_property_of_node(&_rml_cid, #prop, false)
+            }},
+            AbstractValue::Color(_) => quote! {{
+                let _rml_cid = engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize);
+                engine.get_color_property_of_node(&_rml_cid, #prop, RED)
+            }},
+            _ => return None,
+        }
+    };
+    Some((getter, 8))
 }
 
 fn try_childrens_assign(
     t: &[TokenTree],
     after: usize,
-    children: &[String],
+    node_id: &str,
     prop: &str,
     av: &AbstractValue,
     idx_ts: &TokenStream,
@@ -187,7 +240,14 @@ fn try_childrens_assign(
     parent_id: &str,
     pm: &HashMap<String, AbstractValue>,
     nh: &[(String, Vec<String>)],
+    flat: bool,
 ) -> Option<(TokenStream, usize)> {
+    let nth_fn: TokenStream = if flat {
+        quote! { get_nth_flat_child_str_id }
+    } else {
+        quote! { get_nth_child_str_id }
+    };
+
     match t.get(after)? {
         TokenTree::Punct(p) if p.as_char() == '=' => {
             if matches!(t.get(after + 1), Some(TokenTree::Punct(p2)) if p2.as_char() == '=') {
@@ -198,15 +258,25 @@ fn try_childrens_assign(
                 &val_toks.into_iter().collect::<Vec<_>>(),
                 this_id, parent_id, pm, nh,
             );
-            let branches: Vec<TokenStream> = children
-                .iter()
-                .enumerate()
-                .map(|(n, child)| {
-                    let setter = make_setter(child, prop, av, val_ts.clone());
-                    quote! { if ({ #idx_ts }) as usize == #n { #setter } }
-                })
-                .collect();
-            let ts = quote! { #(#branches)* };
+            let ts = match av {
+                AbstractValue::Number(_) => quote! {{
+                    let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Number(#val_ts));
+                }},
+                AbstractValue::String(_) => quote! {{
+                    let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::String(#val_ts));
+                }},
+                AbstractValue::Bool(_) => quote! {{
+                    let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Bool(#val_ts));
+                }},
+                AbstractValue::Color(_) => quote! {{
+                    let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Color(#val_ts));
+                }},
+                _ => quote! { compile_error!("Cannot set property: unsupported type") },
+            };
             Some((ts, 1 + val_len + 1))
         }
         TokenTree::Punct(p) if matches!(p.as_char(), '+' | '-' | '*' | '/') => {
@@ -217,15 +287,22 @@ fn try_childrens_assign(
                     &val_toks.into_iter().collect::<Vec<_>>(),
                     this_id, parent_id, pm, nh,
                 );
-                let branches: Vec<TokenStream> = children
-                    .iter()
-                    .enumerate()
-                    .map(|(n, child)| {
-                        let setter = make_compound_setter(child, prop, av, op, val_ts.clone());
-                        quote! { if ({ #idx_ts }) as usize == #n { #setter } }
-                    })
-                    .collect();
-                let ts = quote! { #(#branches)* };
+                let op_ts: TokenStream = op.to_string().parse().unwrap();
+                let ts = match av {
+                    AbstractValue::Number(_) => quote! {{
+                        let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                        engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Number(
+                            engine.get_number_property_of_node(&_rml_cid, #prop, 0.0) #op_ts (#val_ts)
+                        ));
+                    }},
+                    AbstractValue::String(_) if op == '+' => quote! {{
+                        let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                        engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::String(
+                            format!("{}{}", engine.get_string_property_of_node(&_rml_cid, #prop, "".to_string()), #val_ts)
+                        ));
+                    }},
+                    _ => quote! { compile_error!("Compound assignment not supported for this type") },
+                };
                 Some((ts, 2 + val_len + 1))
             } else {
                 None

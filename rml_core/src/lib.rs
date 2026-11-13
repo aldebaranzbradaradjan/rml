@@ -339,6 +339,44 @@ impl RmlEngine {
         }
     }
 
+    pub fn get_nth_child_str_id(&self, node_id_str: &str, n: usize) -> String {
+        if let Some(ids) = self.get_children_str_ids_by_id(node_id_str) {
+            ids.into_iter().nth(n).unwrap_or_default()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Returns children, expanding Repeater children in-place.
+    /// A Repeater node is replaced by its own children in the returned list.
+    pub fn get_flat_children_str_ids_by_id(&self, node_id_str: &str) -> Vec<ArenaNodeId> {
+        let Some(children) = self.get_children_str_ids_by_id(node_id_str) else {
+            return Vec::new();
+        };
+        let mut result = Vec::new();
+        for child_id in children {
+            if self.get_node_type(&child_id) == Some(ItemTypeEnum::Repeater) {
+                if let Some(repeater_children) = self.get_children_str_ids_by_id(&child_id) {
+                    result.extend(repeater_children);
+                }
+            } else {
+                result.push(child_id);
+            }
+        }
+        result
+    }
+
+    pub fn get_flat_children_count_by_id(&self, node_id_str: &str) -> usize {
+        self.get_flat_children_str_ids_by_id(node_id_str).len()
+    }
+
+    pub fn get_nth_flat_child_str_id(&self, node_id_str: &str, n: usize) -> String {
+        self.get_flat_children_str_ids_by_id(node_id_str)
+            .into_iter()
+            .nth(n)
+            .unwrap_or_default()
+    }
+
     pub fn get_childrens_id(&self, node_id_str: &str) -> Option<Vec<NodeId>> {
         if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
             Some(self.arena.get_childrens_ids(*node_id))

@@ -30,7 +30,7 @@ async fn main() {
                 keep_aspect_ratio: true
             }
 
-            Components::Column {
+            Column {
                 id: column
                 anchors: center
 

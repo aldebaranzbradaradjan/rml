@@ -97,41 +97,42 @@ impl Geometry {
             height: engine.get_number_property_of_node(node_id, "height", 0.0),
         };
 
-        // if the node is a column, we need to compute the geometry of its childrens, a children rec that contain all the children of the column
+        // Column/Repeater: compute size from children's last-frame computed positions.
+        // We read absolute computed_x/y but only use the bounding-box SIZE (max-min),
+        // never the absolute position — that is handled by anchors + apply_margins below.
         if let Some(node) = engine.get_node_by_id(node_id) {
-            if node.node_type == ItemTypeEnum::Column {
-                let children_ids = engine.get_children_str_ids_by_id(node_id).unwrap_or_default();
-                
+            if node.node_type == ItemTypeEnum::Column || node.node_type == ItemTypeEnum::Row || node.node_type == ItemTypeEnum::Repeater {
+                // Column sees through Repeater children; Repeater uses its direct children.
+                let children_ids = if node.node_type == ItemTypeEnum::Column || node.node_type == ItemTypeEnum::Row {
+                    engine.get_flat_children_str_ids_by_id(node_id)
+                } else {
+                    engine.get_children_str_ids_by_id(node_id).unwrap_or_default()
+                };
+
                 let mut min_x = f32::MAX;
                 let mut min_y = f32::MAX;
-                let mut max_x = 0.0;
-                let mut max_y = 0.0;
+                let mut max_x = f32::MIN;
+                let mut max_y = f32::MIN;
 
                 for child_id in &children_ids {
-                    // get computed width, height, x, and y of the child
                     let child_x = engine.get_number_property_of_node(child_id, "computed_x", 0.0);
                     let child_y = engine.get_number_property_of_node(child_id, "computed_y", 0.0);
                     let child_width = engine.get_number_property_of_node(child_id, "computed_width", 0.0);
                     let child_height = engine.get_number_property_of_node(child_id, "computed_height", 0.0);
-                
-                    if child_x < min_x {
-                        min_x = child_x;
-                    }
-                    if child_y < min_y {
-                        min_y = child_y;
-                    }
-                    if child_x + child_width > max_x {
-                        max_x = child_x + child_width;
-                    }
-                    if child_y + child_height > max_y {
-                        max_y = child_y + child_height;
-                    }
+
+                    if child_x < min_x { min_x = child_x; }
+                    if child_y < min_y { min_y = child_y; }
+                    if child_x + child_width > max_x { max_x = child_x + child_width; }
+                    if child_y + child_height > max_y { max_y = child_y + child_height; }
                 }
 
-                geometry.x = min_x;
-                geometry.y = min_y;
-                geometry.width = max_x - min_x;
-                geometry.height = max_y - min_y;
+                if min_x < f32::MAX && min_y < f32::MAX {
+                    // x/y stay 0 — absolute position comes from anchors + apply_margins, not children
+                    geometry.x = 0.0;
+                    geometry.y = 0.0;
+                    geometry.width = max_x - min_x;
+                    geometry.height = max_y - min_y;
+                }
             }
         }
 
@@ -337,6 +338,33 @@ pub fn draw_root(engine: &mut RmlEngine) {
 }
 
 pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)) {
+    // Column/Row layout: position flat children before computing geometry.
+    match engine.get_node_type(node_id) {
+        Some(ItemTypeEnum::Column) => {
+            let spacing = engine.get_number_property_of_node(node_id, "spacing", 10.0);
+            let flat_children = engine.get_flat_children_str_ids_by_id(node_id);
+            let mut y = 0.0;
+            for child_id in flat_children {
+                engine.set_property_of_node(&child_id, "anchors", crate::AbstractValue::String("horizontal_center__top".to_string()));
+                engine.set_property_of_node(&child_id, "top_margin", crate::AbstractValue::Number(y));
+                let h = engine.get_number_property_of_node(&child_id, "height", 0.0);
+                y += h + spacing;
+            }
+        }
+        Some(ItemTypeEnum::Row) => {
+            let spacing = engine.get_number_property_of_node(node_id, "spacing", 10.0);
+            let flat_children = engine.get_flat_children_str_ids_by_id(node_id);
+            let mut x = 0.0;
+            for child_id in flat_children {
+                engine.set_property_of_node(&child_id, "anchors", crate::AbstractValue::String("vertical_center__left".to_string()));
+                engine.set_property_of_node(&child_id, "left_margin", crate::AbstractValue::Number(x));
+                let w = engine.get_number_property_of_node(&child_id, "width", 0.0);
+                x += w + spacing;
+            }
+        }
+        _ => {}
+    }
+
     // Get the node by its ID
     let children_ids = engine.get_children_str_ids_by_id(node_id).unwrap_or_default();
     if children_ids.is_empty() { return; }
