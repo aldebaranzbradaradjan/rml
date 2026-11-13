@@ -24,17 +24,12 @@ struct TodoItem {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    // No model variable, no on_ready, no Arc — the Repeater auto-registers its model.
     let mut engine = rml!(
         Node {
             id: root
             anchors: fill
             color: rgba(245, 245, 245, 255)
-
-            // on_ready is inlined at engine-init time, so the generated
-            // todos_create_item / todos_delete_item fns are in scope.
-            on_ready: {
-                engine.attach_model_fns("todos", "todo_row", todos_create_item, todos_delete_item);
-            }
 
             Text {
                 id: title
@@ -63,7 +58,7 @@ async fn main() {
                     on_submit: {
                         let text = $.todo_input.text.clone();
                         if !text.is_empty() {
-                            engine.model_push("todos", TodoItem { todo_text: text, done: false });
+                            $.todos.append(TodoItem { todo_text: text, done: false });
                             $.todo_input.text = "";
                         }
                     }
@@ -91,7 +86,7 @@ async fn main() {
                         on_click: {
                             let text = $.todo_input.text.clone();
                             if !text.is_empty() {
-                                engine.model_push("todos", TodoItem { todo_text: text, done: false });
+                                $.todos.append(TodoItem { todo_text: text, done: false });
                                 $.todo_input.text = "";
                             }
                         }
@@ -171,7 +166,7 @@ async fn main() {
                                 id: todo_delete_area
                                 anchors: fill
                                 on_click: {
-                                    engine.model_remove("todos", $.todo_row.index as u32);
+                                    $.todos.remove($.todo_row.index as u32);
                                 }
                             }
                         }
@@ -180,6 +175,10 @@ async fn main() {
             }
         }
     );
+
+    // Initial data: populate after rml!() — the model is already wired.
+    engine.model_push("todos", TodoItem { todo_text: "Buy milk".to_string(), done: false });
+    engine.model_push("todos", TodoItem { todo_text: "Call dentist".to_string(), done: true });
 
     loop {
         engine.process_events();

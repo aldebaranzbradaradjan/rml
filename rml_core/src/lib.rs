@@ -527,6 +527,15 @@ impl RmlEngine {
             .collect()
     }
 
+    /// Replace an item's data and re-write its properties immediately.
+    pub fn model_edit<T: RmlModelItem>(&mut self, repeater_id: &str, key: u32, item: T) {
+        let (found, node_id) = {
+            let Some(attached) = self.models.get(repeater_id) else { return; };
+            (attached.keys.contains(&key), format!("{}_{}", attached.template_id, key))
+        };
+        if found { item.write_to_engine(self, &node_id); }
+    }
+
     pub fn model_len(&self, repeater_id: &str) -> usize {
         self.models.get(repeater_id).map(|m| m.keys.len()).unwrap_or(0)
     }

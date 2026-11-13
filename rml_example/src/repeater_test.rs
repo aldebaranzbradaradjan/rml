@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 // This example demonstrates how to use the RML library to create a simple 2D GUI
 use rml_core::prelude::*;
 use rml_macros::rml;
