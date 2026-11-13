@@ -636,6 +636,24 @@ impl RmlEngine {
 
                 // mouse events
                 SystemEvent::Click { node_id: _, x, y, button } => {
+                    // TextInput focus management: collect all TextInput nodes first to avoid borrow conflict
+                    let clicked_text_input = hovered_nodes.iter().find(|&&n| {
+                        self.get_node(n).map(|node| node.node_type == ItemTypeEnum::TextInput).unwrap_or(false)
+                    }).copied();
+                    let all_text_inputs: Vec<(String, NodeId)> = self.arena.nodes.iter()
+                        .filter(|n| n.node_type == ItemTypeEnum::TextInput)
+                        .filter_map(|n| self.arena.id_to_node_id.get(&n.id).map(|&nid| (n.id.clone(), nid)))
+                        .collect();
+                    for (str_id, nid) in all_text_inputs {
+                        let focused = Some(nid) == clicked_text_input;
+                        self.set_property_of_node(&str_id, "focused", AbstractValue::Bool(focused));
+                    }
+                    if let Some(nid) = clicked_text_input {
+                        self.event_manager.set_focused_node(Some(nid));
+                    } else {
+                        self.event_manager.set_focused_node(None);
+                    }
+
                     for node in &hovered_nodes {
                         self.handle_system_event(&SystemEvent::Click { node_id: *node, x: *x, y: *y, button: *button });
                         if let Some(consume) = self.get_property_by_name(*node, "consume_mouse_click") {
@@ -684,6 +702,37 @@ impl RmlEngine {
             }
         }
 
+        // TextInput character processing for the focused node
+        if let Some(focused_id) = self.event_manager.get_focused_node() {
+            if self.get_node(focused_id).map(|n| n.node_type == ItemTypeEnum::TextInput).unwrap_or(false) {
+                let node_str_id = self.get_node(focused_id).map(|n| n.id.clone()).unwrap_or_default();
+                let mut submit = false;
+                // Collect chars this frame
+                while let Some(ch) = macroquad::prelude::get_char_pressed() {
+                    if ch == '\r' || ch == '\n' {
+                        submit = true;
+                    } else if ch == '\x08' {
+                        // Backspace handled below via KeyCode
+                    } else if !ch.is_control() {
+                        let mut text = self.get_string_property_of_node(&node_str_id, "text", String::new());
+                        text.push(ch);
+                        self.set_property_of_node(&node_str_id, "text", AbstractValue::String(text));
+                    }
+                }
+                // Backspace via key press
+                if macroquad::prelude::is_key_pressed(macroquad::prelude::KeyCode::Backspace) {
+                    let mut text = self.get_string_property_of_node(&node_str_id, "text", String::new());
+                    text.pop();
+                    self.set_property_of_node(&node_str_id, "text", AbstractValue::String(text));
+                }
+                if submit {
+                    self.handle_system_event(&SystemEvent::Submit { node_id: focused_id });
+                    // Clear text after submit
+                    self.set_property_of_node(&node_str_id, "text", AbstractValue::String(String::new()));
+                }
+            }
+        }
+
         // Check for nodes that are no longer hovered
         let previously_hovered_nodes = self.event_manager.hovered_nodes.clone();
         self.current_event_consumed = false;
@@ -723,7 +772,8 @@ impl RmlEngine {
             | SystemEvent::MouseLeave { node_id }
             | SystemEvent::KeyDown { node_id, .. }
             | SystemEvent::KeyUp { node_id, .. }
-            | SystemEvent::KeyPressed { node_id, .. } => {
+            | SystemEvent::KeyPressed { node_id, .. }
+            | SystemEvent::Submit { node_id } => {
                 let handlers = self.event_manager.get_handlers_for_node(*node_id, &event_type);
                 for handler in handlers {
                     callbacks_with_event.push((handler.callback_id, event.clone()));
@@ -762,9 +812,9 @@ impl RmlEngine {
     fn get_mouse_area_nodes_at_position(&self, x: f32, y: f32) -> Vec<NodeId> {
         let mut nodes = Vec::new();
         
-        // Only check MouseArea nodes for mouse events
+        // Check MouseArea and TextInput nodes for mouse events
         for node in &self.arena.nodes {
-            if node.node_type == ItemTypeEnum::MouseArea {
+            if node.node_type == ItemTypeEnum::MouseArea || node.node_type == ItemTypeEnum::TextInput {
                 if let Some(node_id) = self.arena.id_to_node_id.get(&node.id) {
                     if self.is_point_inside_node(*node_id, x, y) {
                         nodes.push(*node_id);

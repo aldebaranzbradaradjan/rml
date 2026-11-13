@@ -22,6 +22,9 @@ pub enum SystemEvent {
     KeyDown { node_id: NodeId, key: KeyCode },
     KeyUp { node_id: NodeId, key: KeyCode },
     KeyPressed { node_id: NodeId, key: KeyCode },
+
+    // TextInput events
+    Submit { node_id: NodeId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -39,6 +42,7 @@ pub enum EventType {
     WindowResize,
     WindowFocus,
     WindowLostFocus,
+    Submit,
 }
 
 impl SystemEvent {
@@ -47,6 +51,7 @@ impl SystemEvent {
             SystemEvent::KeyDown { .. } => EventType::KeyDown,
             SystemEvent::KeyUp { .. } => EventType::KeyUp,
             SystemEvent::KeyPressed { .. } => EventType::KeyPressed,
+            SystemEvent::Submit { .. } => EventType::Submit,
             SystemEvent::MouseDown { .. } => EventType::MouseDown,
             SystemEvent::MouseUp { .. } => EventType::MouseUp,
             SystemEvent::MouseMove { .. } => EventType::MouseMove,

@@ -515,6 +515,7 @@ impl RmlNode {
             "Repeater" => ItemTypeEnum::Repeater,
             "Column" => ItemTypeEnum::Column,
             "Row" => ItemTypeEnum::Row,
+            "TextInput" => ItemTypeEnum::TextInput,
             _ => panic!("Unknown node type: {}", node_type_str),
         };
         
@@ -970,10 +971,13 @@ impl RmlNode {
                         );
                         
                         if is_mouse_event && node_type != ItemTypeEnum::MouseArea {
-                            // Mouse events are only allowed on MouseArea nodes
                             panic!("Mouse events can only be used in MouseArea nodes");
                         }
-                        
+                        let is_submit_event = event_name == "submit";
+                        if is_submit_event && node_type != ItemTypeEnum::TextInput {
+                            panic!("on_submit can only be used in TextInput nodes");
+                        }
+
                         let event_type = match event_name {
                             "key_down" => quote! { EventType::KeyDown },
                             "key_up" => quote! { EventType::KeyUp },
@@ -988,6 +992,7 @@ impl RmlNode {
                             "window_resize" => quote! { EventType::WindowResize },
                             "window_focus" => quote! { EventType::WindowFocus },
                             "window_lost_focus" => quote! { EventType::WindowLostFocus },
+                            "submit" => quote! { EventType::Submit },
                             _ => return quote! {}, // Unknown event type
                         };
                         
@@ -1065,9 +1070,15 @@ impl RmlNode {
             engine.create_property(#temp_node, "right_margin".to_string(), AbstractValue::Number(0.0));
             engine.create_property(#temp_node, "visible".to_string(), AbstractValue::Bool(true));
 
-            // Repeater-specific default properties
             if #node_type == ItemTypeEnum::Repeater {
                 engine.create_property(#temp_node, "item_count".to_string(), AbstractValue::Number(0.0));
+            }
+            if #node_type == ItemTypeEnum::TextInput {
+                engine.create_property(#temp_node, "text".to_string(), AbstractValue::String(String::new()));
+                engine.create_property(#temp_node, "placeholder".to_string(), AbstractValue::String(String::new()));
+                engine.create_property(#temp_node, "focused".to_string(), AbstractValue::Bool(false));
+                engine.create_property(#temp_node, "font_size".to_string(), AbstractValue::Number(20.0));
+                engine.create_property(#temp_node, "text_color".to_string(), AbstractValue::Color(macroquad::prelude::BLACK));
             }
 
             #(#properties)*
@@ -1346,6 +1357,18 @@ impl RmlNode {
         }
         if properties.get(&format!("{}.visible", id)).is_none() {
             properties.insert(format!("{}.{}", id, "visible"), AbstractValue::Bool(false));
+        }
+
+        // Type-specific default properties for the properties_mapping (used by $ transforms)
+        if node_type_str == "TextInput" {
+            properties.entry(format!("{}.text", id)).or_insert(AbstractValue::String(String::new()));
+            properties.entry(format!("{}.placeholder", id)).or_insert(AbstractValue::String(String::new()));
+            properties.entry(format!("{}.focused", id)).or_insert(AbstractValue::Bool(false));
+            properties.entry(format!("{}.font_size", id)).or_insert(AbstractValue::Number(20.0));
+            properties.entry(format!("{}.text_color", id)).or_insert(AbstractValue::Color(WHITE));
+        }
+        if node_type_str == "Repeater" {
+            properties.entry(format!("{}.item_count", id)).or_insert(AbstractValue::Number(0.0));
         }
 
         (properties, node_hierachy)

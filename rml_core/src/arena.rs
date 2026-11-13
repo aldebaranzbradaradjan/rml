@@ -25,6 +25,7 @@ pub enum ItemTypeEnum {
     Repeater,
     Column,
     Row,
+    TextInput,
 }
 
 pub type ArenaNodeId = String;
@@ -74,6 +75,7 @@ impl ToTokens for ItemTypeEnum {
             ItemTypeEnum::Repeater => quote! { ItemTypeEnum::Repeater },
             ItemTypeEnum::Column => quote! { ItemTypeEnum::Column },
             ItemTypeEnum::Row => quote! { ItemTypeEnum::Row },
+            ItemTypeEnum::TextInput => quote! { ItemTypeEnum::TextInput },
         };
         tokenized.to_tokens(tokens);
     }

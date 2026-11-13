@@ -35,6 +35,10 @@ path = "src/smiley_example.rs"
 name = "repeater"
 path = "src/repeater_test.rs"
 
+[[bin]]
+name = "todo"
+path = "src/todo_test.rs"
+
 [dependencies]
 rml_core = { path = "../rml_core" }
 rml_macros = { path = "../rml_macros" }

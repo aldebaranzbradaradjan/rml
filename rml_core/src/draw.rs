@@ -418,6 +418,47 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
                 let minimal_width = if max_width < width { max_width } else { width };
                 draw_text_with_wrap(&text, x, y, minimal_width, line_height, &text_params);
             }
+            ItemTypeEnum::TextInput => {
+                let bg_color = engine.get_color_property_of_node(node_id, "color", WHITE);
+                draw_rectangle(x, y, width, height, bg_color);
+                // border: thicker when focused
+                let focused = engine.get_bool_property_of_node(node_id, "focused", false);
+                let border_color = if focused { BLUE } else { Color::from_rgba(120, 120, 120, 255) };
+                let border = if focused { 2.0 } else { 1.0 };
+                draw_rectangle_lines(x, y, width, height, border, border_color);
+
+                let text = engine.get_string_property_of_node(node_id, "text", String::new());
+                let placeholder = engine.get_string_property_of_node(node_id, "placeholder", String::new());
+                let font_size = engine.get_number_property_of_node(node_id, "font_size", 20.0);
+                let wanted_font = engine.get_string_property_of_node(node_id, "font", String::new());
+                let text_color = engine.get_color_property_of_node(node_id, "text_color", BLACK);
+
+                let (display_text, display_color) = if text.is_empty() && !focused {
+                    (placeholder, Color::from_rgba(150, 150, 150, 255))
+                } else {
+                    (text.clone(), text_color)
+                };
+
+                let padding = 6.0;
+                let text_params = TextParams {
+                    font: engine.get_font(&wanted_font),
+                    font_size: font_size as u16,
+                    font_scale: 1.0,
+                    color: display_color,
+                    ..Default::default()
+                };
+                let dims = measure_text(&display_text, text_params.font, text_params.font_size, 1.0);
+                draw_text_ex(&display_text, x + padding, y + (height + dims.offset_y) / 2.0, text_params);
+
+                // cursor blink (visible ~half the time based on frame time)
+                if focused {
+                    let cursor_x = x + padding + measure_text(&text, engine.get_font(&wanted_font), font_size as u16, 1.0).width;
+                    let blink = (macroquad::prelude::get_time() * 2.0) as u32 % 2 == 0;
+                    if blink {
+                        draw_line(cursor_x + 1.0, y + 4.0, cursor_x + 1.0, y + height - 4.0, 1.5, text_color);
+                    }
+                }
+            }
             ItemTypeEnum::MouseArea => {
                 // MouseArea is invisible by default, but can have a debug color
                 let debug = engine.get_bool_property_of_node(node_id, "debug", false);
