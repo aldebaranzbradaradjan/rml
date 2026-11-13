@@ -15,7 +15,7 @@ fn window_conf() -> Conf {
     }
 }
 
-// Field names must match RML template property names exactly.
+// Field names must match the RML template property names exactly.
 #[derive(RmlModelItem, Clone)]
 struct TodoItem {
     todo_text: String,
@@ -24,22 +24,16 @@ struct TodoItem {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // RmlModel<T> is internally Arc-backed — clone it freely, no Arc<Mutex<>> needed.
-    let todos = RmlModel::<TodoItem>::new("todo_row");
-    let todos_submit = todos.clone(); // captured by on_submit closure
-    let todos_add = todos.clone();    // captured by add-button on_click closure
-
     let mut engine = rml!(
         Node {
             id: root
             anchors: fill
             color: rgba(245, 245, 245, 255)
 
-            // on_ready is inlined at engine-init time (not a closure), so the
-            // generated todos_create_item / todos_delete_item fns are in scope.
+            // on_ready is inlined at engine-init time, so the generated
+            // todos_create_item / todos_delete_item fns are in scope.
             on_ready: {
-                todos.set_fns(todos_create_item, todos_delete_item);
-                engine.attach_model("todos", todos.clone(), todos_delete_item);
+                engine.attach_model_fns("todos", "todo_row", todos_create_item, todos_delete_item);
             }
 
             Text {
@@ -69,7 +63,7 @@ async fn main() {
                     on_submit: {
                         let text = $.todo_input.text.clone();
                         if !text.is_empty() {
-                            todos_submit.push(engine, TodoItem { todo_text: text, done: false });
+                            engine.model_push("todos", TodoItem { todo_text: text, done: false });
                             $.todo_input.text = "";
                         }
                     }
@@ -97,7 +91,7 @@ async fn main() {
                         on_click: {
                             let text = $.todo_input.text.clone();
                             if !text.is_empty() {
-                                todos_add.push(engine, TodoItem { todo_text: text, done: false });
+                                engine.model_push("todos", TodoItem { todo_text: text, done: false });
                                 $.todo_input.text = "";
                             }
                         }
@@ -140,9 +134,6 @@ async fn main() {
                                 id: todo_check_area
                                 anchors: fill
                                 on_click: {
-                                    // Updates the engine property (source of truth for display).
-                                    // todos.get(&engine, key) always reads fresh from engine,
-                                    // so this is fully visible through the model.
                                     $.todo_row.done = !$.todo_row.done;
                                 }
                             }
@@ -176,9 +167,6 @@ async fn main() {
                                 color: WHITE
                             }
 
-                            // Template callbacks are inside a generated fn item and cannot
-                            // capture outer-scope Arcs. Use engine.model_remove — it deletes
-                            // the node AND removes the key from the model.
                             MouseArea {
                                 id: todo_delete_area
                                 anchors: fill
@@ -193,8 +181,6 @@ async fn main() {
         }
     );
 
-    // Model is the source of truth.  No sync step needed in the loop.
-    // todos.get(&engine, key) / todos.iter(&engine) always read live data.
     loop {
         engine.process_events();
         clear_background(Color::from_rgba(245, 245, 245, 255));

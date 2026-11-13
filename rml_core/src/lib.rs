@@ -9,10 +9,10 @@ use arena::ArenaNodeId;
 pub use arena::{ArenaNode, ArenaTree, NodeId, PropertyMap, PropertyName, ItemTypeEnum};
 pub use properties::{AbstractValue, Property};
 pub use events::{SystemEvent, EventType, EventManager};
-pub use model::{RmlModel, RmlModelItem};
-use model::AttachedModelRef;
+pub use model::RmlModelItem;
+use model::AttachedModel;
 
-use std::{collections::{HashMap}, sync::{Arc}};
+use std::{collections::HashMap, sync::Arc};
 use macroquad::{color::Color};
 
 pub type CallbackId = usize;
@@ -240,7 +240,7 @@ pub struct RmlEngine {
     fonts: HashMap<String, macroquad::prelude::Font>,
     textures: HashMap<String, macroquad::prelude::Texture2D>,
 
-    models: HashMap<String, AttachedModelRef>,
+    models: HashMap<String, AttachedModel>,
 }
 
 impl RmlEngine {
@@ -453,34 +453,86 @@ impl RmlEngine {
         self.arena.id_to_node_id.get(id).copied()
     }
 
-    /// Register a `RmlModel<T>` with the engine under `repeater_id`.
-    /// After this, `engine.model_remove(repeater_id, key)` will delete the
-    /// Repeater node AND keep the model's key list in sync.
-    /// Call from an `on_ready` block where the generated delete fn is in scope.
-    pub fn attach_model<T: RmlModelItem>(
+    /// Register a Repeater model with the engine.
+    ///
+    /// After this call, use `engine.model_push`, `engine.model_remove`,
+    /// `engine.model_get` and `engine.model_iter` to manipulate the list.
+    /// Call from an `on_ready` block where the generated fns are in scope:
+    /// ```ignore
+    /// on_ready: {
+    ///     engine.attach_model_fns("todos", "todo_row", todos_create_item, todos_delete_item);
+    /// }
+    /// ```
+    pub fn attach_model_fns(
         &mut self,
         repeater_id: &str,
-        model: RmlModel<T>,
+        template_id: &str,
+        create_fn: fn(&mut RmlEngine, u32) -> u32,
         delete_fn: fn(&mut RmlEngine, u32),
     ) {
         self.models.insert(
             repeater_id.to_string(),
-            AttachedModelRef::new(model, delete_fn),
+            AttachedModel::new(template_id, create_fn, delete_fn),
         );
     }
 
-    /// Delete the Repeater node for `key` and update the attached model's items.
-    /// Use this inside template callbacks (which cannot capture outer-scope models).
-    /// Panics if no model is attached for `repeater_id`.
-    pub fn model_remove(&mut self, repeater_id: &str, key: u32) {
-        // Pull out the ref to avoid holding a borrow while calling delete_fn(&mut self).
-        let Some(attached) = self.models.remove(repeater_id) else {
-            panic!("model_remove: no model attached for '{}'", repeater_id);
+    /// Add an item to a registered model. Creates the Repeater node immediately.
+    /// Returns the stable key (accessible as `$.node.index` in the template).
+    pub fn model_push<T: RmlModelItem>(&mut self, repeater_id: &str, item: T) -> u32 {
+        // Extract what we need and drop the borrow before calling create_fn.
+        let (key, node_id, create_fn) = {
+            let attached = self.models.get_mut(repeater_id)
+                .unwrap_or_else(|| panic!("model_push: no model attached for '{}'", repeater_id));
+            let key = attached.next_key;
+            attached.next_key += 1;
+            attached.keys.push(key);
+            (key, format!("{}_{}", attached.template_id, key), attached.create_fn)
         };
-        let delete_fn = attached.delete_fn;
-        (attached.erased_remove)(key);     // remove from model.items
-        delete_fn(self, key);              // delete the engine node
-        self.models.insert(repeater_id.to_string(), attached);
+        create_fn(self, key);
+        item.write_to_engine(self, &node_id);
+        key
+    }
+
+    /// Remove an item by key. Deletes the Repeater node immediately.
+    pub fn model_remove(&mut self, repeater_id: &str, key: u32) {
+        let (delete_fn, found) = {
+            let Some(attached) = self.models.get_mut(repeater_id) else {
+                panic!("model_remove: no model attached for '{}'", repeater_id);
+            };
+            let found = attached.keys.contains(&key);
+            if found { attached.keys.retain(|k| *k != key); }
+            (attached.delete_fn, found)
+        };
+        if found { delete_fn(self, key); }
+    }
+
+    /// Read one item's current state from the engine (always fresh).
+    pub fn model_get<T: RmlModelItem>(&self, repeater_id: &str, key: u32) -> Option<T> {
+        let attached = self.models.get(repeater_id)?;
+        if attached.keys.contains(&key) {
+            let node_id = format!("{}_{}", attached.template_id, key);
+            Some(T::read_from_engine(self, &node_id))
+        } else {
+            None
+        }
+    }
+
+    /// Iterate all items, reading fresh state from the engine.
+    pub fn model_iter<T: RmlModelItem>(&self, repeater_id: &str) -> Vec<(u32, T)> {
+        let Some(attached) = self.models.get(repeater_id) else { return Vec::new(); };
+        let keys = attached.keys.clone();
+        let template_id = attached.template_id.clone();
+        keys.into_iter()
+            .map(|key| (key, T::read_from_engine(self, &format!("{}_{}", template_id, key))))
+            .collect()
+    }
+
+    pub fn model_len(&self, repeater_id: &str) -> usize {
+        self.models.get(repeater_id).map(|m| m.keys.len()).unwrap_or(0)
+    }
+
+    pub fn model_keys(&self, repeater_id: &str) -> Vec<u32> {
+        self.models.get(repeater_id).map(|m| m.keys.clone()).unwrap_or_default()
     }
     pub fn add_property_to_node(&mut self, node_id: NodeId, name: PropertyName, property_id: PropertyId) {
         if let Some(node) = self.arena.get_node_mut(node_id) {
@@ -987,9 +1039,8 @@ pub mod prelude {
         get_key_event,
         SystemEvent,
         NodeId,
-        RmlModel,
         RmlModelItem,
-        // attach_model / model_remove are methods on RmlEngine, re-exported via RmlEngine
+        // model methods are on RmlEngine: attach_model_fns, model_push, model_remove, model_get, model_iter
         get_mouse_event_pos,
         get_mouse_wheel_delta_x,
         get_mouse_wheel_delta_y,
