@@ -391,7 +391,7 @@ fn make_setter(node_id: &str, prop: &str, av: &AbstractValue, value: TokenStream
             quote! { engine.set_property_of_node(#node_id, #prop, AbstractValue::Number(#value)); }
         }
         AbstractValue::String(_) => {
-            quote! { engine.set_property_of_node(#node_id, #prop, AbstractValue::String(#value)); }
+            quote! { engine.set_property_of_node(#node_id, #prop, AbstractValue::String((#value).to_string())); }
         }
         AbstractValue::Bool(_) => {
             quote! { engine.set_property_of_node(#node_id, #prop, AbstractValue::Bool(#value)); }
