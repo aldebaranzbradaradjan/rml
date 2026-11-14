@@ -709,3 +709,318 @@ fn test_on_ready_cross_node_write() {
     );
     assert_eq!(engine.get_number_property_of_node("target", "value", 0.0), 55.0);
 }
+
+// ---------------------------------------------------------------------------
+// Group 14 – $.node.id virtual property
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_dollar_node_id_in_binding() {
+    // $.n.id expands to the string literal "n" at macro-expansion time.
+    let engine = rml!(
+        Node {
+            id: n
+            string my_id: { $.n.id }
+        }
+    );
+    assert_eq!(
+        engine.get_string_property_of_node("n", "my_id", "".to_string()),
+        "n"
+    );
+}
+
+#[test]
+fn test_dollar_node_id_in_callback() {
+    // $.target.id in a callback expands to the literal "target".
+    let mut engine = rml!(
+        Node {
+            id: root
+            string last: ""
+            Node {
+                id: target
+                MouseArea {
+                    id: ma
+                    on_click: { $.root.last = $.target.id }
+                }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(
+        engine.get_string_property_of_node("root", "last", "".to_string()),
+        "target"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Group 15 – $.node.flat_children_count
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_flat_children_count_no_repeater() {
+    // Without a Repeater, flat_children_count == children_count.
+    let mut engine = rml!(
+        Node {
+            id: root
+            number cnt: 0
+            Node { id: a }
+            Node { id: b }
+            Node { id: c }
+            MouseArea {
+                id: ma
+                on_click: { $.root.cnt = $.root.flat_children_count as f32 }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    // root has: a, b, c, ma → 4 direct children
+    assert_eq!(engine.get_number_property_of_node("root", "cnt", 0.0), 4.0);
+}
+
+// ---------------------------------------------------------------------------
+// Group 16 – string += concat
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_string_concat_compound_assign() {
+    let mut engine = rml!(
+        Node {
+            id: n
+            string msg: "hello"
+            MouseArea {
+                id: ma
+                on_click: { $.n.msg += " world" }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(
+        engine.get_string_property_of_node("n", "msg", "".to_string()),
+        "hello world"
+    );
+}
+
+#[test]
+fn test_string_concat_accumulates_over_clicks() {
+    let mut engine = rml!(
+        Node {
+            id: n
+            string log: ""
+            MouseArea {
+                id: ma
+                on_click: { $.n.log += "x" }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    engine.fire_click_on_node("ma");
+    engine.fire_click_on_node("ma");
+    assert_eq!(
+        engine.get_string_property_of_node("n", "log", "".to_string()),
+        "xxx"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Group 17 – color type property with get_color_property_of_node assert
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_color_property_literal_block() {
+    // `color prop: { RED }` stores the color and can be read back.
+    let engine = rml!(
+        Node {
+            id: n
+            color background: { RED }
+        }
+    );
+    let c = engine.get_color_property_of_node("n", "background", WHITE);
+    assert_eq!(c, RED);
+}
+
+#[test]
+fn test_color_property_via_typed_keyword() {
+    // `color prop_name: { ... }` with explicit `color` type keyword.
+    let engine = rml!(
+        Rectangle {
+            id: r
+            color fill: { BLUE }
+        }
+    );
+    let c = engine.get_color_property_of_node("r", "fill", WHITE);
+    assert_eq!(c, BLUE);
+}
+
+#[test]
+fn test_color_set_in_callback() {
+    // Color property changed via a dollar setter in on_click.
+    let mut engine = rml!(
+        Node {
+            id: n
+            color tint: { GRAY }
+            MouseArea {
+                id: ma
+                on_click: { $.n.tint = ORANGE }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    let c = engine.get_color_property_of_node("n", "tint", WHITE);
+    assert_eq!(c, ORANGE);
+}
+
+#[test]
+fn test_color_reactive_binding() {
+    // Color binding is re-evaluated when the source bool changes.
+    let mut engine = rml!(
+        Node {
+            id: src
+            bool active: false
+            Node {
+                id: dst
+                color tint: { if $.src.active { GREEN } else { RED } }
+            }
+        }
+    );
+    // initial: active=false → RED
+    assert_eq!(engine.get_color_property_of_node("dst", "tint", WHITE), RED);
+
+    engine.set_property_of_node("src", "active", AbstractValue::Bool(true));
+    engine.run_callbacks();
+    // after toggle: active=true → GREEN
+    assert_eq!(engine.get_color_property_of_node("dst", "tint", WHITE), GREEN);
+}
+
+// ---------------------------------------------------------------------------
+// Group 18 – color literals: rgb(), rgba(), #RRGGBB
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_rgb_color_literal() {
+    // rgb(255, 0, 0) → Color::new(1.0, 0.0, 0.0, 1.0).
+    // Note: macroquad's RED constant is NOT (1,0,0) — it is a stylised tomato red.
+    let engine = rml!(
+        Node {
+            id: n
+            color c: rgb(255, 0, 0)
+        }
+    );
+    assert_eq!(
+        engine.get_color_property_of_node("n", "c", WHITE),
+        Color::new(1.0, 0.0, 0.0, 1.0)
+    );
+}
+
+#[test]
+fn test_rgba_color_literal() {
+    // rgba(r, g, b, a): r/g/b are 0–255; a is 0.0–1.0 (already a float).
+    let engine = rml!(
+        Node {
+            id: n
+            color c: rgba(0, 0, 255, 1.0)
+        }
+    );
+    assert_eq!(
+        engine.get_color_property_of_node("n", "c", WHITE),
+        Color::new(0.0, 0.0, 1.0, 1.0)
+    );
+}
+
+#[test]
+fn test_hex_color_literal_letters_only() {
+    // #RRGGBB where all hex chars are letters → tokenises as # Ident("ff0000").
+    let engine = rml!(
+        Node {
+            id: n
+            color c: #ff0000
+        }
+    );
+    assert_eq!(
+        engine.get_color_property_of_node("n", "c", WHITE),
+        Color::new(1.0, 0.0, 0.0, 1.0)
+    );
+}
+
+#[test]
+fn test_hex_color_literal_all_digits() {
+    // #123456 — all decimal digits → tokenises as # LitInt("123456", suffix "").
+    // Expected: r=0x12=18, g=0x34=52, b=0x56=86, a=255.
+    // Note: #0000ff is NOT supported: `0000` and `ff` tokenise as two separate
+    // tokens in Rust's lexer (integer + identifier), so the hex parser only sees
+    // four digits and the validation fails.
+    let engine = rml!(
+        Node {
+            id: n
+            color c: #123456
+        }
+    );
+    assert_eq!(
+        engine.get_color_property_of_node("n", "c", WHITE),
+        Color::from_rgba(0x12, 0x34, 0x56, 0xff)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Group 19 – $.node.childrens[i].prop get / set
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_childrens_getter_by_index() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number result: 0
+            Node { id: c0  number value: 10 }
+            Node { id: c1  number value: 20 }
+            Node { id: c2  number value: 30 }
+            MouseArea {
+                id: ma
+                on_click: { $.root.result = $.root.childrens[1].value }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    // childrens[1] is c1 (value=20); ma is at index 3
+    assert_eq!(engine.get_number_property_of_node("root", "result", 0.0), 20.0);
+}
+
+#[test]
+fn test_childrens_setter_by_index() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            Node { id: c0  number value: 0 }
+            Node { id: c1  number value: 0 }
+            MouseArea {
+                id: ma
+                on_click: { $.root.childrens[0].value = 99.0 }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(engine.get_number_property_of_node("c0", "value", 0.0), 99.0);
+    // c1 must be untouched
+    assert_eq!(engine.get_number_property_of_node("c1", "value", 0.0), 0.0);
+}
+
+#[test]
+fn test_childrens_id_virtual_property() {
+    // $.root.childrens[i].id returns the runtime string id of the i-th child.
+    let mut engine = rml!(
+        Node {
+            id: root
+            string found: ""
+            Node { id: c0 }
+            Node { id: c1 }
+            MouseArea {
+                id: ma
+                on_click: { $.root.found = $.root.childrens[1].id }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(
+        engine.get_string_property_of_node("root", "found", "".to_string()),
+        "c1"
+    );
+}
