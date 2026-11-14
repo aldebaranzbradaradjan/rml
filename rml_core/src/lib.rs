@@ -731,9 +731,23 @@ impl RmlEngine {
     pub fn get_event_manager(&self) -> &EventManager {
         &self.event_manager
     }
-    
+
     pub fn get_event_manager_mut(&mut self) -> &mut EventManager {
         &mut self.event_manager
+    }
+
+    /// Fire a Click event on `node_id_str`. Useful in tests to trigger `on_click` callbacks.
+    pub fn fire_click_on_node(&mut self, node_id_str: &str) {
+        if let Some(node_id) = self.get_node_id(node_id_str) {
+            self.handle_system_event(&SystemEvent::Click { node_id, x: 0.0, y: 0.0, button: macroquad::prelude::MouseButton::Left });
+        }
+    }
+
+    /// Fire a Submit event on `node_id_str`. Useful in tests to trigger `on_submit` callbacks.
+    pub fn fire_submit_on_node(&mut self, node_id_str: &str) {
+        if let Some(node_id) = self.get_node_id(node_id_str) {
+            self.handle_system_event(&SystemEvent::Submit { node_id });
+        }
     }
     
     pub fn set_focused_node(&mut self, node_id_str: &str) {
