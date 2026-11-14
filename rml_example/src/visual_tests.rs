@@ -1,0 +1,640 @@
+// Visual regression test runner for RML.
+//
+// Run:  cargo run --bin visual_tests
+//       cargo run --bin visual_tests -- --update-golden   (regenerate references)
+//
+// Each test renders an RML scene into an offscreen 400×300 render-target,
+// then either saves the PNG as the golden reference or pixel-diffs it against
+// the stored reference and reports pass / fail.
+//
+// Golden PNGs live in tests/snapshots/ and are committed to git so that any
+// visual regression is caught by CI even without a display.
+
+use macroquad::prelude::*;
+use rml_core::draw::draw_childs;
+use rml_core::prelude::*;
+use rml_macros::rml;
+use std::path::{Path, PathBuf};
+
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
+
+const W: u32 = 400;
+const H: u32 = 300;
+const BG: Color = Color::new(0.12, 0.12, 0.12, 1.0); // dark background for contrast
+
+/// Default tolerance for pure-geometry tests (must be pixel-perfect).
+const GEO_TOLERANCE: f64 = 0.0001;
+/// Relaxed tolerance for tests containing Text nodes: macroquad's font atlas
+/// uses HashMap internally (random seed per run) which shifts glyph positions
+/// slightly, causing small antialiasing differences between process invocations.
+const TEXT_TOLERANCE: f64 = 0.08;
+
+fn conf() -> Conf {
+    Conf {
+        window_title: "RML Visual Tests".to_owned(),
+        window_width: W as i32,
+        window_height: H as i32,
+        window_resizable: false,
+        platform: miniquad::conf::Platform {
+            linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn snapshot_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots")
+}
+
+// ---------------------------------------------------------------------------
+// Image utilities
+// ---------------------------------------------------------------------------
+
+/// Flip image rows (OpenGL render-target puts row 0 at the bottom).
+fn flip_y(img: Image) -> Image {
+    let w = img.width as usize;
+    let h = img.height as usize;
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let src = (h - 1 - y) * w * 4;
+        let dst = y * w * 4;
+        out[dst..dst + w * 4].copy_from_slice(&img.bytes[src..src + w * 4]);
+    }
+    Image { bytes: out, width: img.width, height: img.height }
+}
+
+/// Average per-channel absolute difference, normalised to [0, 1].
+fn pixel_diff(a: &Image, b: &Image) -> f64 {
+    if a.width != b.width || a.height != b.height {
+        return 1.0;
+    }
+    let sum: u64 = a
+        .bytes
+        .iter()
+        .zip(b.bytes.iter())
+        .map(|(&p, &q)| (p as i32 - q as i32).unsigned_abs() as u64)
+        .sum();
+    sum as f64 / (a.bytes.len() as f64 * 255.0)
+}
+
+/// Save an amplified difference image to help diagnose failures.
+fn save_diff_image(a: &Image, b: &Image, path: &Path) {
+    if a.width != b.width || a.height != b.height {
+        return;
+    }
+    let bytes: Vec<u8> = a
+        .bytes
+        .iter()
+        .zip(b.bytes.iter())
+        .map(|(&p, &q)| (p as i32 - q as i32).unsigned_abs().saturating_mul(8) as u8)
+        .collect();
+    let diff = Image { bytes, width: a.width, height: a.height };
+    diff.export_png(path.to_str().unwrap());
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+/// Render `root_id` and its subtree into an offscreen 400×300 texture and
+/// return the correctly-oriented (Y-flipped) pixel data.
+///
+/// We use a Camera2D that maps screen coordinates (Y-down, pixel units) onto
+/// the render-target.  The texture is read **before** `next_frame()` to avoid
+/// macroquad reusing the GL texture object for the next frame.
+/// `set_default_camera()` triggers a batcher flush so the render-target
+/// texture already contains the draw output at that point.
+async fn capture(engine: &mut RmlEngine, root_id: &str) -> Image {
+    let rt = render_target(W, H);
+    set_camera(&Camera2D {
+        zoom: vec2(2.0 / W as f32, -2.0 / H as f32),
+        target: vec2(W as f32 / 2.0, H as f32 / 2.0),
+        render_target: Some(rt.clone()),
+        ..Default::default()
+    });
+    clear_background(BG);
+    draw_childs(engine, root_id, (0.0, 0.0));
+    // Switching back to the default camera flushes the batcher: all draw calls
+    // above are now committed to the render-target's texture.
+    set_default_camera();
+    let image = flip_y(rt.texture.get_texture_data());
+    next_frame().await; // keep window alive; does NOT affect rt anymore
+    image
+}
+
+// ---------------------------------------------------------------------------
+// Test case type
+// ---------------------------------------------------------------------------
+
+struct Snap {
+    name: &'static str,
+    image: Image,
+    /// Per-test tolerance; use GEO_TOLERANCE for geometry, TEXT_TOLERANCE for text.
+    tolerance: f64,
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+#[macroquad::main(conf)]
+async fn main() {
+    let update_golden = std::env::args().any(|a| a == "--update-golden");
+    std::fs::create_dir_all(snapshot_dir()).unwrap();
+
+    let mut snaps: Vec<Snap> = Vec::new();
+
+    // -----------------------------------------------------------------------
+    // Scene 1 – basic_rectangle
+    // A single blue rectangle: validates Rectangle rendering and color.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: rect
+                    number x: 50
+                    number y: 50
+                    number width: 300
+                    number height: 200
+                    color color: { BLUE }
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "basic_rectangle",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 2 – three_colored_rectangles
+    // Red / Green / Blue rectangles side by side: validates multiple children.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: r1
+                    number x: 10
+                    number y: 100
+                    number width: 110
+                    number height: 100
+                    color color: { RED }
+                }
+                Rectangle {
+                    id: r2
+                    number x: 145
+                    number y: 100
+                    number width: 110
+                    number height: 100
+                    color color: { GREEN }
+                }
+                Rectangle {
+                    id: r3
+                    number x: 280
+                    number y: 100
+                    number width: 110
+                    number height: 100
+                    color color: { BLUE }
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "three_colored_rectangles",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 3 – text_rendering
+    // Text node with a string: validates font rendering pipeline.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Text {
+                    id: lbl
+                    number x: 20
+                    number y: 80
+                    string text: "Hello, RML!"
+                    number font_size: 36
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "text_rendering",
+            image: capture(&mut engine, "scene").await,
+            tolerance: TEXT_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 4 – text_number_binding
+    // Text whose content is a reactive binding to a number property.
+    // Validates that AbstractValue::Number renders via Display as "0".
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: box1
+                    number x: 50
+                    number y: 80
+                    number width: 300
+                    number height: 80
+                    number counter: 0
+                    color color: { DARKGRAY }
+                    Text {
+                        id: lbl
+                        anchors: center
+                        string text: { $.box1.counter }
+                        number font_size: 40
+                        color color: { WHITE }
+                    }
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "text_number_binding_initial",
+            image: capture(&mut engine, "scene").await,
+            tolerance: TEXT_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 5 – counter_after_click
+    // Same scene as 4, but after clicking the MouseArea the counter becomes 1.
+    // Validates on_click callback + reactive binding propagation into text.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: box2
+                    number x: 50
+                    number y: 80
+                    number width: 300
+                    number height: 80
+                    number counter: 0
+                    color color: { DARKGRAY }
+                    Text {
+                        id: lbl2
+                        anchors: center
+                        string text: { $.box2.counter }
+                        number font_size: 40
+                        color color: { WHITE }
+                    }
+                    MouseArea {
+                        id: ma
+                        anchors: fill
+                        on_click: { $.box2.counter += 1.0 }
+                    }
+                }
+            }
+        );
+        engine.fire_click_on_node("ma");
+        engine.run_callbacks(); // propagate counter → text binding
+        snaps.push(Snap {
+            name: "counter_after_click",
+            image: capture(&mut engine, "scene").await,
+            tolerance: TEXT_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 6 – counter_three_clicks
+    // Counter incremented three times → shows 3.
+    // Validates that on_click can be fired multiple times reliably.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: box3
+                    number x: 50
+                    number y: 80
+                    number width: 300
+                    number height: 80
+                    number counter: 0
+                    color color: { DARKBLUE }
+                    Text {
+                        id: lbl3
+                        anchors: center
+                        string text: { $.box3.counter }
+                        number font_size: 40
+                        color color: { WHITE }
+                    }
+                    MouseArea {
+                        id: ma3
+                        anchors: fill
+                        on_click: { $.box3.counter += 1.0 }
+                    }
+                }
+            }
+        );
+        engine.fire_click_on_node("ma3");
+        engine.fire_click_on_node("ma3");
+        engine.fire_click_on_node("ma3");
+        engine.run_callbacks();
+        snaps.push(Snap {
+            name: "counter_three_clicks",
+            image: capture(&mut engine, "scene").await,
+            tolerance: TEXT_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 7 – bool_visibility
+    // Two rectangles: one visible (bool visible: true) one invisible (false).
+    // Validates that the `visible` property hides nodes in draw_childs.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: shown
+                    number x: 50
+                    number y: 100
+                    number width: 130
+                    number height: 100
+                    color color: { GREEN }
+                    bool visible: true
+                }
+                Rectangle {
+                    id: hidden
+                    number x: 220
+                    number y: 100
+                    number width: 130
+                    number height: 100
+                    color color: { RED }
+                    bool visible: false
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "bool_visibility",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 8 – reactive_binding_propagation
+    // Rectangle B's color binding depends on a bool flag on rectangle A.
+    // Toggling the flag should change B's color; we render after the toggle.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: src
+                    number x: 10
+                    number y: 100
+                    number width: 100
+                    number height: 100
+                    bool flag: false
+                    color color: { GRAY }
+                }
+                Rectangle {
+                    id: dst
+                    number x: 130
+                    number y: 100
+                    number width: 100
+                    number height: 100
+                    color color: {
+                        if $.src.flag { YELLOW } else { PURPLE }
+                    }
+                }
+                MouseArea {
+                    id: toggle_ma
+                    number x: 10
+                    number y: 100
+                    number width: 100
+                    number height: 100
+                    on_click: { $.src.flag = true }
+                }
+            }
+        );
+
+        // Before toggle: dst should be PURPLE
+        snaps.push(Snap {
+            name: "reactive_binding_initial",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+
+        // After toggle: dst should be YELLOW
+        engine.fire_click_on_node("toggle_ma");
+        engine.run_callbacks();
+        snaps.push(Snap {
+            name: "reactive_binding_after_toggle",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 9 – nested_rectangles
+    // Nested rectangles using explicit child offsets.
+    // Validates that children are drawn at parent + child offset.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: outer
+                    number x: 40
+                    number y: 40
+                    number width: 320
+                    number height: 220
+                    color color: { DARKBLUE }
+                    Rectangle {
+                        id: inner
+                        number x: 40
+                        number y: 40
+                        number width: 240
+                        number height: 140
+                        color color: { SKYBLUE }
+                        Rectangle {
+                            id: core
+                            number x: 40
+                            number y: 40
+                            number width: 160
+                            number height: 60
+                            color color: { WHITE }
+                        }
+                    }
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "nested_rectangles",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 10 – string_setter_in_callback
+    // A text node whose string property is updated by an on_click callback.
+    // Validates that string setters reach the draw pipeline.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: bg
+                    number x: 50
+                    number y: 100
+                    number width: 300
+                    number height: 80
+                    color color: { DARKGRAY }
+                    string label: "initial"
+                    Text {
+                        id: msg
+                        anchors: center
+                        string text: { $.bg.label }
+                        number font_size: 24
+                        color color: { WHITE }
+                    }
+                    MouseArea {
+                        id: click_ma
+                        anchors: fill
+                        on_click: { $.bg.label = "clicked!".to_string() }
+                    }
+                }
+            }
+        );
+
+        // initial state
+        snaps.push(Snap {
+            name: "string_setter_initial",
+            image: capture(&mut engine, "scene").await,
+            tolerance: TEXT_TOLERANCE,
+        });
+
+        // after click
+        engine.fire_click_on_node("click_ma");
+        engine.run_callbacks();
+        snaps.push(Snap {
+            name: "string_setter_after_click",
+            image: capture(&mut engine, "scene").await,
+            tolerance: TEXT_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene 11 – function_call_visual
+    // Simple-name function modifies a property; result is visible in render.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+
+                fn set_orange() {
+                    $.color_box.color = ORANGE
+                }
+
+                Rectangle {
+                    id: color_box
+                    number x: 100
+                    number y: 100
+                    number width: 200
+                    number height: 100
+                    color color: { GRAY }
+                    MouseArea {
+                        id: fn_ma
+                        anchors: fill
+                        on_click: { $.scene.set_orange() }
+                    }
+                }
+            }
+        );
+
+        snaps.push(Snap {
+            name: "function_call_initial",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+
+        engine.fire_click_on_node("fn_ma");
+        snaps.push(Snap {
+            name: "function_call_after_click",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Compare or save snapshots
+    // -----------------------------------------------------------------------
+
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut generated = 0usize;
+
+    for snap in &snaps {
+        let golden_path = snapshot_dir().join(format!("{}.png", snap.name));
+
+        if update_golden || !golden_path.exists() {
+            snap.image.export_png(golden_path.to_str().unwrap());
+            println!("[GOLDEN] {}", snap.name);
+            generated += 1;
+        } else {
+            let golden_bytes = match std::fs::read(&golden_path) {
+                Ok(b) => b,
+                Err(e) => {
+                    println!("[ERROR]  {} — could not read golden: {}", snap.name, e);
+                    failed += 1;
+                    continue;
+                }
+            };
+            match Image::from_file_with_format(&golden_bytes, None) {
+                Ok(golden) => {
+                    let diff = pixel_diff(&snap.image, &golden);
+                    if diff <= snap.tolerance {
+                        println!("[PASS]   {} (diff: {:.4}%)", snap.name, diff * 100.0);
+                        passed += 1;
+                    } else {
+                        println!("[FAIL]   {} (diff: {:.4}%)", snap.name, diff * 100.0);
+                        let actual = snapshot_dir().join(format!("{}_actual.png", snap.name));
+                        let diff_p = snapshot_dir().join(format!("{}_diff.png", snap.name));
+                        snap.image.export_png(actual.to_str().unwrap());
+                        save_diff_image(&snap.image, &golden, &diff_p);
+                        failed += 1;
+                    }
+                }
+                Err(e) => {
+                    println!("[ERROR]  {} — could not decode golden: {}", snap.name, e);
+                    failed += 1;
+                }
+            }
+        }
+    }
+
+    println!(
+        "\n{} passed  {}  {}",
+        passed,
+        if failed > 0 { format!("{} FAILED", failed) } else { "0 failed".to_string() },
+        if generated > 0 { format!("({} golden images generated)", generated) } else { String::new() }
+    );
+
+    std::process::exit(if failed > 0 { 1 } else { 0 });
+}

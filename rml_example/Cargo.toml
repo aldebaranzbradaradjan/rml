@@ -43,6 +43,10 @@ path = "src/todo_test.rs"
 name = "todo_model"
 path = "src/todo_model_test.rs"
 
+[[bin]]
+name = "visual_tests"
+path = "src/visual_tests.rs"
+
 [dependencies]
 rml_core = { path = "../rml_core" }
 rml_macros = { path = "../rml_macros" }
