@@ -87,9 +87,9 @@ pub fn rml(input: TokenStream) -> TokenStream {
         false,
         false,
     );
-    let generated_node = generated.1;
-    let generated_functions = generated.2;
-    let generated_initializer = generated.3;
+    let generated_node = generated.node;
+    let generated_functions = generated.fns;
+    let generated_initializer = generated.init;
 
     let functions_name: Vec<String> = parsed_node
         .functions
@@ -119,7 +119,6 @@ pub fn rml(input: TokenStream) -> TokenStream {
         .unwrap();
 
     let generated_node_raw = generated_node.to_string();
-    let _ = std::fs::write("/tmp/rml_gen_node_raw.txt", &generated_node_raw);
     let generated_node =
         inject_engine_text_based(&generated_node_raw, "engine", false, false, &functions_name);
     let generated_node = generated_node.parse::<proc_macro2::TokenStream>().unwrap();
@@ -134,8 +133,6 @@ pub fn rml(input: TokenStream) -> TokenStream {
         }
     };
 
-    let result_str = result.to_string();
-    let _ = std::fs::write("/tmp/rml_generated.txt", &result_str);
     TokenStream::from(result)
 }
 

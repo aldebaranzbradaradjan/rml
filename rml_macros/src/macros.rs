@@ -517,6 +517,202 @@ impl RmlNode {
 }
 
 
+/// Applies `transform_dollar_tokens` to a block unless we are inside a Repeater
+/// (where ids are only known at runtime and transformation is deferred).
+fn resolve_block(
+    oblock: proc_macro2::TokenStream,
+    parent_is_repeater: bool,
+    id: &str,
+    parent_id: &str,
+    pm: &HashMap<String, AbstractValue>,
+    nh: &[(String, Vec<String>)],
+) -> proc_macro2::TokenStream {
+    if !parent_is_repeater {
+        transform_dollar_tokens(oblock, id, parent_id, pm, nh)
+    } else {
+        oblock
+    }
+}
+
+/// Wraps a callback body + binding call.
+/// Inside a Repeater (`ancestor_is_repeater`) the Arc<str> `new_id` must be
+/// re-cloned around any `move` closure so it doesn't get consumed early.
+fn gen_callback_binding(
+    block_ts: proc_macro2::TokenStream,
+    binding: proc_macro2::TokenStream,
+    ancestor_is_repeater: bool,
+) -> proc_macro2::TokenStream {
+    if ancestor_is_repeater {
+        quote! {
+            {
+                let new_id_b = new_id.clone();
+                let new_id = new_id.clone();
+                let cb_id = engine.add_callback(move |engine| { #block_ts });
+                let new_id = new_id_b.clone();
+                #binding
+            }
+        }
+    } else {
+        quote! {
+            let cb_id = engine.add_callback(move |engine| { #block_ts });
+            #binding
+        }
+    }
+}
+
+fn insert_default_props(properties: &mut HashMap<String, AbstractValue>, id: &str, node_type_str: &str) {
+    let mut n = |prop: &str, v: AbstractValue| {
+        properties.entry(format!("{}.{}", id, prop)).or_insert(v);
+    };
+    n("node_name",        AbstractValue::String("".to_string()));
+    n("x",               AbstractValue::Number(0.0));
+    n("y",               AbstractValue::Number(0.0));
+    n("width",           AbstractValue::Number(0.0));
+    n("height",          AbstractValue::Number(0.0));
+    n("computed_x",      AbstractValue::Number(0.0));
+    n("computed_y",      AbstractValue::Number(0.0));
+    n("computed_width",  AbstractValue::Number(0.0));
+    n("computed_height", AbstractValue::Number(0.0));
+    n("color",           AbstractValue::Color(WHITE));
+    n("anchors",         AbstractValue::String("".to_string()));
+    n("margins",         AbstractValue::Number(0.0));
+    n("top_margin",      AbstractValue::Number(0.0));
+    n("bottom_margin",   AbstractValue::Number(0.0));
+    n("left_margin",     AbstractValue::Number(0.0));
+    n("right_margin",    AbstractValue::Number(0.0));
+    n("visible",         AbstractValue::Bool(false));
+
+    match node_type_str {
+        "TextInput" => {
+            n("text",              AbstractValue::String(String::new()));
+            n("placeholder",       AbstractValue::String(String::new()));
+            n("focused",           AbstractValue::Bool(false));
+            n("font_size",         AbstractValue::Number(16.0));
+            n("text_color",        AbstractValue::Color(WHITE));
+            n("placeholder_color", AbstractValue::Color(WHITE));
+            n("padding",           AbstractValue::Number(6.0));
+        }
+        "Rectangle" => {
+            n("border_width", AbstractValue::Number(0.0));
+            n("border_color", AbstractValue::Color(WHITE));
+        }
+        "Repeater" => {
+            n("item_count", AbstractValue::Number(0.0));
+        }
+        _ => {}
+    }
+}
+
+fn gen_repeater_functions(
+    id: &str,
+    child: &NodeCode,
+    properties: &[(PropertyType, PropertyKey, Value)],
+    properties_mapping: &HashMap<String, AbstractValue>,
+    node_hierarchy: &[(String, Vec<String>)],
+) -> (String, Vec<proc_macro2::TokenStream>) {
+    let r_child_node_id = child.id.clone();
+    let child_temp_var = format_ident!("temp_node_{}", r_child_node_id);
+    let r_child_node = quote! { #child_temp_var };
+    let r_child_functions = child.fns.clone();
+
+    let mut pm = properties_mapping.clone();
+    pm.insert(format!("{}.index", r_child_node_id), AbstractValue::Number(0.0));
+
+    let r_child_initializer = transform_dollar_tokens(child.init.clone(), &r_child_node_id, id, &pm, node_hierarchy);
+    let r_child_code     = transform_dollar_tokens(child.node.clone(), &r_child_node_id, id, &pm, node_hierarchy);
+
+    // Diversify all ids in the child code so each repeater instance gets unique node ids.
+    let mut replacement_map = Vec::new();
+    collect_children(node_hierarchy, id, &mut replacement_map);
+
+    let mut r_child_code_string = r_child_code.to_string();
+    let mut r_child_initializer_string = r_child_initializer.to_string();
+    for child_id in &replacement_map {
+        let fmt_expr = format!("format!(\"{child_id}_{{}}\", &*new_id)");
+        let pat_sp   = format!("\"{}\" . to_string ()", child_id);
+        let pat_ns   = format!("\"{}\".to_string()", child_id);
+        let ref_pat  = format!("\"{}\"", child_id);
+        let ref_rep  = format!("(&{})", fmt_expr);
+        for s in [&mut r_child_code_string, &mut r_child_initializer_string] {
+            *s = s.replace(&pat_sp,  &fmt_expr);
+            *s = s.replace(&pat_ns,  &fmt_expr);
+            *s = s.replace(&ref_pat, &ref_rep);
+        }
+    }
+    let r_child_code: proc_macro2::TokenStream = r_child_code_string.parse().unwrap();
+    let r_child_initializer: proc_macro2::TokenStream = r_child_initializer_string.parse().unwrap();
+
+    let create_fn_name     = format_ident!("{}_create_item", id);
+    let delete_fn_name     = format_ident!("{}_delete_item", id);
+    let delete_all_fn_name = format_ident!("{}_delete_all",  id);
+
+    let model_field_props_code: proc_macro2::TokenStream = {
+        let r_child_node_var = format_ident!("temp_node_{}", r_child_node_id);
+        let creators: Vec<proc_macro2::TokenStream> = properties.iter().filter_map(|(_, k, v)| {
+            if let PropertyKey::Composed { base, field } = k {
+                if base.to_string() == "model" {
+                    let field_str = field.to_string();
+                    let default_av = match v.to_string().as_str() {
+                        "string" => quote! { AbstractValue::String(String::new()) },
+                        "bool"   => quote! { AbstractValue::Bool(false) },
+                        "number" => quote! { AbstractValue::Number(0.0) },
+                        "color"  => quote! { AbstractValue::Color(::macroquad::color::WHITE) },
+                        _ => return None,
+                    };
+                    return Some(quote! {
+                        engine.create_property(#r_child_node_var, #field_str.to_string(), #default_av);
+                    });
+                }
+            }
+            None
+        }).collect();
+        quote! { #(#creators)* }
+    };
+
+    let create_fn = quote! {
+        fn #create_fn_name(engine: &mut RmlEngine, index: u32) -> u32 {
+            let s = format!("{}", index);
+            let new_id: ::std::sync::Arc<str> = ::std::sync::Arc::from(s);
+
+            let repeater_node = engine.get_node_id(#id).unwrap();
+
+            #r_child_functions
+            #r_child_code;
+            engine.add_child(repeater_node, #r_child_node);
+            let prop = engine.add_property(Property::new(AbstractValue::Number(index as f32)));
+            engine.add_property_to_node(#r_child_node, "index".to_string(), prop);
+            #model_field_props_code
+
+            #r_child_initializer
+
+            0
+        }
+    };
+
+    let delete_fn = quote! {
+        fn #delete_fn_name(engine: &mut RmlEngine, index: u32) {
+            let item_id = format!("{}_{}", #r_child_node_id, index);
+            if let Some(node_id) = engine.get_node_id(&item_id) {
+                engine.remove_node(node_id);
+            }
+        }
+    };
+
+    let delete_all_fn = quote! {
+        fn #delete_all_fn_name(engine: &mut RmlEngine) {
+            let count = engine.get_children_count_by_id(#id);
+            for i in (0..count).rev() {
+                let item_id = format!("{}_{}", #r_child_node_id, i);
+                if let Some(node_id) = engine.get_node_id(&item_id) {
+                    engine.remove_node(node_id);
+                }
+            }
+        }
+    };
+
+    (r_child_node_id, vec![create_fn, delete_fn, delete_all_fn])
+}
+
 impl RmlNode {
 
     pub fn generate_with_components_and_counter(
@@ -528,14 +724,12 @@ impl RmlNode {
         parent_id: &str,
         parent_is_repeater: bool,
         ancestor_is_repeater: bool,
-    ) -> GenResult {
+    ) -> NodeCode {
         let node_type_str = self._ident.to_string();
 
         // Check if this is a custom component
         if let Some(component_def) = components.get(&node_type_str) {
-            // For custom components, we expand them by generating the component's node
-            // and applying the properties passed to the component
-            let cmp = self.generate_custom_component_with_counter(
+            return self.generate_custom_component_with_counter(
                 components,
                 component_def,
                 id_counter,
@@ -543,10 +737,9 @@ impl RmlNode {
                 node_hierarchy,
                 parent_id,
                 parent_is_repeater,
-                ancestor_is_repeater,);
-            return cmp;
+                ancestor_is_repeater,
+            );
         }
-        else {}
 
         let node_type = match node_type_str.as_str() {
             "Node" => ItemTypeEnum::Node,
@@ -582,7 +775,7 @@ impl RmlNode {
 
         let temp_node = format_ident!("temp_node_{}", id);
 
-        let child_results: Vec<GenResult> = self
+        let child_results: Vec<NodeCode> = self
                 .children
                 //.iter()
                 .iter_mut()
@@ -610,26 +803,15 @@ impl RmlNode {
 
             child_temp_nodes = child_results
                 .iter()
-                .map(|(id, _, _, _)| {
-                    let child_temp_var = format_ident!("temp_node_{}", id);
+                .map(|nc| {
+                    let child_temp_var = format_ident!("temp_node_{}", nc.id);
                     quote! { #child_temp_var }
                 })
                 .collect();
 
-            child_code = child_results
-                .iter()
-                .map(|(_, code, _, _)| code.clone())
-                .collect();
-
-            child_functions = child_results
-                .iter()
-                .map(|(_, _, functions, _)| functions.clone())
-                .collect();
-
-            initializer_of_childs = child_results
-                .iter()
-                .map(|(_, _, _, initializer)| initializer.clone())
-                .collect();
+            child_code = child_results.iter().map(|nc| nc.node.clone()).collect();
+            child_functions = child_results.iter().map(|nc| nc.fns.clone()).collect();
+            initializer_of_childs = child_results.iter().map(|nc| nc.init.clone()).collect();
         }
         else {
             initializer_of_childs = Vec::new();
@@ -637,163 +819,18 @@ impl RmlNode {
             child_temp_nodes = Vec::new();
             child_functions = Vec::new();
 
-            let r_child_nodes_id: Vec<String> = child_results
-                .iter()
-                .map(|(id, _, _, _)| {
-                    id.to_string()
-                })
-                .collect();
-            if r_child_nodes_id.len() != 1 {
+            if child_results.len() != 1 {
                 panic!("Repeater node must have only one child");
             }
-            let r_child_node_id = r_child_nodes_id[0].clone();
-            repeater_template_root_id = r_child_node_id.clone();
-            let child_temp_var = format_ident!("temp_node_{}", r_child_node_id);
-            let r_child_node = quote! { #child_temp_var };
-
-            let r_child_codes: Vec<proc_macro2::TokenStream> = child_results
-                .iter()
-                .map(|(_, code, _, _)| code.clone())
-                .collect();
-            let r_child_code = r_child_codes[0].clone();
-
-            let r_child_functions: Vec<proc_macro2::TokenStream> = child_results
-                .iter()
-                .map(|(_, _, functions, _)| functions.clone())
-                .collect();
-            let r_child_functions = r_child_functions[0].clone();
-
-            let r_child_initializers: Vec<proc_macro2::TokenStream> = child_results
-                .iter()
-                .map(|(_, _, _, initializer)| initializer.clone())
-                .collect();
-            let r_child_initializer = r_child_initializers[0].clone();
-
-            // the child of a repeater (that must be unique) will be generated by the repeater itself,
-            // and can be instantiated and deleted multiple times at runtime
-            // due to the nature of the rml build system, there is no way to generate the child node code at runtime
-            // instead we can generate the static part (functions, callbacks) at compile time, and the dynamic part (node creation, bindings) at runtime
-
-            // all the child creation must be placed in a special function that will be called by the repeater
-            // the input of the function will be the index of the item to create
-            // the function name will be unique to avoid name clashes, composed of the repeater id and a suffix "_create_item"
-
-            // Extend properties_mapping with auto-properties injected by the repeater at runtime
-            // (index) so that $.this.index resolves without needing `number index: 0` in the template.
-            let mut pm_with_repeater = properties_mapping.clone();
-            pm_with_repeater.insert(format!("{}.index", r_child_node_id), AbstractValue::Number(0.0));
-
-            let r_child_initializer = transform_dollar_tokens(r_child_initializer, &r_child_node_id, &id, &pm_with_repeater, node_hierarchy);
-            let r_child_code = transform_dollar_tokens(r_child_code, &r_child_node_id, &id, &pm_with_repeater, node_hierarchy);
-
-            // a last thing, we need to diversify all the ids in the child code for each call of the repeater create function
-            let mut replacement_map= Vec::new();
-            collect_children(node_hierarchy, &id, &mut replacement_map);
-
-
-            // but we can't just replace the ids in the code, we need to replace only the id string def by 
-            // format!("{}_{}", id_in_map, new_id.to_string())
-
-            let id_bindings_ts = quote! {};  // no shared bindings needed
-
-            let mut r_child_code_string = r_child_code.to_string();
-            let mut r_child_initializer_string = r_child_initializer.to_string();
-            for id in &replacement_map {
-                // Each occurrence gets an inline format! so there is no shared binding to move.
-                // .to_string() contexts need a String → format!() directly.
-                // &str contexts use (&format!(…)) — &String Deref-coerces to &str in fn arg position;
-                // the temporary String lives for the whole statement so no E0716.
-                let fmt_expr = format!("format!(\"{id}_{{}}\", &*new_id)");
-                let to_string_pat_sp = format!("\"{}\" . to_string ()", id);
-                let to_string_pat_ns = format!("\"{}\".to_string()", id);
-                let ref_pat = format!("\"{}\"", id);
-                let ref_rep = format!("(&{})", fmt_expr);
-
-                for s in [&mut r_child_code_string, &mut r_child_initializer_string] {
-                    *s = s.replace(&to_string_pat_sp, &fmt_expr);
-                    *s = s.replace(&to_string_pat_ns, &fmt_expr);
-                    *s = s.replace(&ref_pat, &ref_rep);
-                }
-            }
-            let r_child_code : proc_macro2::TokenStream = r_child_code_string.parse().unwrap();
-            let r_child_initializer : proc_macro2::TokenStream = r_child_initializer_string.parse().unwrap();
-
-            
-            let repeater_create_function_name = format_ident!("{}_create_item", id);
-            let repeater_delete_function_name = format_ident!("{}_delete_item", id);
-            let repeater_delete_all_function_name = format_ident!("{}_delete_all", id);
-
-            // Generate create_property calls for model fields declared as `model.field: type`.
-            // These must exist on the new node BEFORE the initializer sets up bindings.
-            let model_field_props_code: proc_macro2::TokenStream = {
-                let r_child_node_var = format_ident!("temp_node_{}", r_child_node_id);
-                let creators: Vec<proc_macro2::TokenStream> = self.properties.iter().filter_map(|(_, k, v)| {
-                    if let PropertyKey::Composed { base, field } = k {
-                        if base.to_string() == "model" {
-                            let field_str = field.to_string();
-                            let default_av = match v.to_string().as_str() {
-                                "string" => quote! { AbstractValue::String(String::new()) },
-                                "bool"   => quote! { AbstractValue::Bool(false) },
-                                "number" => quote! { AbstractValue::Number(0.0) },
-                                "color"  => quote! { AbstractValue::Color(::macroquad::color::WHITE) },
-                                _ => return None,
-                            };
-                            Some(quote! {
-                                engine.create_property(#r_child_node_var, #field_str.to_string(), #default_av);
-                            })
-                        } else { None }
-                    } else { None }
-                }).collect();
-                quote! { #(#creators)* }
-            };
-
-            let repeater_create_function = quote! {
-                fn #repeater_create_function_name(engine: &mut RmlEngine, index: u32) -> u32 {
-                    let s = format!("{}", index);
-                    let new_id: ::std::sync::Arc<str> = ::std::sync::Arc::from(s);
-                    #id_bindings_ts
-
-                    let repeater_node = engine.get_node_id(#id).unwrap();
-
-                    #r_child_functions
-                    #r_child_code;
-                    engine.add_child(repeater_node, #r_child_node);
-                    let prop = engine.add_property(Property::new(AbstractValue::Number(index as f32)));
-                    engine.add_property_to_node(#r_child_node, "index".to_string(), prop);
-                    #model_field_props_code
-
-                    #r_child_initializer
-
-                    0
-                }
-            };
-
-            let repeater_delete_function = quote! {
-                fn #repeater_delete_function_name(engine: &mut RmlEngine, index: u32) {
-                    let item_id = format!("{}_{}", #r_child_node_id, index);
-                    if let Some(node_id) = engine.get_node_id(&item_id) {
-                        engine.remove_node(node_id);
-                    }
-                }
-            };
-
-            let repeater_delete_all_function = quote! {
-                fn #repeater_delete_all_function_name(engine: &mut RmlEngine) {
-                    let count = engine.get_children_count_by_id(#id);
-                    for i in (0..count).rev() {
-                        let item_id = format!("{}_{}", #r_child_node_id, i);
-                        if let Some(node_id) = engine.get_node_id(&item_id) {
-                            engine.remove_node(node_id);
-                        }
-                    }
-                }
-            };
-
-            repeater_child_functions = vec![
-                repeater_create_function,
-                repeater_delete_function,
-                repeater_delete_all_function,
-            ];
+            let (template_root_id, fns) = gen_repeater_functions(
+                &id,
+                &child_results[0],
+                &self.properties,
+                properties_mapping,
+                node_hierarchy,
+            );
+            repeater_template_root_id = template_root_id;
+            repeater_child_functions = fns;
         }
 
         // Property bindings (reactive expressions): run before children so children
@@ -808,11 +845,7 @@ impl RmlNode {
                 if !k_string.starts_with("on_") && !k_string.ends_with("_changed") {
                     let value = match v {
                         Value::Block(oblock) => {
-                            let block_ts = if !parent_is_repeater {
-                                transform_dollar_tokens(oblock.clone(), &id, &parent_id, properties_mapping, node_hierarchy)
-                            } else {
-                                oblock.clone()
-                            };
+                            let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
 
                             let block_string = block_ts.to_string();
                             let related_property = find_related_property_for_binding(id.clone(), k_string, block_string);
@@ -878,11 +911,7 @@ impl RmlNode {
                 }
                 match v {
                     Value::Block(oblock) => {
-                        let block_ts = if !parent_is_repeater {
-                            transform_dollar_tokens(oblock.clone(), &id, &parent_id, properties_mapping, node_hierarchy)
-                        } else {
-                            oblock.clone()
-                        };
+                        let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
                         Some(quote! { { #block_ts } })
                     }
                     _ => None,
@@ -988,32 +1017,11 @@ impl RmlNode {
                         engine.add_property_to_node(#temp_node, stringify!(#k_ident).to_string(), prop_id);
                     }
                 } else if k_string.starts_with("on_") && k_string.ends_with("_changed") {
-                    // Property change callbacks
                     let observed = k_string.trim_start_matches("on_").trim_end_matches("_changed");
                     if let Value::Block(oblock) = v {
-                        let block_ts = if !parent_is_repeater {
-                            transform_dollar_tokens(oblock.clone(), &id, &parent_id, properties_mapping, node_hierarchy)
-                        } else {
-                            oblock.clone()
-                        };
-
-                        if ancestor_is_repeater {
-                            quote! {
-                                {
-                                    let new_id_b = new_id.clone();
-                                    let new_id = new_id.clone();
-                                    let cb_id = engine.add_callback( move |engine| { #block_ts } );
-                                    let new_id = new_id_b.clone();
-                                    engine.bind_node_property_to_callback(#id, #observed, cb_id);
-                                }
-                            }
-                        } else {
-                            quote! {
-                                let cb_id = engine.add_callback( move |engine| { #block_ts } );
-                                engine.bind_node_property_to_callback(#id, #observed, cb_id);
-                            }
-                        }
-
+                        let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                        let binding = quote! { engine.bind_node_property_to_callback(#id, #observed, cb_id); };
+                        gen_callback_binding(block_ts, binding, ancestor_is_repeater)
                     } else {
                         quote! {}
                     }
@@ -1026,30 +1034,10 @@ impl RmlNode {
                     });
                     
                     if is_custom_signal {
-                        // Custom signal handler
                         if let Value::Block(oblock) = v {
-                            let block_ts = if !parent_is_repeater {
-                                transform_dollar_tokens(oblock.clone(), &id, &parent_id, properties_mapping, node_hierarchy)
-                            } else {
-                                oblock.clone()
-                            };
-
-                            if ancestor_is_repeater {
-                                quote! {
-                                    {
-                                        let new_id_b = new_id.clone();
-                                        let new_id = new_id.clone();
-                                        let cb_id = engine.add_callback( move |engine| { #block_ts } );
-                                        let new_id = new_id_b.clone();
-                                        engine.bind_node_property_to_callback(#id, #event_name, cb_id );
-                                    }
-                                }
-                            } else {
-                                quote! {
-                                    let cb_id = engine.add_callback( move |engine| { #block_ts } );
-                                    engine.bind_node_property_to_callback(#id, #event_name, cb_id );
-                                }
-                            }
+                            let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                            let binding = quote! { engine.bind_node_property_to_callback(#id, #event_name, cb_id); };
+                            gen_callback_binding(block_ts, binding, ancestor_is_repeater)
                         } else {
                             quote! {}
                         }
@@ -1089,28 +1077,9 @@ impl RmlNode {
                         };
                         
                         if let Value::Block(oblock) = v {
-                            let block_ts = if !parent_is_repeater {
-                                transform_dollar_tokens(oblock.clone(), &id, &parent_id, properties_mapping, node_hierarchy)
-                            } else {
-                                oblock.clone()
-                            };
-
-                            if ancestor_is_repeater {
-                                quote! {
-                                    {
-                                        let new_id_b = new_id.clone();
-                                        let new_id = new_id.clone();
-                                        let cb_id = engine.add_callback( move |engine| { #block_ts } );
-                                        let new_id = new_id_b.clone();
-                                        engine.add_event_handler( #event_type, #id, cb_id );
-                                    }
-                                }
-                            } else {
-                                quote! {
-                                    let cb_id = engine.add_callback( move |engine| { #block_ts } );
-                                    engine.add_event_handler( #event_type, #id, cb_id );
-                                }
-                            }
+                            let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                            let binding = quote! { engine.add_event_handler(#event_type, #id, cb_id); };
+                            gen_callback_binding(block_ts, binding, ancestor_is_repeater)
                         } else {
                             quote! {}
                         }
@@ -1181,7 +1150,7 @@ impl RmlNode {
             )*
         };
 
-        (id, node_code, functions_code, initializer_code)
+        NodeCode { id, node: node_code, fns: functions_code, init: initializer_code }
     }
 
     fn generate_custom_component_with_counter(
@@ -1194,7 +1163,7 @@ impl RmlNode {
         parent_id: &str,
         parent_is_repeater: bool,
         ancestor_is_repeater: bool
-    ) -> GenResult {
+    ) -> NodeCode {
         // Read and parse the component file
         let file_content = fs::read_to_string(&component_def.path).unwrap();
 
@@ -1279,12 +1248,12 @@ impl RmlNode {
             parent_is_repeater,
             ancestor_is_repeater
         );
-        let new_id = component_gen_res.0.clone();
+        let new_id = component_gen_res.id.clone();
 
         // replace the original id present in the component (in callbacks) with the new id
-        let mut component_code = component_gen_res.1;
-        let mut functions_code = component_gen_res.2;
-        let mut initializer_code = component_gen_res.3;
+        let mut component_code = component_gen_res.node;
+        let mut functions_code = component_gen_res.fns;
+        let mut initializer_code = component_gen_res.init;
         
         // Only do replacement if we have an original_id to replace
         if !original_id.is_empty() {
@@ -1307,7 +1276,7 @@ impl RmlNode {
             initializer_code = new_initializer_str.parse().unwrap_or(initializer_code);
         }
 
-        (new_id, component_code, functions_code, initializer_code)
+        NodeCode { id: new_id, node: component_code, fns: functions_code, init: initializer_code }
     }
 
     pub fn pre_generate_with_components_and_counter(&mut self, components: &HashMap<String, ComponentDefinition>, id_counter: &mut u32) ->
@@ -1447,75 +1416,7 @@ impl RmlNode {
             }
         }
 
-        if properties.get(&format!("{}.node_name", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "node_name"), AbstractValue::String("".to_string()));
-        }
-        if properties.get(&format!("{}.x", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "x"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.y", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "y"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.width", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "width"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.height", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "height"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.computed_x", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "computed_x"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.computed_y", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "computed_y"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.computed_width", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "computed_width"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.computed_height", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "computed_height"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.color", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "color"), AbstractValue::Color(WHITE));
-        }
-        if properties.get(&format!("{}.anchors", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "anchors"), AbstractValue::String("".to_string()));
-        }
-        if properties.get(&format!("{}.margins", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "margins"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.top_margin", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "top_margin"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.bottom_margin", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "bottom_margin"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.left_margin", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "left_margin"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.right_margin", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "right_margin"), AbstractValue::Number(0.0));
-        }
-        if properties.get(&format!("{}.visible", id)).is_none() {
-            properties.insert(format!("{}.{}", id, "visible"), AbstractValue::Bool(false));
-        }
-
-        // Type-specific default properties for the properties_mapping (used by $ transforms)
-        if node_type_str == "TextInput" {
-            properties.entry(format!("{}.text", id)).or_insert(AbstractValue::String(String::new()));
-            properties.entry(format!("{}.placeholder", id)).or_insert(AbstractValue::String(String::new()));
-            properties.entry(format!("{}.focused", id)).or_insert(AbstractValue::Bool(false));
-            properties.entry(format!("{}.font_size", id)).or_insert(AbstractValue::Number(16.0));
-            properties.entry(format!("{}.text_color", id)).or_insert(AbstractValue::Color(WHITE));
-            properties.entry(format!("{}.placeholder_color", id)).or_insert(AbstractValue::Color(WHITE));
-            properties.entry(format!("{}.padding", id)).or_insert(AbstractValue::Number(6.0));
-        }
-        if node_type_str == "Rectangle" {
-            properties.entry(format!("{}.border_width", id)).or_insert(AbstractValue::Number(0.0));
-            properties.entry(format!("{}.border_color", id)).or_insert(AbstractValue::Color(WHITE));
-        }
-        if node_type_str == "Repeater" {
-            properties.entry(format!("{}.item_count", id)).or_insert(AbstractValue::Number(0.0));
-        }
+        insert_default_props(&mut properties, &id, &node_type_str);
 
         (properties, node_hierachy)
     }

@@ -157,4 +157,9 @@ pub struct RmlParser {
     pub root_node: RmlNode,
 }
 
-pub type GenResult = (String, proc_macro2::TokenStream, proc_macro2::TokenStream, proc_macro2::TokenStream);
+pub struct NodeCode {
+    pub id: String,
+    pub node: proc_macro2::TokenStream,
+    pub fns: proc_macro2::TokenStream,
+    pub init: proc_macro2::TokenStream,
+}
