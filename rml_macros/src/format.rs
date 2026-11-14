@@ -1,7 +1,4 @@
-use std::{
-    collections::HashMap,
-    process::{Command, Stdio},
-};
+use std::collections::HashMap;
 
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use quote::quote;
@@ -566,93 +563,137 @@ pub fn collect_children<'a>(
 }
 
 // ---------------------------------------------------------------------------
-// format_code — still needed to normalise user-defined function code before
-// inject_engine_text_based runs its line-based heuristics.
+// inject_engine_calls_ts — token-stream replacement for the old text-based
+// engine-argument injector.  Walks the stream recursively, prepends `engine`
+// or `&mut engine` to every direct call of a user-defined function, and
+// tracks `move |engine|` closures so inner calls stay un-ref'd.
 // ---------------------------------------------------------------------------
 
-pub fn format_code(code: &str) -> String {
-    let mut rustfmt = Command::new("rustfmt")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("Failed to run rustfmt");
-
-    {
-        use std::io::Write;
-        let stdin = rustfmt.stdin.as_mut().expect("Failed to open stdin");
-        stdin.write_all(code.as_bytes()).expect("Failed to write code");
+pub fn inject_engine_calls_ts(
+    ts: TokenStream,
+    functions: &[String],
+    mutable: bool,
+) -> TokenStream {
+    if functions.is_empty() {
+        return ts;
     }
-
-    let output = rustfmt.wait_with_output().expect("Failed to read output");
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    inject_in_slice(&tokens, functions, mutable)
 }
 
-// ---------------------------------------------------------------------------
-// inject_engine_text_based — still used for user-defined fn bodies
-// ---------------------------------------------------------------------------
+fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) -> TokenStream {
+    let mut result: Vec<TokenTree> = Vec::new();
+    let mut i = 0;
 
-pub fn inject_engine_text_based(
-    input: &str,
-    engine_str: &str,
-    definition: bool,
-    mutable: bool,
-    functions: &Vec<String>,
-) -> String {
-    let injected_normal = if definition {
-        format!("&mut {engine_str}")
-    } else if mutable {
-        format!("&mut {engine_str}")
-    } else {
-        engine_str.to_string()
-    };
-    let injected_callback = "engine".to_string();
+    while i < tokens.len() {
+        // Skip function definitions: `fn ident (` — emit name + params group unchanged.
+        if let TokenTree::Ident(kw) = &tokens[i] {
+            if kw.to_string() == "fn" {
+                result.push(tokens[i].clone()); // fn
+                i += 1;
+                if i < tokens.len() {
+                    result.push(tokens[i].clone()); // name
+                    i += 1;
+                }
+                // params group — pass through without injection
+                if let Some(TokenTree::Group(g)) = tokens.get(i) {
+                    if g.delimiter() == Delimiter::Parenthesis {
+                        result.push(tokens[i].clone());
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+        }
 
-    let mut output = String::new();
-    let mut in_callback = false;
-    let mut brace_depth: i32 = 0;
+        // Detect `move |param|` → body runs in callback context (mutable = false).
+        if let TokenTree::Ident(kw) = &tokens[i] {
+            if kw.to_string() == "move" {
+                if let (
+                    Some(TokenTree::Punct(p1)),
+                    Some(TokenTree::Ident(_param)),
+                    Some(TokenTree::Punct(p2)),
+                ) = (tokens.get(i + 1), tokens.get(i + 2), tokens.get(i + 3))
+                {
+                    if p1.as_char() == '|' && p2.as_char() == '|' {
+                        result.push(tokens[i].clone());     // move
+                        result.push(tokens[i + 1].clone()); // |
+                        result.push(tokens[i + 2].clone()); // param
+                        result.push(tokens[i + 3].clone()); // |
+                        i += 4;
+                        // The body (Brace group) follows — process in callback ctx.
+                        if let Some(TokenTree::Group(body)) = tokens.get(i) {
+                            let inner_toks: Vec<TokenTree> = body.stream().into_iter().collect();
+                            let new_body = inject_in_slice(&inner_toks, functions, false);
+                            result.push(TokenTree::Group(Group::new(body.delimiter(), new_body)));
+                            i += 1;
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
 
-    for line in input.lines() {
-        let mut modified_line = line.to_string();
+        // Detect direct function call: `fn_name ( ... )` where fn_name is in functions.
+        if let TokenTree::Ident(ident) = &tokens[i] {
+            let name = ident.to_string();
+            if functions.contains(&name) {
+                if let Some(TokenTree::Group(args)) = tokens.get(i + 1) {
+                    if args.delimiter() == Delimiter::Parenthesis {
+                        let inner_toks: Vec<TokenTree> = args.stream().into_iter().collect();
 
-        if line.contains("engine.add_callback") && line.contains("move | engine |") {
-            in_callback = true;
-            brace_depth += line.matches('{').count() as i32;
-            brace_depth -= line.matches('}').count() as i32;
-            output.push_str(&modified_line);
-            output.push('\n');
+                        let new_args = if first_arg_is_engine(&inner_toks) {
+                            // engine already injected — just recurse into existing args
+                            inject_in_slice(&inner_toks, functions, mutable)
+                        } else {
+                            let engine_arg: TokenStream = if mutable {
+                                quote! { &mut engine }
+                            } else {
+                                quote! { engine }
+                            };
+                            let inner = inject_in_slice(&inner_toks, functions, mutable);
+                            if inner.is_empty() {
+                                engine_arg
+                            } else {
+                                quote! { #engine_arg, #inner }
+                            }
+                        };
+
+                        result.push(tokens[i].clone()); // ident
+                        result.push(TokenTree::Group(Group::new(Delimiter::Parenthesis, new_args)));
+                        i += 2;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // Recurse into any other group.
+        if let TokenTree::Group(g) = &tokens[i] {
+            let inner_toks: Vec<TokenTree> = g.stream().into_iter().collect();
+            let new_inner = inject_in_slice(&inner_toks, functions, mutable);
+            result.push(TokenTree::Group(Group::new(g.delimiter(), new_inner)));
+            i += 1;
             continue;
         }
 
-        if in_callback {
-            brace_depth += line.matches('{').count() as i32;
-            brace_depth -= line.matches('}').count() as i32;
-            if brace_depth <= 0 {
-                in_callback = false;
-            }
-        }
-
-        for func in functions {
-            let def_pattern = format!("fn {func}(");
-            if line.contains(&def_pattern) {
-                continue;
-            }
-
-            let call_pattern = format!("{func}(");
-            if modified_line.contains(&call_pattern) {
-                let replacement = if in_callback {
-                    format!("{func}({injected_callback}")
-                } else {
-                    format!("{func}({injected_normal}")
-                };
-                modified_line = modified_line.replace(&call_pattern, &replacement);
-            }
-        }
-
-        output.push_str(&modified_line);
-        output.push('\n');
+        result.push(tokens[i].clone());
+        i += 1;
     }
 
-    output
+    result.into_iter().collect()
+}
+
+fn first_arg_is_engine(tokens: &[TokenTree]) -> bool {
+    let mut iter = tokens.iter();
+    match iter.next() {
+        Some(TokenTree::Ident(i)) if i.to_string() == "engine" => true,
+        Some(TokenTree::Punct(p)) if p.as_char() == '&' => {
+            matches!(iter.next(), Some(TokenTree::Ident(i)) if i.to_string() == "mut")
+                && matches!(iter.next(), Some(TokenTree::Ident(i)) if i.to_string() == "engine")
+        }
+        _ => false,
+    }
 }
 
 // ---------------------------------------------------------------------------

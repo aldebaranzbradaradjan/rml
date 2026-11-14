@@ -97,31 +97,12 @@ pub fn rml(input: TokenStream) -> TokenStream {
         .map(|f| f.sig.ident.to_string())
         .collect();
 
-    let generated_initializer = generated_initializer.to_string();
-    //let generated_initializer = format_code(&generated_initializer);
-    let generated_initializer = inject_engine_text_based(
-        &generated_initializer,
-        "engine",
-        false,
-        true,
-        &functions_name,
-    );
-    let generated_initializer = generated_initializer
-        .parse::<proc_macro2::TokenStream>()
-        .unwrap();
-
-    let generated_functions = generated_functions.to_string();
-    let generated_functions = format_code(&generated_functions);
+    let generated_initializer =
+        inject_engine_calls_ts(generated_initializer, &functions_name, true);
     let generated_functions =
-        inject_engine_text_based(&generated_functions, "engine", true, true, &functions_name);
-    let generated_functions = generated_functions
-        .parse::<proc_macro2::TokenStream>()
-        .unwrap();
-
-    let generated_node_raw = generated_node.to_string();
+        inject_engine_calls_ts(generated_functions, &functions_name, true);
     let generated_node =
-        inject_engine_text_based(&generated_node_raw, "engine", false, false, &functions_name);
-    let generated_node = generated_node.parse::<proc_macro2::TokenStream>().unwrap();
+        inject_engine_calls_ts(generated_node, &functions_name, false);
 
     let result = quote! {
         {
