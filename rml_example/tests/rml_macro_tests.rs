@@ -503,3 +503,209 @@ fn test_cross_node_read_write_in_callback() {
     engine.fire_click_on_node("ma");
     assert_eq!(engine.get_number_property_of_node("dst", "x", 0.0), 8.0);
 }
+
+// ---------------------------------------------------------------------------
+// Group 11 – signal / on_<signal> handler
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_signal_handler_basic() {
+    // signal + on_signal on the same node: emit triggers the handler.
+    let mut engine = rml!(
+        Node {
+            id: btn
+            number count: 0
+            signal pressed
+            on_pressed: { $.btn.count += 1.0 }
+        }
+    );
+    emit(&mut engine, "btn", "pressed");
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("btn", "count", 0.0), 1.0);
+}
+
+#[test]
+fn test_signal_fires_multiple_times() {
+    // The toggle mechanism in emit ensures the same signal fires every time.
+    let mut engine = rml!(
+        Node {
+            id: s
+            number n: 0
+            signal ping
+            on_ping: { $.s.n += 1.0 }
+        }
+    );
+    emit(&mut engine, "s", "ping");
+    engine.run_callbacks();
+    emit(&mut engine, "s", "ping");
+    engine.run_callbacks();
+    emit(&mut engine, "s", "ping");
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("s", "n", 0.0), 3.0);
+}
+
+#[test]
+fn test_signal_handler_writes_to_sibling() {
+    // on_<signal> body can use $ to reach a different node in the same tree.
+    let mut engine = rml!(
+        Node {
+            id: root
+            Node {
+                id: emitter
+                signal done
+                on_done: { $.receiver.status = 1.0 }
+            }
+            Node {
+                id: receiver
+                number status: 0
+            }
+        }
+    );
+    emit(&mut engine, "emitter", "done");
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("receiver", "status", 0.0), 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Group 12 – on_<prop>_changed property-watch callbacks
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_property_changed_basic() {
+    // on_value_changed fires whenever `value` is set.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number value: 0
+            number shadow: 0
+            on_value_changed: { $.n.shadow = $.n.value }
+        }
+    );
+    engine.set_property_of_node("n", "value", AbstractValue::Number(42.0));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("n", "shadow", 0.0), 42.0);
+}
+
+#[test]
+fn test_property_changed_fires_on_every_distinct_value() {
+    let mut engine = rml!(
+        Node {
+            id: n
+            number v: 0
+            number calls: 0
+            on_v_changed: { $.n.calls += 1.0 }
+        }
+    );
+    engine.set_property_of_node("n", "v", AbstractValue::Number(1.0));
+    engine.run_callbacks();
+    engine.set_property_of_node("n", "v", AbstractValue::Number(2.0));
+    engine.run_callbacks();
+    engine.set_property_of_node("n", "v", AbstractValue::Number(3.0));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("n", "calls", 0.0), 3.0);
+}
+
+#[test]
+fn test_property_changed_does_not_fire_on_same_value() {
+    // set_property_of_node is a no-op (returns false) when value is unchanged,
+    // so the callback must NOT be queued.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number v: 5
+            number calls: 0
+            on_v_changed: { $.n.calls += 1.0 }
+        }
+    );
+    engine.set_property_of_node("n", "v", AbstractValue::Number(5.0)); // same value
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("n", "calls", 0.0), 0.0);
+}
+
+#[test]
+fn test_property_changed_writes_cross_node() {
+    // on_<prop>_changed body can use $ to modify a sibling node.
+    let mut engine = rml!(
+        Node {
+            id: root
+            Node {
+                id: src
+                number flag: 0
+                on_flag_changed: { $.dst.mirrored = $.src.flag }
+            }
+            Node {
+                id: dst
+                number mirrored: 0
+            }
+        }
+    );
+    engine.set_property_of_node("src", "flag", AbstractValue::Number(7.0));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("dst", "mirrored", 0.0), 7.0);
+}
+
+// ---------------------------------------------------------------------------
+// Group 13 – on_ready
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_on_ready_runs_at_construction() {
+    // on_ready executes synchronously during engine construction;
+    // its effects are visible immediately after rml!() returns.
+    let engine = rml!(
+        Node {
+            id: root
+            number value: 0
+            on_ready: { $.root.value = 99.0 }
+        }
+    );
+    assert_eq!(engine.get_number_property_of_node("root", "value", 0.0), 99.0);
+}
+
+#[test]
+fn test_on_ready_sees_children() {
+    // on_ready runs AFTER children are added to the arena, so
+    // children_count reflects all declared children.
+    let engine = rml!(
+        Node {
+            id: root
+            number child_count: 0
+            on_ready: { $.root.child_count = $.root.children_count as f32 }
+            Node { id: a }
+            Node { id: b }
+        }
+    );
+    assert_eq!(engine.get_number_property_of_node("root", "child_count", 0.0), 2.0);
+}
+
+#[test]
+fn test_on_ready_can_use_dollar_this() {
+    // $.this inside on_ready resolves to the node's own id.
+    let engine = rml!(
+        Node {
+            id: host
+            number ready: 0
+            on_ready: { $.this.ready = 1.0 }
+        }
+    );
+    assert_eq!(engine.get_number_property_of_node("host", "ready", 0.0), 1.0);
+}
+
+#[test]
+fn test_on_ready_cross_node_write() {
+    // on_ready body can reach a sibling via $.sibling.prop.
+    let engine = rml!(
+        Node {
+            id: root
+            Node {
+                id: initializer
+                on_ready: { $.target.value = 55.0 }
+            }
+            Node {
+                id: target
+                number value: 0
+            }
+        }
+    );
+    assert_eq!(engine.get_number_property_of_node("target", "value", 0.0), 55.0);
+}
