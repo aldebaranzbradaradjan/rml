@@ -2,6 +2,11 @@
 name = "rml_example"
 version = "0.1.1"
 edition = "2021"
+autotests = false
+
+[[test]]
+name = "rml_macro_tests"
+path = "tests/rml_macro_tests.rs"
 
 [[bin]]
 name = "main"
@@ -45,7 +50,7 @@ path = "src/todo_model_test.rs"
 
 [[bin]]
 name = "visual_tests"
-path = "src/visual_tests.rs"
+path = "tests/visual/main.rs"
 
 [dependencies]
 rml_core = { path = "../rml_core" }
