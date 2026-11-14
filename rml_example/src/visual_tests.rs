@@ -53,18 +53,6 @@ fn snapshot_dir() -> PathBuf {
 // Image utilities
 // ---------------------------------------------------------------------------
 
-/// Flip image rows (OpenGL render-target puts row 0 at the bottom).
-fn flip_y(img: Image) -> Image {
-    let w = img.width as usize;
-    let h = img.height as usize;
-    let mut out = vec![0u8; w * h * 4];
-    for y in 0..h {
-        let src = (h - 1 - y) * w * 4;
-        let dst = y * w * 4;
-        out[dst..dst + w * 4].copy_from_slice(&img.bytes[src..src + w * 4]);
-    }
-    Image { bytes: out, width: img.width, height: img.height }
-}
 
 /// Average per-channel absolute difference, normalised to [0, 1].
 fn pixel_diff(a: &Image, b: &Image) -> f64 {
@@ -99,12 +87,14 @@ fn save_diff_image(a: &Image, b: &Image, path: &Path) {
 // Rendering
 // ---------------------------------------------------------------------------
 
-/// Render `root_id` and its subtree into an offscreen 400×300 texture and
-/// return the correctly-oriented (Y-flipped) pixel data.
+/// Render `root_id` and its subtree into an offscreen 400×300 texture.
 ///
-/// We use a Camera2D that maps screen coordinates (Y-down, pixel units) onto
-/// the render-target.  The texture is read **before** `next_frame()` to avoid
-/// macroquad reusing the GL texture object for the next frame.
+/// The Camera2D zoom has a negative Y component which maps Y-down screen
+/// coordinates onto the render-target and also compensates for OpenGL's
+/// row-0-at-bottom convention, so `get_texture_data()` returns pixels in
+/// correct top-to-bottom order without any extra flip.
+/// The texture is read **before** `next_frame()` to avoid macroquad reusing
+/// the GL texture object for the next frame.
 /// `set_default_camera()` triggers a batcher flush so the render-target
 /// texture already contains the draw output at that point.
 async fn capture(engine: &mut RmlEngine, root_id: &str) -> Image {
@@ -120,7 +110,7 @@ async fn capture(engine: &mut RmlEngine, root_id: &str) -> Image {
     // Switching back to the default camera flushes the batcher: all draw calls
     // above are now committed to the render-target's texture.
     set_default_camera();
-    let image = flip_y(rt.texture.get_texture_data());
+    let image = rt.texture.get_texture_data();
     next_frame().await; // keep window alive; does NOT affect rt anymore
     image
 }
