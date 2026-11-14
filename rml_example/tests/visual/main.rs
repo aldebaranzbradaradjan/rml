@@ -2,6 +2,7 @@
 //
 // Run:  cargo run --bin visual_tests
 //       cargo run --bin visual_tests -- --update-golden   (regenerate references)
+//       cargo run --bin visual_tests -- --save-actual     (export _actual + _diff for every test)
 //
 // Each test renders an RML scene into an offscreen 400×300 render-target,
 // then either saves the PNG as the golden reference or pixel-diffs it against
@@ -133,6 +134,7 @@ struct Snap {
 #[macroquad::main(conf)]
 async fn main() {
     let update_golden = std::env::args().any(|a| a == "--update-golden");
+    let save_actual = std::env::args().any(|a| a == "--save-actual");
     std::fs::create_dir_all(snapshot_dir()).unwrap();
 
     let mut snaps: Vec<Snap> = Vec::new();
@@ -604,11 +606,13 @@ async fn main() {
                         passed += 1;
                     } else {
                         println!("[FAIL]   {} (diff: {:.4}%)", snap.name, diff * 100.0);
+                        failed += 1;
+                    }
+                    if save_actual || diff > snap.tolerance {
                         let actual = snapshot_dir().join(format!("{}_actual.png", snap.name));
                         let diff_p = snapshot_dir().join(format!("{}_diff.png", snap.name));
                         snap.image.export_png(actual.to_str().unwrap());
                         save_diff_image(&snap.image, &golden, &diff_p);
-                        failed += 1;
                     }
                 }
                 Err(e) => {
