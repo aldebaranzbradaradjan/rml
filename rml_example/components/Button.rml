@@ -3,7 +3,7 @@ Rectangle {
     id: root_btn_template
     number width: 160
     number height: 40
-    string text: "Button"
+    string text: ""
     color base_color: { Color::new(0.3, 0.8, 0.6, 1.0) }
     bool hovered: false
     bool pushed: false
@@ -18,7 +18,7 @@ Rectangle {
     }
 
     signal click
-    
+
     Text {
         anchors: center
         max_width: { $.root_btn_template.width }
@@ -27,7 +27,7 @@ Rectangle {
         color color: { WHITE }
         number font_size: 16
     }
-    
+
     MouseArea {
         anchors: fill
         on_click: { emit(engine, "root_btn_template", "click"); }

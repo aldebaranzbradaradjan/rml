@@ -29,7 +29,6 @@ async fn main() {
 
             UI::Button {
                 anchors: center | bottom
-
                 text: "Increment!"
                 font: "liberation"
 
@@ -81,7 +80,6 @@ async fn main() {
                         color: RED
                     }
                 }
-
             }
 
         }

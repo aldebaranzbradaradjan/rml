@@ -96,6 +96,34 @@ fn try_dollar(
         }
     }
 
+    // --- 7-token model field: $.{repeater_id}.model.{field} ---
+    if prop == "model" {
+        let field_opt = (|| -> Option<String> {
+            is_punct(t.get(i + 5)?, '.')?;
+            as_ident(t.get(i + 6)?)
+        })();
+        if let Some(field) = field_opt {
+            let template_root = nh
+                .iter()
+                .find(|(rid, _)| rid == &node_id)
+                .and_then(|(_, children)| children.first())
+                .map(|s| s.as_str())
+                .unwrap_or("");
+            if !template_root.is_empty() {
+                let key = format!("{}.{}", template_root, field);
+                let after7 = i + 7;
+                if let Some((setter_ts, consumed)) =
+                    try_assign(t, after7, template_root, &field, &key, pm, this_id, parent_id, nh)
+                {
+                    return Some((setter_ts, 7 + consumed));
+                }
+                if let Some(getter) = make_getter(template_root, &field, &key, pm) {
+                    return Some((getter, 7));
+                }
+            }
+        }
+    }
+
     // --- special built-in virtual properties ---
     // Skip when node_id is empty (unresolved $.this / $.parent in the global pre-pass);
     // they'll be handled later by the per-node transform with the actual ids.
@@ -132,6 +160,37 @@ fn try_dollar(
 
     let key = format!("{}.{}", node_id, prop);
     let after = i + 5;
+
+    // --- function call: $.node.fn_name(args) ---
+    // If prop is a known global function (`__fn.{prop}` in pm), call it by its
+    // simple name.  Otherwise (component function, auto-prefixed), fall back to
+    // the conventional `{node_id}_{prop}` prefixed name.
+    if let Some(TokenTree::Group(args_group)) = t.get(i + 5) {
+        if args_group.delimiter() == Delimiter::Parenthesis {
+            let maybe_fn_name: Option<String> = if pm.contains_key(&format!("__fn.{}", prop)) {
+                // Global (main-file) function: call by simple name.
+                Some(prop.clone())
+            } else if !pm.contains_key(&key) {
+                // Not a known property → assume component function with prefixed name.
+                Some(format!("{}_{}", node_id, prop))
+            } else {
+                None
+            };
+            if let Some(fn_name_str) = maybe_fn_name {
+                let fn_name_ident =
+                    proc_macro2::Ident::new(&fn_name_str, proc_macro2::Span::call_site());
+                let args_ts: proc_macro2::TokenStream = args_group.stream();
+                let transformed_args =
+                    transform_dollar_tokens(args_ts, this_id, parent_id, pm, nh);
+                let ts = if transformed_args.is_empty() {
+                    quote! { #fn_name_ident(engine) }
+                } else {
+                    quote! { #fn_name_ident(engine, #transformed_args) }
+                };
+                return Some((ts, 6));
+            }
+        }
+    }
 
     // --- write / compound-write ---
     if let Some((setter_ts, setter_consumed)) =

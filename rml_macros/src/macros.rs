@@ -146,6 +146,32 @@ pub fn property_parse(content: &ParseBuffer, _pre_parse: bool) -> Result<Value, 
         // Not a valid hex — fall through without consuming
     }
 
+    // Handle bare dollar-chain expressions: $.ident(.ident)* without braces
+    // e.g. `text: $.todos.model.text`
+    {
+        let fork = content.fork();
+        let is_dollar = matches!(
+            fork.parse::<proc_macro2::TokenTree>(),
+            Ok(proc_macro2::TokenTree::Punct(ref p)) if p.as_char() == '$'
+        );
+        if is_dollar {
+            let mut tokens: Vec<proc_macro2::TokenTree> = vec![];
+            let dollar: proc_macro2::TokenTree = content.parse()?;
+            tokens.push(dollar);
+            // Consume `. ident` chains greedily
+            loop {
+                if !content.peek(Token![.]) { break; }
+                let dot: proc_macro2::TokenTree = content.parse()?;
+                tokens.push(dot);
+                if content.is_empty() { break; }
+                let next: proc_macro2::TokenTree = content.parse()?;
+                tokens.push(next);
+            }
+            let ts: proc_macro2::TokenStream = tokens.into_iter().collect();
+            return Ok(Value::Block(ts));
+        }
+    }
+
     if content.peek(Lit) {
         value = Value::Lit(content.parse()?);
     } else if content.peek(Ident) {
@@ -164,7 +190,17 @@ pub fn property_parse(content: &ParseBuffer, _pre_parse: bool) -> Result<Value, 
             }
             value = Value::Ident(Ident::new(&composed_value, Span::call_site()));
         } else {
-            value = Value::Ident(content.parse()?);
+            // Parse a full expression — handles simple idents AND post-transformation
+            // method chains like `engine.get_string_property_of_node(...)`.
+            let expr: syn::Expr = content.parse()?;
+            match expr {
+                syn::Expr::Path(ref path_expr) if path_expr.path.segments.len() == 1 && path_expr.qself.is_none() => {
+                    value = Value::Ident(path_expr.path.segments.first().unwrap().ident.clone());
+                }
+                other => {
+                    value = Value::Block(quote! { #other });
+                }
+            }
         }
     } else if content.peek(syn::token::Brace) {
         // Capture the raw token content of the brace group.
@@ -176,7 +212,13 @@ pub fn property_parse(content: &ParseBuffer, _pre_parse: bool) -> Result<Value, 
         let raw_tokens: proc_macro2::TokenStream = inner.parse()?;
         value = Value::Block(raw_tokens);
     } else {
-        return Err(content.error("Expected literal, identifier, block, rgb(...), rgba(...), or #RRGGBB"));
+        // Last resort: try raw token tree — handles keywords used as values (e.g. `bool`, `u32`)
+        // syn::Ident == proc_macro2::Ident, so we can reuse the ident directly without Ident::new()
+        if let Ok(proc_macro2::TokenTree::Ident(i)) = content.parse::<proc_macro2::TokenTree>() {
+            value = Value::Ident(i);
+        } else {
+            return Err(content.error("Expected literal, identifier, block, rgb(...), rgba(...), or #RRGGBB"));
+        }
     }
     Ok(value)
 }
@@ -560,6 +602,8 @@ impl RmlNode {
         let child_temp_nodes: Vec<proc_macro2::TokenStream>;
         let child_functions: Vec<proc_macro2::TokenStream>;
         let repeater_child_functions: Vec<proc_macro2::TokenStream>;
+        // Template root id for the Repeater (first child id), used in model_attach.
+        let mut repeater_template_root_id: String = String::new();
 
         if node_type != ItemTypeEnum::Repeater {
             repeater_child_functions = Vec::new();
@@ -603,6 +647,7 @@ impl RmlNode {
                 panic!("Repeater node must have only one child");
             }
             let r_child_node_id = r_child_nodes_id[0].clone();
+            repeater_template_root_id = r_child_node_id.clone();
             let child_temp_var = format_ident!("temp_node_{}", r_child_node_id);
             let r_child_node = quote! { #child_temp_var };
 
@@ -678,6 +723,30 @@ impl RmlNode {
             let repeater_delete_function_name = format_ident!("{}_delete_item", id);
             let repeater_delete_all_function_name = format_ident!("{}_delete_all", id);
 
+            // Generate create_property calls for model fields declared as `model.field: type`.
+            // These must exist on the new node BEFORE the initializer sets up bindings.
+            let model_field_props_code: proc_macro2::TokenStream = {
+                let r_child_node_var = format_ident!("temp_node_{}", r_child_node_id);
+                let creators: Vec<proc_macro2::TokenStream> = self.properties.iter().filter_map(|(_, k, v)| {
+                    if let PropertyKey::Composed { base, field } = k {
+                        if base.to_string() == "model" {
+                            let field_str = field.to_string();
+                            let default_av = match v.to_string().as_str() {
+                                "string" => quote! { AbstractValue::String(String::new()) },
+                                "bool"   => quote! { AbstractValue::Bool(false) },
+                                "number" => quote! { AbstractValue::Number(0.0) },
+                                "color"  => quote! { AbstractValue::Color(::macroquad::color::WHITE) },
+                                _ => return None,
+                            };
+                            Some(quote! {
+                                engine.create_property(#r_child_node_var, #field_str.to_string(), #default_av);
+                            })
+                        } else { None }
+                    } else { None }
+                }).collect();
+                quote! { #(#creators)* }
+            };
+
             let repeater_create_function = quote! {
                 fn #repeater_create_function_name(engine: &mut RmlEngine, index: u32) -> u32 {
                     let s = format!("{}", index);
@@ -691,6 +760,7 @@ impl RmlNode {
                     engine.add_child(repeater_node, #r_child_node);
                     let prop = engine.add_property(Property::new(AbstractValue::Number(index as f32)));
                     engine.add_property_to_node(#r_child_node, "index".to_string(), prop);
+                    #model_field_props_code
 
                     #r_child_initializer
 
@@ -760,14 +830,13 @@ impl RmlNode {
                                         let new_id_b = new_id.clone();
                                         let new_id = new_id.clone();
                                         let value: AbstractValue = { #block_ts } .into();
-                                        let node_name = engine.get_node(#temp_node_copy).unwrap().id.clone();
+                                        let node_name = engine.get_node(#temp_node_copy).map(|n| n.id.clone()).unwrap_or_default();
                                         engine.set_property_of_node(&node_name, stringify!(#k_ident), value);
 
-                                        let captured_node = #temp_node;
+                                        let captured_node_str: String = node_name.clone();
                                         let cb_id = engine.add_callback( move |engine| {
                                             let value: AbstractValue = { #block_ts } .into();
-                                            let node_name = engine.get_node( captured_node ).unwrap().id.clone();
-                                            engine.set_property_of_node(&node_name, stringify!(#k_ident), value);
+                                            engine.set_property_of_node(&captured_node_str, stringify!(#k_ident), value);
                                         });
                                         let new_id = new_id_b.clone();
                                         #(#binding_calls)*
@@ -776,14 +845,13 @@ impl RmlNode {
                             } else {
                                 quote! {
                                     let value: AbstractValue = { #block_ts } .into();
-                                    let node_name = engine.get_node(#temp_node_copy).unwrap().id.clone();
+                                    let node_name = engine.get_node(#temp_node_copy).map(|n| n.id.clone()).unwrap_or_default();
                                     engine.set_property_of_node(&node_name, stringify!(#k_ident), value);
 
-                                    let captured_node = #temp_node;
+                                    let captured_node_str: String = node_name.clone();
                                     let cb_id = engine.add_callback( move |engine| {
                                         let value: AbstractValue = { #block_ts } .into();
-                                        let node_name = engine.get_node( captured_node ).unwrap().id.clone();
-                                        engine.set_property_of_node(&node_name, stringify!(#k_ident), value);
+                                        engine.set_property_of_node(&captured_node_str, stringify!(#k_ident), value);
                                     });
                                     #(#binding_calls)*
                                 }
@@ -831,19 +899,22 @@ impl RmlNode {
         let auto_repeater_init = if node_type == ItemTypeEnum::Repeater
             && !self.properties.iter().any(|(_, k, _)| k.to_string().starts_with("on_ready"))
         {
-            // Extract optional `model: "name"` property; default to repeater id.
+            // Extract optional `model: "name"` or `model: name` property; default to repeater id.
             let model_name: String = self.properties.iter().find_map(|(_t, k, v)| {
                 if k.to_string() == "model" {
-                    if let Value::Lit(syn::Lit::Str(s)) = v {
-                        Some(s.value())
-                    } else { None }
+                    match v {
+                        Value::Lit(syn::Lit::Str(s)) => Some(s.value()),
+                        Value::Ident(ident) => Some(ident.to_string()),
+                        _ => None,
+                    }
                 } else { None }
             }).unwrap_or_else(|| id.clone());
 
             let repeater_create_fn = format_ident!("{}_create_item", id);
             let repeater_delete_fn = format_ident!("{}_delete_item", id);
+            let tmpl_root = repeater_template_root_id.as_str();
             quote! {
-                engine.model_attach(#model_name, #id, #repeater_create_fn, #repeater_delete_fn);
+                engine.model_attach(#model_name, #tmpl_root, #repeater_create_fn, #repeater_delete_fn);
                 {
                     let _r_count = engine.get_number_property_of_node(#id, "item_count", 0.0) as u32;
                     for _r_i in 0 .. _r_count {
@@ -903,7 +974,12 @@ impl RmlNode {
             .map(|(_t, k, v)| {
                 let k_string = k.to_string();
                 let k_ident = k.to_ident();
-                
+
+                // Skip meta model declarations (model: name, model.field: type)
+                if k_string == "model" || k_string.starts_with("model.") {
+                    return quote! {};
+                }
+
                 // Handle signal declarations
                 if k.is_signal() {
                     // Signal declaration - create a signal property
@@ -1167,6 +1243,17 @@ impl RmlNode {
 
         let (mut component_node, mut components) = (res.root_node, res.components);
 
+        // Prefix component function names with the instance id so that multiple
+        // instances of the same component don't collide.
+        // e.g. `fn focus()` in `TextField { id: todo_input }` → `fn todo_input_focus()`
+        for func in &mut component_node.functions {
+            let name = func.sig.ident.to_string();
+            if !name.starts_with(&n_id) {
+                let new_name = format!("{}_{}", n_id, name);
+                func.sig.ident = syn::Ident::new(&new_name, func.sig.ident.span());
+            }
+        }
+
         // Override the component's properties with the ones passed to this instance
         for (prop_type, prop_key, prop_value) in &self.properties {
             // Find if this property already exists in the component
@@ -1177,11 +1264,11 @@ impl RmlNode {
                 component_node.properties.push((prop_type.clone(), prop_key.clone(), prop_value.clone()));
             }
         }
-        
+
         // Add children from this instance to the component
         component_node.children.extend(self.children.clone());
         components.extend(parent_components.clone());
-        
+
         // Generate the component with the applied properties
         let component_gen_res = component_node.generate_with_components_and_counter(
             &components, 
@@ -1292,6 +1379,7 @@ impl RmlNode {
             node_hierachy.extend(res.1);
         }
 
+        let first_child_id = childs_hierachy.first().cloned().unwrap_or_default();
         node_hierachy.push((id.clone(), childs_hierachy));
 
         let mut properties: HashMap<String, AbstractValue> = self
@@ -1317,11 +1405,47 @@ impl RmlNode {
                     };
 
                     (format!("{}.{}", id, k.to_string()), value_type)
-                    //value
                 }
-            }).collect();
+            })
+            // Don't insert Null entries for Unknown-typed (block) properties —
+            // let the node-type defaults below fill in the correct type via or_insert.
+            .filter(|(_, v)| !matches!(v, AbstractValue::Null))
+            .collect();
+
+        // Register this node's functions in the global fn registry so that
+        // `$.any_node.fn_name()` can resolve the simple function name.
+        // Because functions are hoisted to the root during parsing, only the
+        // root node's functions list is non-empty; child entries remain empty.
+        for func in &self.functions {
+            let fn_name = func.sig.ident.to_string();
+            properties.insert(
+                format!("__fn.{}", fn_name),
+                AbstractValue::Bool(true),
+            );
+        }
 
         properties.extend(merged_child_results);
+
+        // For Repeater: inject model field types under the template root id so that
+        // `$.todos.model.done` can resolve the type via pm["todo_row.done"].
+        // Also inject `index` so that `$.todo_row.index` can be resolved globally.
+        if node_type_str == "Repeater" && !first_child_id.is_empty() {
+            properties.entry(format!("{}.index", first_child_id)).or_insert(AbstractValue::Number(0.0));
+            for (_, k, v) in &self.properties {
+                if let PropertyKey::Composed { base, field } = k {
+                    if base.to_string() == "model" {
+                        let type_av = match v.to_string().as_str() {
+                            "string" => AbstractValue::String(String::new()),
+                            "bool"   => AbstractValue::Bool(false),
+                            "number" => AbstractValue::Number(0.0),
+                            "color"  => AbstractValue::Color(RED),
+                            _ => continue,
+                        };
+                        properties.insert(format!("{}.{}", first_child_id, field), type_av);
+                    }
+                }
+            }
+        }
 
         if properties.get(&format!("{}.node_name", id)).is_none() {
             properties.insert(format!("{}.{}", id, "node_name"), AbstractValue::String("".to_string()));
@@ -1380,8 +1504,14 @@ impl RmlNode {
             properties.entry(format!("{}.text", id)).or_insert(AbstractValue::String(String::new()));
             properties.entry(format!("{}.placeholder", id)).or_insert(AbstractValue::String(String::new()));
             properties.entry(format!("{}.focused", id)).or_insert(AbstractValue::Bool(false));
-            properties.entry(format!("{}.font_size", id)).or_insert(AbstractValue::Number(20.0));
+            properties.entry(format!("{}.font_size", id)).or_insert(AbstractValue::Number(16.0));
             properties.entry(format!("{}.text_color", id)).or_insert(AbstractValue::Color(WHITE));
+            properties.entry(format!("{}.placeholder_color", id)).or_insert(AbstractValue::Color(WHITE));
+            properties.entry(format!("{}.padding", id)).or_insert(AbstractValue::Number(6.0));
+        }
+        if node_type_str == "Rectangle" {
+            properties.entry(format!("{}.border_width", id)).or_insert(AbstractValue::Number(0.0));
+            properties.entry(format!("{}.border_color", id)).or_insert(AbstractValue::Color(WHITE));
         }
         if node_type_str == "Repeater" {
             properties.entry(format!("{}.item_count", id)).or_insert(AbstractValue::Number(0.0));
@@ -1390,11 +1520,34 @@ impl RmlNode {
         (properties, node_hierachy)
     }
     
-    fn pre_generate_custom_component_with_counter(&self, parent_components: &HashMap<String, ComponentDefinition>, component_def: &ComponentDefinition, id_counter: &mut u32) -> 
+    fn pre_generate_custom_component_with_counter(&self, parent_components: &HashMap<String, ComponentDefinition>, component_def: &ComponentDefinition, id_counter: &mut u32) ->
         (HashMap<String, AbstractValue>, Vec<(String, Vec<String>)>)
     {
         // Read and parse the component file
         let file_content = fs::read_to_string(&component_def.path).unwrap();
+
+        // Determine the new id for this component instance (same logic as generate)
+        let re = Regex::new(r#"id:\s*(\w+)"#).unwrap();
+        let original_id = re.captures(&file_content)
+            .and_then(|caps| caps.get(1))
+            .map(|m| m.as_str())
+            .unwrap_or("")
+            .to_string();
+        let n_id = self.properties.iter().find_map(|(_t, k, v)| {
+            if k.to_string() == "id" { Some(v.to_string()) } else { None }
+        }).unwrap_or_else(|| {
+            let n = format!("generated_id_{}", id_counter);
+            *id_counter += 1;
+            n
+        });
+
+        // Rename all occurrences so child IDs are consistent with the generate phase.
+        let file_content = if !original_id.is_empty() {
+            file_content.replace(&original_id, &n_id)
+        } else {
+            file_content
+        };
+
         let tokens: proc_macro::TokenStream = file_content.parse().unwrap();
 
         let mut res = RmlParser::empty();
@@ -1432,8 +1585,19 @@ impl RmlNode {
         
         // Add children from this instance to the component
         component_node.children.extend(self.children.clone());
-        
+
         // Generate the component with the applied properties
-        component_node.pre_generate_with_components_and_counter(&components, id_counter)
+        let (mut properties, node_hierarchy) = component_node.pre_generate_with_components_and_counter(&components, id_counter);
+
+        // Remove global fn-registry entries that came from this component's functions.
+        // Component functions are auto-prefixed with the instance id in
+        // generate_custom_component_with_counter (e.g. `fn focus` → `fn todo_input_focus`),
+        // so they must NOT be treated as simple-named global functions.
+        for func in &component_node.functions {
+            let fn_name = func.sig.ident.to_string();
+            properties.remove(&format!("__fn.{}", fn_name));
+        }
+
+        (properties, node_hierarchy)
     }
 }

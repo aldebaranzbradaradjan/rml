@@ -238,6 +238,7 @@ pub struct RmlEngine {
     pub current_event_consumed: bool,
 
     fonts: HashMap<String, macroquad::prelude::Font>,
+    default_font: Option<String>,
     textures: HashMap<String, macroquad::prelude::Texture2D>,
 
     models: HashMap<String, AttachedModel>,
@@ -255,6 +256,7 @@ impl RmlEngine {
             current_event: None,
             current_event_consumed: false,
             fonts: HashMap::new(),
+            default_font: None,
             textures: HashMap::new(),
             models: HashMap::new(),
         }
@@ -470,13 +472,12 @@ impl RmlEngine {
     pub fn model_attach(
         &mut self,
         model_name: &str,
-        repeater_id: &str,
+        template_id: &str,
         create_fn: fn(&mut RmlEngine, u32) -> u32,
         delete_fn: fn(&mut RmlEngine, u32),
     ) {
-        let template_id = self.get_nth_child_str_id(repeater_id, 0);
         let model = self.models.entry(model_name.to_string()).or_insert_with(AttachedModel::new);
-        model.views.push(ModelView { template_id, create_fn, delete_fn });
+        model.views.push(ModelView { template_id: template_id.to_string(), create_fn, delete_fn });
     }
 
     /// Add an item. Creates a node in every attached view immediately.
@@ -554,6 +555,14 @@ impl RmlEngine {
     pub fn model_keys(&self, model_name: &str) -> Vec<u32> {
         self.models.get(model_name).map(|m| m.keys.clone()).unwrap_or_default()
     }
+
+    /// Ensure a named model exists. No-op if already created (e.g. by a Repeater's auto-wiring).
+    /// Call this after `rml!()` when you want to register a model by name without using the
+    /// Repeater id directly.
+    pub fn create_model(&mut self, name: &str) {
+        self.models.entry(name.to_string()).or_insert_with(AttachedModel::new);
+    }
+
     pub fn add_property_to_node(&mut self, node_id: NodeId, name: PropertyName, property_id: PropertyId) {
         if let Some(node) = self.arena.get_node_mut(node_id) {
             node.add_property(name, property_id);
@@ -596,7 +605,9 @@ impl RmlEngine {
     }
 
     pub fn get_string_property_of_node(&self, node_name: &str, property_name: &str, default_value: String) -> String {
-        self.get_property_of_node(node_name, property_name, default_value, |v| Some(v.to_string()))
+        self.get_property_of_node(node_name, property_name, default_value, |v| {
+            if matches!(v, AbstractValue::Null) { None } else { Some(v.to_string()) }
+        })
     }
 
     pub fn get_bool_property_of_node(&self, node_name: &str, property_name: &str, default_value: bool) -> bool {
@@ -783,23 +794,16 @@ impl RmlEngine {
 
                 // mouse events
                 SystemEvent::Click { node_id: _, x, y, button } => {
-                    // TextInput focus management: collect all TextInput nodes first to avoid borrow conflict
-                    let clicked_text_input = hovered_nodes.iter().find(|&&n| {
-                        self.get_node(n).map(|node| node.node_type == ItemTypeEnum::TextInput).unwrap_or(false)
-                    }).copied();
-                    let all_text_inputs: Vec<(String, NodeId)> = self.arena.nodes.iter()
+                    // Unfocus all TextInputs before firing click handlers; a component's
+                    // MouseArea is responsible for re-focusing its own TextInput.
+                    let all_text_input_ids: Vec<String> = self.arena.nodes.iter()
                         .filter(|n| n.node_type == ItemTypeEnum::TextInput)
-                        .filter_map(|n| self.arena.id_to_node_id.get(&n.id).map(|&nid| (n.id.clone(), nid)))
+                        .map(|n| n.id.clone())
                         .collect();
-                    for (str_id, nid) in all_text_inputs {
-                        let focused = Some(nid) == clicked_text_input;
-                        self.set_property_of_node(&str_id, "focused", AbstractValue::Bool(focused));
+                    for str_id in all_text_input_ids {
+                        self.set_property_of_node(&str_id, "focused", AbstractValue::Bool(false));
                     }
-                    if let Some(nid) = clicked_text_input {
-                        self.event_manager.set_focused_node(Some(nid));
-                    } else {
-                        self.event_manager.set_focused_node(None);
-                    }
+                    self.event_manager.set_focused_node(None);
 
                     for node in &hovered_nodes {
                         self.handle_system_event(&SystemEvent::Click { node_id: *node, x: *x, y: *y, button: *button });
@@ -849,7 +853,16 @@ impl RmlEngine {
             }
         }
 
-        // TextInput character processing for the focused node
+        // TextInput character processing for the focused node.
+        // Always drain the char buffer — if nothing is focused the chars are
+        // discarded so they don't accumulate and burst into the next focused field.
+        let focused_is_text_input = self.event_manager.get_focused_node()
+            .and_then(|id| self.get_node(id))
+            .map(|n| n.node_type == ItemTypeEnum::TextInput)
+            .unwrap_or(false);
+        if !focused_is_text_input {
+            while macroquad::prelude::get_char_pressed().is_some() {}
+        }
         if let Some(focused_id) = self.event_manager.get_focused_node() {
             if self.get_node(focused_id).map(|n| n.node_type == ItemTypeEnum::TextInput).unwrap_or(false) {
                 let node_str_id = self.get_node(focused_id).map(|n| n.id.clone()).unwrap_or_default();
@@ -1018,8 +1031,23 @@ impl RmlEngine {
         self.fonts.insert(name, font);
     }
 
+    /// Set the global fallback font used when a node has no explicit `font` property.
+    pub fn set_default_font(&mut self, name: &str) {
+        self.default_font = Some(name.to_string());
+    }
+
     pub fn get_font(&self, name: &str) -> Option<&macroquad::text::Font> {
         self.fonts.get(name)
+    }
+
+    /// Returns the font for `node_font_name`, falling back to the global default font when
+    /// `node_font_name` is empty.
+    pub fn get_effective_font(&self, node_font_name: &str) -> Option<&macroquad::text::Font> {
+        if !node_font_name.is_empty() {
+            self.fonts.get(node_font_name)
+        } else {
+            self.default_font.as_deref().and_then(|name| self.fonts.get(name))
+        }
     }
 
     pub fn add_texture(&mut self, name: String, texture: macroquad::texture::Texture2D) {

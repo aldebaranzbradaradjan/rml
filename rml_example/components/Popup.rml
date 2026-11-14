@@ -1,0 +1,59 @@
+
+Rectangle {
+    id: popup_root
+    anchors: fill
+    color: rgba(0, 0, 0, 100)
+    bool visible: false
+    string title: "Popup"
+    string confirm_label: "Valider"
+    string cancel_label: "Annuler"
+    number box_width: 380
+    number box_height: 200
+    number box_top: 190
+    signal confirm
+    signal cancel
+
+    Rectangle {
+        id: popup_root_box
+        width: { $.popup_root.box_width }
+        height: { $.popup_root.box_height }
+        anchors: horizontal_center | top
+        top_margin: { $.popup_root.box_top }
+        color: WHITE
+        radius: 8
+
+        Text {
+            id: popup_root_title
+            text: { $.popup_root.title }
+            anchors: horizontal_center | top
+            top_margin: 16
+            font_size: 20
+            color: rgba(50, 50, 50, 255)
+        }
+
+        Row {
+            id: popup_root_buttons
+            anchors: horizontal_center | top
+            top_margin: 140
+            spacing: 16
+
+            Button {
+                id: popup_root_cancel_bg
+                width: 100
+                height: 36
+                color: rgba(150, 150, 150, 255)
+                text: { $.popup_root.cancel_label }
+                on_click: { emit(engine, "popup_root", "cancel"); }
+            }
+
+            Button {
+                id: popup_root_confirm_bg
+                width: 100
+                height: 36
+                color: rgba(70, 130, 180, 255)
+                text: { $.popup_root.confirm_label }
+                on_click: { emit(engine, "popup_root", "confirm"); }
+            }
+        }
+    }
+}

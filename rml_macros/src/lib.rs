@@ -26,7 +26,37 @@ pub fn rml(input: TokenStream) -> TokenStream {
     };
 
     let (mut parsed_node, components) = (res.root_node, res.components);
-    let (properties_mapping, node_hierarchy) = parsed_node.pre_generate_with_components_and_counter(&components, &mut 0);
+    let (mut properties_mapping, node_hierarchy) = parsed_node.pre_generate_with_components_and_counter(&components, &mut 0);
+
+    // Scan the raw token stream for `fn <name>` patterns and add them to the
+    // properties_mapping as `__fn.<name> = Bool(true)`.  We do this here because
+    // in pre_parse mode functions with `$.` in their bodies fail to parse and
+    // get renamed to "dummy_function", so the pre_generate pass misses them.
+    fn scan_fn_names(ts: proc_macro::TokenStream) -> Vec<String> {
+        let tokens: Vec<proc_macro::TokenTree> = ts.into_iter().collect();
+        let mut names = Vec::new();
+        let mut i = 0;
+        while i < tokens.len() {
+            if let proc_macro::TokenTree::Ident(id) = &tokens[i] {
+                if id.to_string() == "fn" {
+                    if let Some(proc_macro::TokenTree::Ident(fn_name)) = tokens.get(i + 1) {
+                        names.push(fn_name.to_string());
+                    }
+                }
+            }
+            if let proc_macro::TokenTree::Group(g) = &tokens[i] {
+                names.extend(scan_fn_names(g.stream()));
+            }
+            i += 1;
+        }
+        names
+    }
+    for fn_name in scan_fn_names(input.clone()) {
+        properties_mapping.insert(
+            format!("__fn.{}", fn_name),
+            rml_core::AbstractValue::Bool(true),
+        );
+    }
 
     // Pre-transform explicit $.node.prop references in the whole input so that
     // `fn` bodies (which must be valid Rust) are parseable.  We use "" for
@@ -88,9 +118,10 @@ pub fn rml(input: TokenStream) -> TokenStream {
         .parse::<proc_macro2::TokenStream>()
         .unwrap();
 
-    let generated_node = generated_node.to_string();
+    let generated_node_raw = generated_node.to_string();
+    let _ = std::fs::write("/tmp/rml_gen_node_raw.txt", &generated_node_raw);
     let generated_node =
-        inject_engine_text_based(&generated_node, "engine", false, false, &functions_name);
+        inject_engine_text_based(&generated_node_raw, "engine", false, false, &functions_name);
     let generated_node = generated_node.parse::<proc_macro2::TokenStream>().unwrap();
 
     let result = quote! {
@@ -103,10 +134,8 @@ pub fn rml(input: TokenStream) -> TokenStream {
         }
     };
 
-    // let result = quote! {
-    //     RmlEngine::new()
-    // };
-
+    let result_str = result.to_string();
+    let _ = std::fs::write("/tmp/rml_generated.txt", &result_str);
     TokenStream::from(result)
 }
 

@@ -1,0 +1,42 @@
+
+Rectangle {
+    id: text_field_root
+    number width: 200
+    number height: 36
+    color color: WHITE
+    number radius: 4
+    number border_width: { if $.text_field_root_input.focused { 2.0 } else { 1.0 } }
+    color border_color: { if $.text_field_root_input.focused { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(120, 120, 120, 255) } }
+    string text: { $.text_field_root_input.text.clone() }
+    string placeholder: ""
+    number font_size: 16
+    color text_color: rgba(30, 30, 30, 255)
+    signal submit
+
+    fn focus() {
+        $.text_field_root_input.focused = true;
+        engine.set_focused_node("text_field_root_input");
+    }
+
+    TextInput {
+        id: text_field_root_input
+        anchors: fill
+        string text: { $.text_field_root.text }
+        string placeholder: { $.text_field_root.placeholder }
+        number font_size: { $.text_field_root.font_size }
+        color text_color: { $.text_field_root.text_color }
+        number padding: 8
+        on_submit: {
+            $.text_field_root.text = $.text_field_root_input.text.clone();
+            emit(engine, "text_field_root", "submit");
+        }
+    }
+
+    MouseArea {
+        id: text_field_root_focus_area
+        anchors: fill
+        on_click: {
+            $.text_field_root.focus()
+        }
+    }
+}

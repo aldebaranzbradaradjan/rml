@@ -1,3 +1,4 @@
+
 Rectangle {
     id: root_info_card
 
@@ -8,7 +9,7 @@ Rectangle {
     string content: "Card content goes here"
     string title: "Card Title"
     string font: ""
-    
+
     Text {
         id: card_title
         anchors: top | horizontal_center
@@ -18,7 +19,7 @@ Rectangle {
         font_size: 20
         string font: { $.root_info_card.font }
     }
-    
+
     Text {
         id: card_content
         anchors: center
