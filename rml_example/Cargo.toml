@@ -52,6 +52,34 @@ path = "src/todo_model_test.rs"
 name = "visual_tests"
 path = "tests/visual/main.rs"
 
+[[bin]]
+name = "7guis_counter"
+path = "src/7tasks/counter.rs"
+
+[[bin]]
+name = "7guis_temperature"
+path = "src/7tasks/temperature.rs"
+
+[[bin]]
+name = "7guis_flight"
+path = "src/7tasks/flight.rs"
+
+[[bin]]
+name = "7guis_timer"
+path = "src/7tasks/timer.rs"
+
+[[bin]]
+name = "7guis_crud"
+path = "src/7tasks/crud.rs"
+
+[[bin]]
+name = "7guis_circles"
+path = "src/7tasks/circles.rs"
+
+[[bin]]
+name = "7guis_cells"
+path = "src/7tasks/cells.rs"
+
 [dependencies]
 rml_core = { path = "../rml_core" }
 rml_macros = { path = "../rml_macros" }
