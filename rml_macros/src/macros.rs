@@ -519,11 +519,32 @@ impl RmlNode {
 }
 
 
+/// Returns true if `ts` still contains unresolved `$` Punct tokens at any depth.
+/// An unresolved `$` means a `$.node.prop` expression that couldn't be expanded
+/// (e.g. inside a Repeater whose item ids are only known at runtime). We skip
+/// syntax validation in that case to avoid false-positive "expected an expression"
+/// errors — rustc will catch the real issue with its own message.
+fn contains_dollar(ts: &proc_macro2::TokenStream) -> bool {
+    for tt in ts.clone().into_iter() {
+        match tt {
+            proc_macro2::TokenTree::Punct(ref p) if p.as_char() == '$' => return true,
+            proc_macro2::TokenTree::Group(ref g) if contains_dollar(&g.stream()) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Syntax-check a resolved block by parsing it with syn.
 /// Returns `Some(compile_error! ts)` if the block has a syntax error.
 /// `context` is used to annotate the error with the node/property name so the
 /// user can find the block even when the span still shows the macro invocation.
+/// Skips validation when unresolved `$` tokens remain (Repeater context or
+/// unknown property — rustc will report those itself).
 fn check_block_syntax(block_ts: &proc_macro2::TokenStream, context: &str) -> Option<proc_macro2::TokenStream> {
+    if contains_dollar(block_ts) {
+        return None;
+    }
     let wrapped = quote! { { #block_ts } };
     if let Err(e) = syn::parse2::<syn::Block>(wrapped) {
         let msg = format!("{} — in rml block: {}", e, context);

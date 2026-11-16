@@ -1,0 +1,5 @@
+error: expected `;` — in rml block: property 'flag' in node 'n'
+  --> tests/compile_errors/missing_semicolon_in_property.rs:12:17
+   |
+12 |                 x
+   |                 ^

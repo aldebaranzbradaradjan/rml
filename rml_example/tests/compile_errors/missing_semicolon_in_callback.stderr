@@ -1,0 +1,13 @@
+error: expected `;` — in rml block: on_click in node 'ma'
+  --> tests/compile_errors/missing_semicolon_in_callback.rs:7:13
+   |
+ 7 |       let _ = rml!(
+   |  _____________^
+ 8 | |         Node {
+ 9 | |             id: root
+10 | |             number count: 0
+...  |
+19 | |     );
+   | |_____^
+   |
+   = note: this error originates in the macro `rml` (in Nightly builds, run with -Z macro-backtrace for more info)

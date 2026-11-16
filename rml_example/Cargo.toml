@@ -8,6 +8,10 @@ autotests = false
 name = "rml_macro_tests"
 path = "tests/rml_macro_tests.rs"
 
+[[test]]
+name = "compile_error_tests"
+path = "tests/compile_error_tests.rs"
+
 [[bin]]
 name = "main"
 path = "src/main.rs"
@@ -84,3 +88,6 @@ path = "src/7tasks/cells.rs"
 rml_core = { path = "../rml_core" }
 rml_macros = { path = "../rml_macros" }
 macroquad = { version = "0.4.14" }
+
+[dev-dependencies]
+trybuild = { version = "1", features = ["diff"] }
