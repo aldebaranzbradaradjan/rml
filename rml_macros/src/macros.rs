@@ -519,6 +519,20 @@ impl RmlNode {
 }
 
 
+/// Syntax-check a resolved block by parsing it with syn.
+/// Returns `Some(compile_error! ts)` if the block has a syntax error.
+/// `context` is used to annotate the error with the node/property name so the
+/// user can find the block even when the span still shows the macro invocation.
+fn check_block_syntax(block_ts: &proc_macro2::TokenStream, context: &str) -> Option<proc_macro2::TokenStream> {
+    let wrapped = quote! { { #block_ts } };
+    if let Err(e) = syn::parse2::<syn::Block>(wrapped) {
+        let msg = format!("{} — in rml block: {}", e, context);
+        Some(syn::Error::new(e.span(), msg).to_compile_error())
+    } else {
+        None
+    }
+}
+
 /// Applies `transform_dollar_tokens` to a block unless we are inside a Repeater
 /// (where ids are only known at runtime and transformation is deferred).
 fn resolve_block(
@@ -543,7 +557,11 @@ fn gen_callback_binding(
     block_ts: proc_macro2::TokenStream,
     binding: proc_macro2::TokenStream,
     ancestor_is_repeater: bool,
+    context: &str,
 ) -> proc_macro2::TokenStream {
+    if let Some(err) = check_block_syntax(&block_ts, context) {
+        return err;
+    }
     if ancestor_is_repeater {
         quote! {
             {
@@ -874,6 +892,11 @@ impl RmlNode {
                         Value::Block(oblock) => {
                             let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
 
+                            let ctx = format!("property '{}' in node '{}'", k_string, id);
+                            if let Some(err) = check_block_syntax(&block_ts, &ctx) {
+                                return err;
+                            }
+
                             let block_string = block_ts.to_string();
                             let related_property = find_related_property_for_binding(id.clone(), k_string, block_string);
                             let binding_calls: Vec<proc_macro2::TokenStream> = related_property.iter().map(|(node, prop)| {
@@ -939,6 +962,10 @@ impl RmlNode {
                 match v {
                     Value::Block(oblock) => {
                         let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                        let ctx = format!("on_ready in node '{}'", id);
+                        if let Some(err) = check_block_syntax(&block_ts, &ctx) {
+                            return Some(err);
+                        }
                         Some(quote! { { #block_ts } })
                     }
                     _ => None,
@@ -1055,7 +1082,8 @@ impl RmlNode {
                     if let Value::Block(oblock) = v {
                         let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
                         let binding = quote! { engine.bind_node_property_to_callback(#id, #observed, cb_id); };
-                        gen_callback_binding(block_ts, binding, ancestor_is_repeater)
+                        let ctx = format!("on_{}_changed in node '{}'", observed, id);
+                        gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx)
                     } else {
                         quote! {}
                     }
@@ -1071,7 +1099,8 @@ impl RmlNode {
                         if let Value::Block(oblock) = v {
                             let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
                             let binding = quote! { engine.bind_node_property_to_callback(#id, #event_name, cb_id); };
-                            gen_callback_binding(block_ts, binding, ancestor_is_repeater)
+                            let ctx = format!("on_{} in node '{}'", event_name, id);
+                            gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx)
                         } else {
                             quote! {}
                         }
@@ -1092,7 +1121,8 @@ impl RmlNode {
                                 let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
                                 let temp_node_copy = temp_node.clone();
                                 let binding = quote! { engine.register_tick_callback(#temp_node_copy, cb_id); };
-                                return gen_callback_binding(block_ts, binding, ancestor_is_repeater);
+                                let ctx = format!("on_tick in node '{}'", id);
+                                return gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx);
                             } else {
                                 return quote! {};
                             }
@@ -1127,7 +1157,8 @@ impl RmlNode {
                         if let Value::Block(oblock) = v {
                             let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
                             let binding = quote! { engine.add_event_handler(#event_type, #id, cb_id); };
-                            gen_callback_binding(block_ts, binding, ancestor_is_repeater)
+                            let ctx = format!("on_{} in node '{}'", event_name, id);
+                            gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx)
                         } else {
                             quote! {}
                         }
