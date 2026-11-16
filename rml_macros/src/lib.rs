@@ -16,7 +16,10 @@ pub fn rml(input: TokenStream) -> TokenStream {
     let mut res = RmlParser::empty();
     match syn::parse::Parser::parse(
         |input: ParseStream| {
-            res = RmlParser::parse_with_path(input, "".to_string(), true).unwrap();
+            match RmlParser::parse_with_path(input, "".to_string(), true) {
+                Ok(r) => { res = r; }
+                Err(_) => {}
+            }
             Ok(RmlParser::empty())
         },
         input.clone(),
@@ -68,13 +71,15 @@ pub fn rml(input: TokenStream) -> TokenStream {
         input_ts2, "", "", &properties_mapping, &node_hierarchy,
     );
     let transformed_input: TokenStream = transformed_input_ts.into();
-    let res = syn::parse::Parser::parse(
+    let res = match syn::parse::Parser::parse(
         |input: ParseStream| {
             RmlParser::parse_with_path(input, "".to_string(), false)
         },
         transformed_input.clone(),
-    )
-    .unwrap();
+    ) {
+        Ok(r) => r,
+        Err(e) => return TokenStream::from(e.to_compile_error()),
+    };
 
     let (mut parsed_node, components) = (res.root_node, res.components);
 

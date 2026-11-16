@@ -133,6 +133,7 @@ impl ToString for Value {
 #[derive(Clone)]
 pub struct RmlNode {
     pub _ident: String,
+    pub _span: proc_macro2::Span,
     pub properties: Vec<(PropertyType, PropertyKey, Value)>,
     pub children: Vec<RmlNode>,
     pub functions: Vec<syn::ItemFn>

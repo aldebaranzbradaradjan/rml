@@ -1,6 +1,6 @@
 
 use proc_macro2::Span;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use rml_core::prelude::{warn, RED, WHITE};
 use syn::parse::{Parse, ParseBuffer, ParseStream};
 use syn::{Ident, Lit, Token, Expr, ExprPath, Member, LitStr};
@@ -225,7 +225,7 @@ pub fn property_parse(content: &ParseBuffer, _pre_parse: bool) -> Result<Value, 
 
 impl RmlParser {
     pub fn empty() -> RmlParser {
-        RmlParser { components: HashMap::new(), root_node: RmlNode { _ident: "".to_string(), properties: Vec::new(), children: Vec::new(), functions: Vec::new() } }
+        RmlParser { components: HashMap::new(), root_node: RmlNode { _ident: "".to_string(), _span: Span::call_site(), properties: Vec::new(), children: Vec::new(), functions: Vec::new() } }
     }
 
     pub fn parse_with_path(input: ParseStream, parent_path: String, pre_parse: bool) -> syn::Result<Self> {
@@ -361,8 +361,9 @@ impl Parse for RmlNode {
 impl RmlNode {
     pub fn parse_with_flag(input: ParseStream, pre_parse: bool) -> syn::Result<Self> {
         // node name can be a sigle Ident or Ident . Ident
-        let _ident: Ident = input.parse()?;
-        let mut _ident = _ident.to_string();    
+        let _ident_tok: Ident = input.parse()?;
+        let _span = _ident_tok.span();
+        let mut _ident = _ident_tok.to_string();
         if input.peek(Token![::]) {
             input.parse::<Token![::]>()?;
             let second_ident: Ident = input.parse()?;
@@ -509,6 +510,7 @@ impl RmlNode {
 
         Ok(Self {
             _ident,
+            _span,
             properties,
             children,
             functions,
@@ -764,7 +766,19 @@ impl RmlNode {
             "Row" => ItemTypeEnum::Row,
             "TextInput" => ItemTypeEnum::TextInput,
             "Timer" => ItemTypeEnum::Timer,
-            _ => panic!("Unknown node type: {}", node_type_str),
+            _ => {
+                let span = self._span;
+                let msg = format!(
+                    "Unknown RML node type '{}'. Valid built-in types: Node, Rectangle, Text, MouseArea, Texture, Repeater, Column, Row, TextInput, Timer",
+                    node_type_str
+                );
+                return NodeCode {
+                    id: "error".to_string(),
+                    node: quote_spanned! { span => compile_error!(#msg); },
+                    fns: quote! {},
+                    init: quote! {},
+                };
+            }
         };
         
         // search for the id property and generate a uuid if not found
@@ -833,7 +847,7 @@ impl RmlNode {
             child_functions = Vec::new();
 
             if child_results.len() != 1 {
-                panic!("Repeater node must have only one child");
+                panic!("Repeater node '{}' must have exactly one child (found {})", id, child_results.len());
             }
             let (template_root_id, fns) = gen_repeater_functions(
                 &id,
@@ -1072,7 +1086,7 @@ impl RmlNode {
                         
                         if event_name == "tick" {
                             if node_type != ItemTypeEnum::Timer {
-                                panic!("on_tick can only be used in Timer nodes");
+                                panic!("on_tick can only be used in Timer nodes (node '{}' is a {})", id, node_type_str);
                             }
                             if let Value::Block(oblock) = v {
                                 let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
@@ -1085,11 +1099,11 @@ impl RmlNode {
                         }
 
                         if is_mouse_event && node_type != ItemTypeEnum::MouseArea {
-                            panic!("Mouse events can only be used in MouseArea nodes");
+                            panic!("on_{} can only be used in MouseArea nodes (node '{}' is a {})", event_name, id, node_type_str);
                         }
                         let is_submit_event = event_name == "submit";
                         if is_submit_event && node_type != ItemTypeEnum::TextInput {
-                            panic!("on_submit can only be used in TextInput nodes");
+                            panic!("on_submit can only be used in TextInput nodes (node '{}' is a {})", id, node_type_str);
                         }
 
                         let event_type = match event_name {
