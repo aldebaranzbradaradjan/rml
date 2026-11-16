@@ -23,7 +23,7 @@ async fn main() {
         import "components"
 
         Node {
-            id: timer_root
+            id: root
             anchors: fill
             color: rgba(242, 242, 242, 255)
 
@@ -41,37 +41,35 @@ async fn main() {
 
             Text {
                 id: elapsed_lbl
-                number x: 20
-                number y: 60
+                x: 20
+                y: 60
                 font_size: 15
                 color: rgba(60, 60, 60, 255)
                 text: {
                     format!("Elapsed: {:.1} s / {:.0} s",
-                        $.timer_root.elapsed,
-                        $.timer_root.duration)
+                        $.root.elapsed,
+                        $.root.duration)
                 }
             }
 
             Rectangle {
                 id: gauge_track
-                number x: 20
-                number y: 90
-                number width: 400
-                number height: 24
+                x: 20
+                y: 90
+                width: 400
+                height: 24
                 color: rgba(220, 220, 220, 255)
                 radius: 12
+                clip: true
 
                 Rectangle {
                     id: gauge_fill
-                    number x: 0
-                    number y: 0
-                    number height: 24
-                    number width: {
-                        let ratio = $.timer_root.elapsed / $.timer_root.duration.max(0.001_f32);
-                        (ratio.min(1.0_f32) * 400.0_f32)
+                    height: 24
+                    width: {
+                        let ratio = $.root.elapsed / $.root.duration.max(0.001);
+                        (ratio.min(1.0) * 400.0)
                     }
                     color: rgba(70, 180, 100, 255)
-                    radius: 12
                 }
             }
 
@@ -81,7 +79,7 @@ async fn main() {
                 number y: 132
                 font_size: 15
                 color: rgba(60, 60, 60, 255)
-                text: { format!("Duration: {:.0} s", $.timer_root.duration) }
+                text: { format!("Duration: {:.0} s", $.root.duration) }
             }
 
             Rectangle {
@@ -98,7 +96,7 @@ async fn main() {
                     number x: 0
                     number y: 0
                     number height: 12
-                    number width: { ($.timer_root.duration / 30.0_f32) * 400.0_f32 }
+                    number width: { ($.root.duration / 30.0_f32) * 400.0_f32 }
                     color: rgba(70, 130, 180, 255)
                     radius: 6
                 }
@@ -108,7 +106,7 @@ async fn main() {
                     number width: 22
                     number height: 22
                     number y: -5
-                    number x: { ($.timer_root.duration / 30.0_f32) * 400.0_f32 - 11.0_f32 }
+                    number x: { ($.root.duration / 30.0_f32) * 400.0_f32 - 11.0_f32 }
                     color: rgba(70, 130, 180, 255)
                     radius: 11
                 }
@@ -122,7 +120,7 @@ async fn main() {
                         let tx = $.slider_track.computed_x;
                         let tw = $.slider_track.computed_width;
                         let rel = ((mx - tx) / tw).max(0.0_f32).min(1.0_f32);
-                        $.timer_root.duration = rel * 30.0;
+                        $.root.duration = rel * 30.0;
                     }
                 }
             }
@@ -136,7 +134,16 @@ async fn main() {
                 text: "Reset"
                 base_color: rgba(70, 130, 180, 255)
                 on_click: {
-                    $.timer_root.elapsed = 0.0;
+                    $.root.elapsed = 0.0;
+                }
+            }
+
+            Timer {
+                id: tick
+                bool running: { $.root.elapsed < $.root.duration }
+                on_tick: {
+                    let dt = $.tick.dt;
+                    $.root.elapsed = ($.root.elapsed + dt).min($.root.duration);
                 }
             }
         }
@@ -144,14 +151,6 @@ async fn main() {
 
     loop {
         engine.process_events();
-
-        let elapsed = engine.get_number_property_of_node("timer_root", "elapsed", 0.0);
-        let duration = engine.get_number_property_of_node("timer_root", "duration", 15.0);
-        if elapsed < duration {
-            let new_val = (elapsed + get_frame_time()).min(duration);
-            engine.set_property_of_node("timer_root", "elapsed", AbstractValue::Number(new_val));
-        }
-
         clear_background(Color::from_rgba(242, 242, 242, 255));
         rml_core::draw::draw_root(&mut engine);
         next_frame().await

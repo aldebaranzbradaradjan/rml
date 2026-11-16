@@ -41,7 +41,7 @@ async fn main() {
         import "components"
 
         Node {
-            id: circles_root
+            id: root
             anchors: fill
 
             bool has_click: false
@@ -64,7 +64,7 @@ async fn main() {
                     height: 32
                     text: "Undo"
                     base_color: rgba(100, 100, 120, 255)
-                    on_click: { $.circles_root.action_undo = true; }
+                    on_click: { $.root.action_undo = true; }
                 }
 
                 Button {
@@ -73,7 +73,7 @@ async fn main() {
                     height: 32
                     text: "Redo"
                     base_color: rgba(100, 100, 120, 255)
-                    on_click: { $.circles_root.action_redo = true; }
+                    on_click: { $.root.action_redo = true; }
                 }
 
                 Text {
@@ -97,16 +97,16 @@ async fn main() {
                     anchors: fill
                     on_click: {
                         let (mx, my) = macroquad::input::mouse_position();
-                        $.circles_root.click_x = mx - $.canvas_node.computed_x;
-                        $.circles_root.click_y = my - $.canvas_node.computed_y;
-                        $.circles_root.has_click = true;
+                        $.root.click_x = mx - $.canvas_node.computed_x;
+                        $.root.click_y = my - $.canvas_node.computed_y;
+                        $.root.has_click = true;
                     }
                 }
             }
 
             Rectangle {
                 id: adj_dialog
-                visible: { $.circles_root.adj_active }
+                visible: { $.root.adj_active }
                 number x: 150
                 number y: 170
                 number width: 280
@@ -130,7 +130,7 @@ async fn main() {
                     anchors: horizontal_center | top
                     top_margin: 36
                     font_size: 13
-                    text: { format!("Diameter: {:.0} px", $.circles_root.adj_radius * 2.0) }
+                    text: { format!("Diameter: {:.0} px", $.root.adj_radius * 2.0) }
                     color: rgba(60, 60, 60, 255)
                 }
 
@@ -148,7 +148,7 @@ async fn main() {
                         number x: 0
                         number y: 0
                         number height: 10
-                        number width: { ($.circles_root.adj_radius / 100.0_f32) * 240.0_f32 }
+                        number width: { ($.root.adj_radius / 100.0_f32) * 240.0_f32 }
                         color: rgba(70, 130, 180, 255)
                         radius: 5
                     }
@@ -161,7 +161,7 @@ async fn main() {
                             let tx = $.adj_track.computed_x;
                             let tw = $.adj_track.computed_width;
                             let rel = ((mx - tx) / tw).max(0.01_f32).min(1.0_f32);
-                            $.circles_root.adj_radius = rel * 100.0;
+                            $.root.adj_radius = rel * 100.0;
                         }
                     }
                 }
@@ -174,7 +174,7 @@ async fn main() {
                     height: 32
                     text: "OK"
                     base_color: rgba(70, 130, 180, 255)
-                    on_click: { $.circles_root.adj_active = false; }
+                    on_click: { $.root.adj_active = false; }
                 }
             }
         }
@@ -190,10 +190,10 @@ async fn main() {
         engine.process_events();
 
         // Handle left-click on canvas
-        if engine.get_bool_property_of_node("circles_root", "has_click", false) {
-            engine.set_property_of_node("circles_root", "has_click", AbstractValue::Bool(false));
-            let lx = engine.get_number_property_of_node("circles_root", "click_x", 0.0);
-            let ly = engine.get_number_property_of_node("circles_root", "click_y", 0.0);
+        if engine.get_bool_property_of_node("root", "has_click", false) {
+            engine.set_property_of_node("root", "has_click", AbstractValue::Bool(false));
+            let lx = engine.get_number_property_of_node("root", "click_x", 0.0);
+            let ly = engine.get_number_property_of_node("root", "click_y", 0.0);
 
             let hit = circles
                 .iter()
@@ -206,7 +206,11 @@ async fn main() {
                     selected = Some(i);
                 }
                 None => {
-                    circles.push(Circle { x: lx, y: ly, r: 30.0 });
+                    circles.push(Circle {
+                        x: lx,
+                        y: ly,
+                        r: 30.0,
+                    });
                     selected = Some(circles.len() - 1);
                     push_history(&circles, &mut history, &mut history_idx);
                 }
@@ -227,25 +231,21 @@ async fn main() {
                 if let Some(i) = hit {
                     selected = Some(i);
                     engine.set_property_of_node(
-                        "circles_root",
+                        "root",
                         "adj_radius",
                         AbstractValue::Number(circles[i].r),
                     );
-                    engine.set_property_of_node(
-                        "circles_root",
-                        "adj_active",
-                        AbstractValue::Bool(true),
-                    );
+                    engine.set_property_of_node("root", "adj_active", AbstractValue::Bool(true));
                 }
             }
         }
 
         // If dialog is active, live-update selected circle radius
-        let adj_active = engine.get_bool_property_of_node("circles_root", "adj_active", false);
+        let adj_active = engine.get_bool_property_of_node("root", "adj_active", false);
         if adj_active {
             if let Some(i) = selected {
                 if i < circles.len() {
-                    let new_r = engine.get_number_property_of_node("circles_root", "adj_radius", 30.0);
+                    let new_r = engine.get_number_property_of_node("root", "adj_radius", 30.0);
                     circles[i].r = new_r;
                 }
             }
@@ -257,8 +257,8 @@ async fn main() {
         adj_was_active = adj_active;
 
         // Handle undo
-        if engine.get_bool_property_of_node("circles_root", "action_undo", false) {
-            engine.set_property_of_node("circles_root", "action_undo", AbstractValue::Bool(false));
+        if engine.get_bool_property_of_node("root", "action_undo", false) {
+            engine.set_property_of_node("root", "action_undo", AbstractValue::Bool(false));
             if history_idx > 0 {
                 history_idx -= 1;
                 circles = history[history_idx].clone();
@@ -267,8 +267,8 @@ async fn main() {
         }
 
         // Handle redo
-        if engine.get_bool_property_of_node("circles_root", "action_redo", false) {
-            engine.set_property_of_node("circles_root", "action_redo", AbstractValue::Bool(false));
+        if engine.get_bool_property_of_node("root", "action_redo", false) {
+            engine.set_property_of_node("root", "action_redo", AbstractValue::Bool(false));
             if history_idx + 1 < history.len() {
                 history_idx += 1;
                 circles = history[history_idx].clone();
@@ -281,7 +281,14 @@ async fn main() {
 
         // Canvas background (manual, so circles appear on top)
         draw_rectangle(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, WHITE);
-        draw_rectangle_lines(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, 1.0, Color::from_rgba(200, 200, 200, 255));
+        draw_rectangle_lines(
+            CANVAS_X,
+            CANVAS_Y,
+            CANVAS_W,
+            CANVAS_H,
+            1.0,
+            Color::from_rgba(200, 200, 200, 255),
+        );
 
         // Circles
         for (i, c) in circles.iter().enumerate() {

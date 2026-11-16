@@ -35,9 +35,7 @@ fn rebuild_model(
     }
     *displayed_count = 0;
     for (db_idx, (name, surname)) in db.iter().enumerate() {
-        if prefix.is_empty()
-            || surname.to_lowercase().starts_with(&prefix.to_lowercase())
-        {
+        if prefix.is_empty() || surname.to_lowercase().starts_with(&prefix.to_lowercase()) {
             engine.model_push(
                 "crud_model",
                 CrudEntry {
@@ -57,7 +55,7 @@ async fn main() {
         import "components"
 
         Node {
-            id: crud_root
+            id: root
             anchors: fill
             color: rgba(242, 242, 242, 255)
 
@@ -185,8 +183,8 @@ async fn main() {
                                 id: crud_row_ma
                                 anchors: fill
                                 on_click: {
-                                    $.crud_root.selected_db_idx = $.crud_list.model.db_idx;
-                                    $.crud_root.has_selection = true;
+                                    $.root.selected_db_idx = $.crud_list.model.db_idx;
+                                    $.root.has_selection = true;
                                     $.name_input.text = $.crud_list.model.name.clone();
                                     $.surname_input.text = $.crud_list.model.surname.clone();
                                 }
@@ -208,7 +206,7 @@ async fn main() {
                     height: 36
                     text: "Create"
                     base_color: rgba(70, 130, 180, 255)
-                    on_click: { $.crud_root.pending_action = 1.0; }
+                    on_click: { $.root.pending_action = 1.0; }
                 }
 
                 Button {
@@ -216,10 +214,10 @@ async fn main() {
                     width: 100
                     height: 36
                     text: "Update"
-                    base_color: { if $.crud_root.has_selection { Color::from_rgba(100, 160, 100, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
+                    base_color: { if $.root.has_selection { Color::from_rgba(100, 160, 100, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
                     on_click: {
-                        if $.crud_root.has_selection {
-                            $.crud_root.pending_action = 2.0;
+                        if $.root.has_selection {
+                            $.root.pending_action = 2.0;
                         }
                     }
                 }
@@ -229,10 +227,10 @@ async fn main() {
                     width: 100
                     height: 36
                     text: "Delete"
-                    base_color: { if $.crud_root.has_selection { Color::from_rgba(200, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
+                    base_color: { if $.root.has_selection { Color::from_rgba(200, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
                     on_click: {
-                        if $.crud_root.has_selection {
-                            $.crud_root.pending_action = 3.0;
+                        if $.root.has_selection {
+                            $.root.pending_action = 3.0;
                         }
                     }
                 }
@@ -260,18 +258,20 @@ async fn main() {
         if prefix != last_prefix {
             last_prefix = prefix.clone();
             rebuild_model(&mut engine, &db, &prefix, &mut displayed_count);
-            engine.set_property_of_node("crud_root", "has_selection", AbstractValue::Bool(false));
+            engine.set_property_of_node("root", "has_selection", AbstractValue::Bool(false));
         }
 
         // Handle pending actions
-        let action = engine.get_number_property_of_node("crud_root", "pending_action", 0.0) as i32;
+        let action = engine.get_number_property_of_node("root", "pending_action", 0.0) as i32;
         if action != 0 {
-            engine.set_property_of_node("crud_root", "pending_action", AbstractValue::Number(0.0));
+            engine.set_property_of_node("root", "pending_action", AbstractValue::Number(0.0));
             match action {
                 1 => {
                     // Create
-                    let name = engine.get_string_property_of_node("name_input", "text", String::new());
-                    let surname = engine.get_string_property_of_node("surname_input", "text", String::new());
+                    let name =
+                        engine.get_string_property_of_node("name_input", "text", String::new());
+                    let surname =
+                        engine.get_string_property_of_node("surname_input", "text", String::new());
                     if !surname.is_empty() {
                         db.push((name, surname));
                         rebuild_model(&mut engine, &db, &last_prefix, &mut displayed_count);
@@ -279,9 +279,12 @@ async fn main() {
                 }
                 2 => {
                     // Update
-                    let db_idx = engine.get_number_property_of_node("crud_root", "selected_db_idx", -1.0) as i32;
-                    let name = engine.get_string_property_of_node("name_input", "text", String::new());
-                    let surname = engine.get_string_property_of_node("surname_input", "text", String::new());
+                    let db_idx =
+                        engine.get_number_property_of_node("root", "selected_db_idx", -1.0) as i32;
+                    let name =
+                        engine.get_string_property_of_node("name_input", "text", String::new());
+                    let surname =
+                        engine.get_string_property_of_node("surname_input", "text", String::new());
                     if db_idx >= 0 && (db_idx as usize) < db.len() && !surname.is_empty() {
                         db[db_idx as usize] = (name, surname);
                         rebuild_model(&mut engine, &db, &last_prefix, &mut displayed_count);
@@ -289,10 +292,15 @@ async fn main() {
                 }
                 3 => {
                     // Delete
-                    let db_idx = engine.get_number_property_of_node("crud_root", "selected_db_idx", -1.0) as i32;
+                    let db_idx =
+                        engine.get_number_property_of_node("root", "selected_db_idx", -1.0) as i32;
                     if db_idx >= 0 && (db_idx as usize) < db.len() {
                         db.remove(db_idx as usize);
-                        engine.set_property_of_node("crud_root", "has_selection", AbstractValue::Bool(false));
+                        engine.set_property_of_node(
+                            "root",
+                            "has_selection",
+                            AbstractValue::Bool(false),
+                        );
                         rebuild_model(&mut engine, &db, &last_prefix, &mut displayed_count);
                     }
                 }

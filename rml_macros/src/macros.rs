@@ -581,8 +581,13 @@ fn insert_default_props(properties: &mut HashMap<String, AbstractValue>, id: &st
     n("left_margin",     AbstractValue::Number(0.0));
     n("right_margin",    AbstractValue::Number(0.0));
     n("visible",         AbstractValue::Bool(false));
+    n("enabled",         AbstractValue::Bool(true));
 
     match node_type_str {
+        "Text" => {
+            n("text",      AbstractValue::String(String::new()));
+            n("font_size", AbstractValue::Number(16.0));
+        }
         "TextInput" => {
             n("text",              AbstractValue::String(String::new()));
             n("placeholder",       AbstractValue::String(String::new()));
@@ -596,8 +601,15 @@ fn insert_default_props(properties: &mut HashMap<String, AbstractValue>, id: &st
             n("border_width", AbstractValue::Number(0.0));
             n("border_color", AbstractValue::Color(WHITE));
         }
+        "Row" | "Column" => {
+            n("spacing", AbstractValue::Number(0.0));
+        }
         "Repeater" => {
             n("item_count", AbstractValue::Number(0.0));
+        }
+        "Timer" => {
+            n("running", AbstractValue::Bool(true));
+            n("dt",      AbstractValue::Number(0.0));
         }
         _ => {}
     }
@@ -751,6 +763,7 @@ impl RmlNode {
             "Column" => ItemTypeEnum::Column,
             "Row" => ItemTypeEnum::Row,
             "TextInput" => ItemTypeEnum::TextInput,
+            "Timer" => ItemTypeEnum::Timer,
             _ => panic!("Unknown node type: {}", node_type_str),
         };
         
@@ -974,15 +987,22 @@ impl RmlNode {
                 let f_output = f.sig.output.clone();
                 let f_body = inject_engine_in_block((*f.block).clone(), false);
 
-                let res = match f_output {
-                    syn::ReturnType::Default => {
-                        quote! { fn #f_name(engine: &mut RmlEngine, #f_inputs) #f_body }
-                    }
-                    _ => {
-                        quote! {
-                            fn #f_name(engine: &mut RmlEngine, #f_inputs) #f_output
-                            #f_body
+                let res = if fn_needs_engine(f) {
+                    match f_output {
+                        syn::ReturnType::Default => {
+                            quote! { fn #f_name(engine: &mut RmlEngine, #f_inputs) #f_body }
                         }
+                        _ => {
+                            quote! {
+                                fn #f_name(engine: &mut RmlEngine, #f_inputs) #f_output
+                                #f_body
+                            }
+                        }
+                    }
+                } else {
+                    match f_output {
+                        syn::ReturnType::Default => quote! { fn #f_name(#f_inputs) #f_body },
+                        _ => quote! { fn #f_name(#f_inputs) #f_output #f_body },
                     }
                 };
                 res
@@ -1050,6 +1070,20 @@ impl RmlNode {
                             "mouse_enter" | "mouse_leave" | "click"
                         );
                         
+                        if event_name == "tick" {
+                            if node_type != ItemTypeEnum::Timer {
+                                panic!("on_tick can only be used in Timer nodes");
+                            }
+                            if let Value::Block(oblock) = v {
+                                let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                                let temp_node_copy = temp_node.clone();
+                                let binding = quote! { engine.register_tick_callback(#temp_node_copy, cb_id); };
+                                return gen_callback_binding(block_ts, binding, ancestor_is_repeater);
+                            } else {
+                                return quote! {};
+                            }
+                        }
+
                         if is_mouse_event && node_type != ItemTypeEnum::MouseArea {
                             panic!("Mouse events can only be used in MouseArea nodes");
                         }
@@ -1130,6 +1164,7 @@ impl RmlNode {
             engine.create_property(#temp_node, "left_margin".to_string(), AbstractValue::Number(0.0));
             engine.create_property(#temp_node, "right_margin".to_string(), AbstractValue::Number(0.0));
             engine.create_property(#temp_node, "visible".to_string(), AbstractValue::Bool(true));
+            engine.create_property(#temp_node, "enabled".to_string(), AbstractValue::Bool(true));
 
             if #node_type == ItemTypeEnum::Repeater {
                 engine.create_property(#temp_node, "item_count".to_string(), AbstractValue::Number(0.0));
@@ -1140,6 +1175,10 @@ impl RmlNode {
                 engine.create_property(#temp_node, "focused".to_string(), AbstractValue::Bool(false));
                 engine.create_property(#temp_node, "font_size".to_string(), AbstractValue::Number(20.0));
                 engine.create_property(#temp_node, "text_color".to_string(), AbstractValue::Color(macroquad::prelude::BLACK));
+            }
+            if #node_type == ItemTypeEnum::Timer {
+                engine.create_property(#temp_node, "running".to_string(), AbstractValue::Bool(true));
+                engine.create_property(#temp_node, "dt".to_string(), AbstractValue::Number(0.0));
             }
 
             #(#properties)*
@@ -1387,9 +1426,10 @@ impl RmlNode {
         // root node's functions list is non-empty; child entries remain empty.
         for func in &self.functions {
             let fn_name = func.sig.ident.to_string();
+            // Bool(true) = impure (uses engine/$.), Bool(false) = pure utility
             properties.insert(
                 format!("__fn.{}", fn_name),
-                AbstractValue::Bool(true),
+                AbstractValue::Bool(fn_needs_engine(func)),
             );
         }
 
@@ -1501,4 +1541,14 @@ impl RmlNode {
 
         (properties, node_hierarchy)
     }
+}
+
+/// Returns true if a function defined in an RML block needs `engine: &mut RmlEngine`
+/// as its first parameter — i.e., its body uses `$.` syntax or references `engine` directly.
+/// Pure utility functions (no `$.` or `engine`) don't need the parameter and should
+/// not be listed in `functions_name` for call-site injection.
+pub fn fn_needs_engine(func: &syn::ItemFn) -> bool {
+    let block = &func.block;
+    let body_str = quote! { #block }.to_string();
+    body_str.contains('$') || body_str.contains("engine")
 }

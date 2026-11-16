@@ -498,6 +498,54 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
             _ => {} // Node type and others
         }
 
-        draw_childs(engine, node_id, (x, y));
+        let clip = engine.get_bool_property_of_node(node_id, "clip", false);
+        let radius = engine.get_number_property_of_node(node_id, "radius", 0.0);
+
+        if clip && radius > 0.0 {
+            let rt = engine.get_or_create_clip_render_target(node_id, width as u32, height as u32);
+
+            macroquad::prelude::push_camera_state();
+            macroquad::prelude::set_camera(&macroquad::prelude::Camera2D {
+                render_target: Some(rt.clone()),
+                zoom: macroquad::math::vec2(2.0 / width, -2.0 / height),
+                target: macroquad::math::vec2(x + width / 2.0, y + height / 2.0),
+                ..Default::default()
+            });
+            macroquad::prelude::clear_background(macroquad::prelude::Color::from_rgba(0, 0, 0, 0));
+
+            draw_childs(engine, node_id, (x, y));
+
+            macroquad::prelude::pop_camera_state();
+
+            engine.ensure_clip_material();
+            let material = engine.clip_material.clone().unwrap();
+            material.set_uniform("u_size", (width, height));
+            material.set_uniform("u_radius", radius);
+            macroquad::prelude::gl_use_material(&material);
+            macroquad::prelude::draw_texture_ex(
+                &rt.texture,
+                x, y,
+                macroquad::prelude::WHITE,
+                macroquad::prelude::DrawTextureParams {
+                    dest_size: Some(macroquad::math::vec2(width, height)),
+                    flip_y: true,
+                    ..Default::default()
+                },
+            );
+            macroquad::prelude::gl_use_default_material();
+        } else if clip {
+            unsafe {
+                macroquad::window::get_internal_gl()
+                    .quad_gl
+                    .scissor(Some((x as i32, y as i32, width as i32, height as i32)));
+            }
+            draw_childs(engine, node_id, (x, y));
+            unsafe {
+                macroquad::window::get_internal_gl().quad_gl.scissor(None);
+            }
+        } else {
+            draw_childs(engine, node_id, (x, y));
+        }
+
     }
 }

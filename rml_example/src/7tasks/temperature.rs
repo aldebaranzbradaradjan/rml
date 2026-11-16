@@ -1,7 +1,6 @@
 use macroquad::prelude::*;
 use rml_core::prelude::*;
 use rml_macros::rml;
-use std::collections::HashMap;
 
 fn window_conf() -> Conf {
     Conf {
@@ -27,7 +26,20 @@ async fn main() {
             anchors: fill
             color: rgba(242, 242, 242, 255)
 
-            bool updating: false
+            fn add(a: f64, b: f64) -> f64 {
+                $.title.text = "Temperature Converter Yeah !";
+                a+b
+            }
+
+            fn fmt_a(v: f64) -> String {
+                format!("{:.6}", v)
+            }
+
+            fn fmt_temp(v: f64) -> String {
+                let s = fmt_a(v);
+                let s = s.trim_end_matches('0').trim_end_matches('.');
+                s.to_string()
+            }
 
             Text {
                 id: title
@@ -51,16 +63,13 @@ async fn main() {
                     placeholder: "Celsius"
                     text_color: rgba(30, 30, 30, 255)
                     font_size: 16
+
                     on_text_changed: {
-                        if !$.root.updating {
-                            $.root.updating = true;
-                            let c_str = $.celsius_input.text.clone();
-                            if let Ok(c) = c_str.parse::<f32>() {
-                                $.fahrenheit_input.text = format!("{:.1}", c * 9.0 / 5.0 + 32.0);
-                            } else if c_str.is_empty() {
-                                $.fahrenheit_input.text = "".to_string();
-                            }
-                            $.root.updating = false;
+                        if !$.celsius_input.focused { return; }
+                        if let Ok(c) = $.celsius_input.text.parse::<f64>() {
+                            $.fahrenheit_input.text = fmt_temp(c * 9.0 / add(5.0, 32.0));
+                        } else {
+                            $.fahrenheit_input.text = String::new();
                         }
                     }
                 }
@@ -80,16 +89,13 @@ async fn main() {
                     placeholder: "Fahrenheit"
                     text_color: rgba(30, 30, 30, 255)
                     font_size: 16
+
                     on_text_changed: {
-                        if !$.root.updating {
-                            $.root.updating = true;
-                            let f_str = $.fahrenheit_input.text.clone();
-                            if let Ok(f) = f_str.parse::<f32>() {
-                                $.celsius_input.text = format!("{:.1}", (f - 32.0) * 5.0 / 9.0);
-                            } else if f_str.is_empty() {
-                                $.celsius_input.text = "".to_string();
-                            }
-                            $.root.updating = false;
+                        if !$.fahrenheit_input.focused { return; }
+                        if let Ok(f) = $.fahrenheit_input.text.parse::<f64>() {
+                            $.celsius_input.text = fmt_temp((f - 32.0) * 5.0 / 9.0);
+                        } else {
+                            $.celsius_input.text = String::new();
                         }
                     }
                 }

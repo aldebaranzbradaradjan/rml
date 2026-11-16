@@ -128,9 +128,8 @@ async fn main() {
         import "components"
 
         Node {
-            id: cells_root
+            id: root
             anchors: fill
-            color: rgba(248, 248, 248, 255)
 
             string selected_ref: "A0"
             bool pending_edit: false
@@ -153,7 +152,7 @@ async fn main() {
                         id: ref_text
                         anchors: center
                         font_size: 13
-                        text: { $.cells_root.selected_ref.clone() }
+                        text: { $.root.selected_ref.clone() }
                         color: rgba(50, 50, 50, 255)
                     }
                 }
@@ -165,7 +164,7 @@ async fn main() {
                     placeholder: "value or =formula"
                     font_size: 14
                     on_submit: {
-                        $.cells_root.pending_edit = true;
+                        $.root.pending_edit = true;
                     }
                 }
             }
@@ -191,11 +190,7 @@ async fn main() {
             if let Some((row, col)) = screen_to_cell(mx, my) {
                 selected = Some((row, col));
                 let r = cell_ref(row, col);
-                engine.set_property_of_node(
-                    "cells_root",
-                    "selected_ref",
-                    AbstractValue::String(r),
-                );
+                engine.set_property_of_node("root", "selected_ref", AbstractValue::String(r));
                 // Populate formula bar with current formula
                 let formula = formulas[row][col].clone();
                 engine.set_property_of_node(
@@ -210,21 +205,27 @@ async fn main() {
         if let Some((row, col)) = selected {
             let mut nr = row as isize;
             let mut nc = col as isize;
-            if is_key_pressed(KeyCode::Up) { nr -= 1; }
-            if is_key_pressed(KeyCode::Down) { nr += 1; }
-            if is_key_pressed(KeyCode::Left) { nc -= 1; }
-            if is_key_pressed(KeyCode::Right) { nc += 1; }
-            if is_key_pressed(KeyCode::Tab) { nc += 1; }
+            if is_key_pressed(KeyCode::Up) {
+                nr -= 1;
+            }
+            if is_key_pressed(KeyCode::Down) {
+                nr += 1;
+            }
+            if is_key_pressed(KeyCode::Left) {
+                nc -= 1;
+            }
+            if is_key_pressed(KeyCode::Right) {
+                nc += 1;
+            }
+            if is_key_pressed(KeyCode::Tab) {
+                nc += 1;
+            }
             let nr = nr.clamp(0, (ROWS - 1) as isize) as usize;
             let nc = nc.clamp(0, (COLS - 1) as isize) as usize;
             if nr != row || nc != col {
                 selected = Some((nr, nc));
                 let r = cell_ref(nr, nc);
-                engine.set_property_of_node(
-                    "cells_root",
-                    "selected_ref",
-                    AbstractValue::String(r),
-                );
+                engine.set_property_of_node("root", "selected_ref", AbstractValue::String(r));
                 let formula = formulas[nr][nc].clone();
                 engine.set_property_of_node(
                     "formula_input",
@@ -235,10 +236,11 @@ async fn main() {
         }
 
         // Handle pending edit (Enter pressed in formula bar)
-        if engine.get_bool_property_of_node("cells_root", "pending_edit", false) {
-            engine.set_property_of_node("cells_root", "pending_edit", AbstractValue::Bool(false));
+        if engine.get_bool_property_of_node("root", "pending_edit", false) {
+            engine.set_property_of_node("root", "pending_edit", AbstractValue::Bool(false));
             if let Some((row, col)) = selected {
-                let formula = engine.get_string_property_of_node("formula_input", "text", String::new());
+                let formula =
+                    engine.get_string_property_of_node("formula_input", "text", String::new());
                 formulas[row][col] = formula;
                 recompute(&formulas, &mut display);
                 // Move selection down after Enter
@@ -246,11 +248,7 @@ async fn main() {
                     let new_row = row + 1;
                     selected = Some((new_row, col));
                     let r = cell_ref(new_row, col);
-                    engine.set_property_of_node(
-                        "cells_root",
-                        "selected_ref",
-                        AbstractValue::String(r),
-                    );
+                    engine.set_property_of_node("root", "selected_ref", AbstractValue::String(r));
                     let next_formula = formulas[new_row][col].clone();
                     engine.set_property_of_node(
                         "formula_input",
@@ -270,7 +268,13 @@ async fn main() {
             let y = GRID_Y;
             draw_rectangle(x, y, CELL_W, COL_HDR_H, header_bg);
             draw_rectangle_lines(x, y, CELL_W, COL_HDR_H, 1.0, border_col);
-            draw_text(col_name(col), x + CELL_W / 2.0 - 5.0, y + 16.0, 14.0, text_col);
+            draw_text(
+                col_name(col),
+                x + CELL_W / 2.0 - 5.0,
+                y + 16.0,
+                14.0,
+                text_col,
+            );
         }
 
         // Row headers
@@ -287,7 +291,11 @@ async fn main() {
             for col in 0..COLS {
                 let x = GRID_X + ROW_HDR_W + col as f32 * CELL_W;
                 let y = GRID_Y + COL_HDR_H + row as f32 * CELL_H;
-                let bg = if selected == Some((row, col)) { sel_bg } else { cell_bg };
+                let bg = if selected == Some((row, col)) {
+                    sel_bg
+                } else {
+                    cell_bg
+                };
                 draw_rectangle(x, y, CELL_W, CELL_H, bg);
                 draw_rectangle_lines(x, y, CELL_W, CELL_H, 1.0, border_col);
                 let val = &display[row][col];

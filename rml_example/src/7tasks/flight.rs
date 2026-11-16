@@ -23,7 +23,7 @@ async fn main() {
         import "components"
 
         Node {
-            id: flight_root
+            id: root
             anchors: fill
             color: rgba(242, 242, 242, 255)
 
@@ -38,23 +38,6 @@ async fn main() {
                 let m_ok = s[3..5].parse::<u32>().map_or(false, |x| x >= 1 && x <= 12);
                 let y_ok = s[6..10].parse::<u32>().map_or(false, |y| y >= 2000 && y <= 2099);
                 d_ok && m_ok && y_ok
-            }
-
-            fn can_book() -> bool {
-                let t1 = $.t1_input.text.clone();
-                let t2 = $.t2_input.text.clone();
-                let is_ret = $.flight_root.is_return;
-                let t1v = $.flight_root.is_valid_date(t1.clone());
-                if !t1v { return false; }
-                if is_ret {
-                    let t2v = $.flight_root.is_valid_date(t2.clone());
-                    if !t2v { return false; }
-                    let t1s = format!("{}-{}-{}", &t1[6..], &t1[3..5], &t1[0..2]);
-                    let t2s = format!("{}-{}-{}", &t2[6..], &t2[3..5], &t2[0..2]);
-                    t2s >= t1s
-                } else {
-                    true
-                }
             }
 
             Text {
@@ -77,7 +60,7 @@ async fn main() {
                     width: 150
                     height: 36
                     radius: 4
-                    color: { if !$.flight_root.is_return { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(200, 200, 200, 255) } }
+                    color: { if !$.root.is_return { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(200, 200, 200, 255) } }
                     Text {
                         anchors: center
                         text: "One-way"
@@ -87,7 +70,7 @@ async fn main() {
                     MouseArea {
                         id: oneway_ma
                         anchors: fill
-                        on_click: { $.flight_root.is_return = false; }
+                        on_click: { $.root.is_return = false; }
                     }
                 }
 
@@ -96,7 +79,7 @@ async fn main() {
                     width: 150
                     height: 36
                     radius: 4
-                    color: { if $.flight_root.is_return { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(200, 200, 200, 255) } }
+                    color: { if $.root.is_return { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(200, 200, 200, 255) } }
                     Text {
                         anchors: center
                         text: "Return flight"
@@ -106,7 +89,7 @@ async fn main() {
                     MouseArea {
                         id: return_ma
                         anchors: fill
-                        on_click: { $.flight_root.is_return = true; }
+                        on_click: { $.root.is_return = true; }
                     }
                 }
             }
@@ -152,7 +135,7 @@ async fn main() {
                 number x: 60
                 number y: 202
                 font_size: 14
-                color: { if $.flight_root.is_return { Color::from_rgba(60, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
+                color: { if $.root.is_return { Color::from_rgba(60, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
             }
 
             TextField {
@@ -172,7 +155,7 @@ async fn main() {
                 font_size: 12
                 color: rgba(200, 50, 50, 255)
                 text: {
-                    if !$.flight_root.is_return {
+                    if !$.root.is_return {
                         "".to_string()
                     } else {
                         let t = $.t2_input.text.clone();
@@ -185,37 +168,34 @@ async fn main() {
                 }
             }
 
-            Rectangle {
+            Button {
                 id: book_btn
                 anchors: horizontal_center | top
                 top_margin: 292
-                width: 200
-                height: 40
                 radius: 6
-                color: {
-                    let t1_ok = $.t1_input.text.len() == 10;
-                    let is_ret = $.flight_root.is_return;
-                    let t2_ok = !is_ret || $.t2_input.text.len() == 10;
-                    if t1_ok && t2_ok { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(180, 180, 180, 255) }
-                }
-                Text {
-                    anchors: center
-                    text: "Book"
-                    font_size: 16
-                    color: rgba(255, 255, 255, 255)
-                }
-                MouseArea {
-                    id: book_ma
-                    anchors: fill
-                    on_click: {
-                        if $.flight_root.can_book() {
-                            if $.flight_root.is_return {
-                                $.flight_root.status_msg = format!("Booked return: {} \u{2192} {}", $.t1_input.text, $.t2_input.text);
-                            } else {
-                                $.flight_root.status_msg = format!("Booked one-way on {}", $.t1_input.text);
-                            }
+
+                text: "Book"
+                bool enabled: {
+                    let t1 = $.t1_input.text;
+                    let t2 = $.t2_input.text;
+                    let is_ret = $.root.is_return;
+                    'check: {
+                        if !$.root.is_valid_date(t1.clone()) { break 'check false; }
+                        if is_ret {
+                            if !$.root.is_valid_date(t2.clone()) { break 'check false; }
+                            let t1s = format!("{}-{}-{}", &t1[6..], &t1[3..5], &t1[0..2]);
+                            let t2s = format!("{}-{}-{}", &t2[6..], &t2[3..5], &t2[0..2]);
+                            t2s >= t1s
+                        } else {
+                            true
                         }
                     }
+                }
+                on_click: {
+                    $.root.status_msg = match $.root.is_return {
+                        true  => format!("Booked return: {} → {}", $.t1_input.text, $.t2_input.text),
+                        false => format!("Booked one-way on {}", $.t1_input.text),
+                    };
                 }
             }
 
@@ -225,7 +205,7 @@ async fn main() {
                 top_margin: 352
                 font_size: 14
                 color: rgba(60, 160, 60, 255)
-                text: { $.flight_root.status_msg.clone() }
+                text: { $.root.status_msg.clone() }
             }
         }
     );

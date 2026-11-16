@@ -3,15 +3,26 @@ Rectangle {
     id: text_field_root
     number width: 200
     number height: 36
-    color color: WHITE
+    color color: {
+        if $.text_field_root.enabled { WHITE }
+        else { Color::from_rgba(242, 242, 242, 255) }
+    }
     number radius: 4
     number border_width: { if $.text_field_root_input.focused { 2.0 } else { 1.0 } }
-    color border_color: { if $.text_field_root_input.focused { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(120, 120, 120, 255) } }
+    color border_color: {
+        if !$.text_field_root.enabled { Color::from_rgba(210, 210, 210, 255) }
+        else if $.text_field_root_input.focused { Color::from_rgba(70, 130, 180, 255) }
+        else { Color::from_rgba(120, 120, 120, 255) }
+    }
     string text: { $.text_field_root_input.text.clone() }
     string placeholder: ""
     number font_size: 16
-    color text_color: rgba(30, 30, 30, 255)
+    color text_color: {
+        if $.text_field_root.enabled { Color::from_rgba(30, 30, 30, 255) }
+        else { Color::from_rgba(180, 180, 180, 255) }
+    }
     signal submit
+    bool focused: { $.text_field_root_input.focused }
 
     fn focus() {
         $.text_field_root_input.focused = true;

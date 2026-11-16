@@ -11,10 +11,11 @@ Rectangle {
     number radius: 10
 
     color color: {
-        let mut color = $.root_btn_template.base_color;
-        if $.root_btn_template.pushed { darker_color(color, 0.1) }
-        else if $.root_btn_template.hovered { lighter_color(color, 0.1) }
-        else { color }
+        if !$.root_btn_template.enabled {
+            Color::from_rgba(180, 180, 180, 255)
+        } else if $.root_btn_template.pushed { darker_color($.root_btn_template.base_color, 0.1) }
+        else if $.root_btn_template.hovered { lighter_color($.root_btn_template.base_color, 0.1) }
+        else { $.root_btn_template.base_color }
     }
 
     signal click
@@ -24,7 +25,10 @@ Rectangle {
         max_width: { $.root_btn_template.width }
         string text: { $.root_btn_template.text }
         string font: { $.root_btn_template.font }
-        color color: { WHITE }
+        color color: {
+            if $.root_btn_template.enabled { WHITE }
+            else { Color::from_rgba(120, 120, 120, 255) }
+        }
         number font_size: 16
     }
 

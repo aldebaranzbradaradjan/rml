@@ -1024,3 +1024,376 @@ fn test_childrens_id_virtual_property() {
         "c1"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Group 20 – Pure utility functions (no engine / $ in body)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_pure_fn_called_from_callback() {
+    // A pure fn (no $. or engine) can be used directly in a setter value
+    // expression without engine injection. No double-borrow risk.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number v: 0
+
+            fn double(x: f32) -> f32 {
+                x * 2.0
+            }
+
+            MouseArea {
+                id: ma
+                on_click: { $.n.v = double(5.0) }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(engine.get_number_property_of_node("n", "v", 0.0), 10.0);
+}
+
+#[test]
+fn test_pure_fn_called_from_impure_fn() {
+    // A pure fn can be called inside the body of an impure fn.
+    // `square` is pure (no $.), `store_square` is impure (sets $.n.result).
+    let mut engine = rml!(
+        Node {
+            id: n
+            number result: 0
+
+            fn square(x: f32) -> f32 {
+                x * x
+            }
+
+            fn store_square(x: f32) {
+                $.n.result = square(x)
+            }
+
+            MouseArea {
+                id: ma
+                on_click: { $.n.store_square(5.0) }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(engine.get_number_property_of_node("n", "result", 0.0), 25.0);
+}
+
+#[test]
+fn test_pure_fn_chain() {
+    // Multiple pure fns chained: add(mul(x, 3.0), 1.0).
+    // Neither fn touches $. so no engine injection occurs.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number v: 0
+
+            fn mul(x: f32, factor: f32) -> f32 { x * factor }
+            fn add(x: f32, offset: f32) -> f32 { x + offset }
+
+            MouseArea {
+                id: ma
+                on_click: { $.n.v = add(mul(4.0, 3.0), 1.0) }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    // mul(4,3)=12, add(12,1)=13
+    assert_eq!(engine.get_number_property_of_node("n", "v", 0.0), 13.0);
+}
+
+// ---------------------------------------------------------------------------
+// Group 21 – Impure functions ($ side effects + return value)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_impure_fn_side_effect_and_return_value() {
+    // An impure fn can mutate an engine property (side effect) AND return
+    // a value used as the setter RHS. Both effects must be observable.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number result: 0
+            number calls: 0
+
+            fn add_logged(a: f32, b: f32) -> f32 {
+                $.n.calls += 1.0;
+                a + b
+            }
+
+            MouseArea {
+                id: ma
+                on_click: { $.n.result = add_logged(3.0, 4.0) }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(engine.get_number_property_of_node("n", "result", 0.0), 7.0);
+    assert_eq!(engine.get_number_property_of_node("n", "calls", 0.0), 1.0);
+}
+
+#[test]
+fn test_fn_body_sets_text_node_prop() {
+    // Verifies that `$.text_id.text` resolves inside a fn body.
+    // `text` is a default property for Text nodes added by insert_default_props,
+    // so transform_dollar_tokens can resolve it even though it has an implicit type.
+    let mut engine = rml!(
+        Node {
+            id: root
+
+            fn set_title() {
+                $.title.text = "hello"
+            }
+
+            Text {
+                id: title
+                text: ""
+            }
+
+            MouseArea {
+                id: ma
+                on_click: { $.root.set_title() }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(
+        engine.get_string_property_of_node("title", "text", "".to_string()),
+        "hello"
+    );
+}
+
+#[test]
+fn test_impure_fn_reads_and_transforms_property() {
+    // Impure fn reads $.n.base, doubles it, writes to $.n.result.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number base: 7
+            number result: 0
+
+            fn compute() {
+                $.n.result = $.n.base * 2.0
+            }
+
+            MouseArea {
+                id: ma
+                on_click: { $.n.compute() }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(engine.get_number_property_of_node("n", "result", 0.0), 14.0);
+}
+
+// ---------------------------------------------------------------------------
+// Group 22 – Multi-level arg unwinding for nested impure calls
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_impure_fn_as_setter_value() {
+    // $.n.result = impure_fn() — the impure fn's return value is extracted
+    // to a temp var before engine.set_property_of_node to prevent E0499.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number result: 0
+            number base: 10
+
+            fn get_doubled() -> f32 {
+                $.n.base * 2.0
+            }
+
+            MouseArea {
+                id: ma
+                on_click: { $.n.result = get_doubled() }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    assert_eq!(engine.get_number_property_of_node("n", "result", 0.0), 20.0);
+}
+
+#[test]
+fn test_nested_impure_fn_calls() {
+    // $.n.result = outer(inner(x)) where BOTH outer and inner are impure.
+    // Arg unwinding generates sequential let bindings so engine borrows
+    // never overlap.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number result: 0
+            number calls: 0
+
+            fn add_one(x: f32) -> f32 {
+                $.n.calls += 1.0;
+                x + 1.0
+            }
+
+            fn double_it(x: f32) -> f32 {
+                $.n.calls += 10.0;
+                x * 2.0
+            }
+
+            MouseArea {
+                id: ma
+                on_click: { $.n.result = double_it(add_one(3.0)) }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    // add_one(3)=4, double_it(4)=8
+    assert_eq!(engine.get_number_property_of_node("n", "result", 0.0), 8.0);
+    // add_one contributes +1, double_it contributes +10 → 11 total
+    assert_eq!(engine.get_number_property_of_node("n", "calls", 0.0), 11.0);
+}
+
+#[test]
+fn test_nested_impure_fn_evaluation_order() {
+    // Verifies that the innermost impure fn executes before the outer one.
+    // inner_fn sets side="inner"; outer_fn overwrites side="outer".
+    let mut engine = rml!(
+        Node {
+            id: n
+            number result: 0
+            string side: ""
+
+            fn inner_fn(x: f32) -> f32 {
+                $.n.side = "inner";
+                x + 1.0
+            }
+
+            fn outer_fn(x: f32) -> f32 {
+                $.n.side = "outer";
+                x * 2.0
+            }
+
+            MouseArea {
+                id: ma
+                on_click: { $.n.result = outer_fn(inner_fn(2.0)) }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    // inner_fn(2)=3, outer_fn(3)=6
+    assert_eq!(engine.get_number_property_of_node("n", "result", 0.0), 6.0);
+    // inner runs first (side="inner"), outer overwrites (side="outer")
+    assert_eq!(
+        engine.get_string_property_of_node("n", "side", "".to_string()),
+        "outer"
+    );
+}
+
+#[test]
+fn test_nested_impure_fn_multiple_impure_args() {
+    // $.n.result = sum_ab(get_a(x), get_b(y)) — all three fns are impure.
+    // Args are evaluated left-to-right: get_a first, then get_b, then sum_ab.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number result: 0
+            number seq: 0
+
+            fn get_a(x: f32) -> f32 {
+                $.n.seq += 1.0;
+                x + 10.0
+            }
+
+            fn get_b(x: f32) -> f32 {
+                $.n.seq += 100.0;
+                x + 20.0
+            }
+
+            fn sum_ab(a: f32, b: f32) -> f32 {
+                $.n.seq += 1000.0;
+                a + b
+            }
+
+            MouseArea {
+                id: ma
+                on_click: { $.n.result = sum_ab(get_a(1.0), get_b(2.0)) }
+            }
+        }
+    );
+    engine.fire_click_on_node("ma");
+    // get_a(1)=11, get_b(2)=22, sum_ab(11,22)=33
+    assert_eq!(engine.get_number_property_of_node("n", "result", 0.0), 33.0);
+    // seq: get_a(+1) + get_b(+100) + sum_ab(+1000) = 1101
+    assert_eq!(engine.get_number_property_of_node("n", "seq", 0.0), 1101.0);
+}
+
+// ---------------------------------------------------------------------------
+// Group 23 – on_text_changed reactive callback (TextInput)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_on_text_changed_increments_counter() {
+    // Setting a TextInput's text property triggers on_text_changed.
+    let mut engine = rml!(
+        Node {
+            id: n
+            number changed_count: 0
+            TextInput {
+                id: input
+                on_text_changed: { $.n.changed_count += 1.0 }
+            }
+        }
+    );
+    engine.set_property_of_node("input", "text", AbstractValue::String("hello".to_string()));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("n", "changed_count", 0.0), 1.0);
+
+    engine.set_property_of_node("input", "text", AbstractValue::String("world".to_string()));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("n", "changed_count", 0.0), 2.0);
+}
+
+#[test]
+fn test_on_text_changed_mirrors_text() {
+    // on_text_changed reads the new text via $.input.text and mirrors it.
+    let mut engine = rml!(
+        Node {
+            id: n
+            string last_text: ""
+            TextInput {
+                id: input
+                on_text_changed: { $.n.last_text = $.input.text.clone() }
+            }
+        }
+    );
+    engine.set_property_of_node("input", "text", AbstractValue::String("world".to_string()));
+    engine.run_callbacks();
+    assert_eq!(
+        engine.get_string_property_of_node("n", "last_text", "".to_string()),
+        "world"
+    );
+}
+
+#[test]
+fn test_on_text_changed_with_impure_fn() {
+    // on_text_changed calls an impure fn that reads the new text and formats it.
+    let mut engine = rml!(
+        Node {
+            id: n
+            string display: ""
+
+            fn format_text(raw: String) -> String {
+                $.n.display = format!("[{}]", raw);
+                $.n.display.clone()
+            }
+
+            TextInput {
+                id: input
+                on_text_changed: {
+                    $.n.format_text($.input.text.clone());
+                }
+            }
+        }
+    );
+    engine.set_property_of_node("input", "text", AbstractValue::String("hi".to_string()));
+    engine.run_callbacks();
+    assert_eq!(
+        engine.get_string_property_of_node("n", "display", "".to_string()),
+        "[hi]"
+    );
+}

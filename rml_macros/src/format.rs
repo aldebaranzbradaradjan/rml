@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
-use quote::quote;
+use quote::{format_ident, quote};
 use rml_core::AbstractValue;
 
 // ---------------------------------------------------------------------------
@@ -179,10 +179,23 @@ fn try_dollar(
                 let args_ts: proc_macro2::TokenStream = args_group.stream();
                 let transformed_args =
                     transform_dollar_tokens(args_ts, this_id, parent_id, pm, nh);
-                let ts = if transformed_args.is_empty() {
-                    quote! { #fn_name_ident(engine) }
+                // Bool(true) = impure (needs engine), Bool(false) = pure utility
+                let needs_engine = pm
+                    .get(&format!("__fn.{}", prop))
+                    .and_then(|v| v.to_bool())
+                    .unwrap_or(true);
+                let ts = if needs_engine {
+                    if transformed_args.is_empty() {
+                        quote! { #fn_name_ident(engine) }
+                    } else {
+                        quote! { #fn_name_ident(engine, #transformed_args) }
+                    }
                 } else {
-                    quote! { #fn_name_ident(engine, #transformed_args) }
+                    if transformed_args.is_empty() {
+                        quote! { #fn_name_ident() }
+                    } else {
+                        quote! { #fn_name_ident(#transformed_args) }
+                    }
                 };
                 return Some((ts, 6));
             }
@@ -332,20 +345,24 @@ fn try_childrens_assign(
             );
             let ts = match av {
                 AbstractValue::Number(_) => quote! {{
+                    let _rml_tmp = #val_ts;
                     let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Number(#val_ts));
+                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Number(_rml_tmp));
                 }},
                 AbstractValue::String(_) => quote! {{
+                    let _rml_tmp = (#val_ts).to_string();
                     let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::String(#val_ts));
+                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::String(_rml_tmp));
                 }},
                 AbstractValue::Bool(_) => quote! {{
+                    let _rml_tmp = #val_ts;
                     let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Bool(#val_ts));
+                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Bool(_rml_tmp));
                 }},
                 AbstractValue::Color(_) => quote! {{
+                    let _rml_tmp = #val_ts;
                     let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Color(#val_ts));
+                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Color(_rml_tmp));
                 }},
                 _ => quote! { compile_error!("Cannot set property: unsupported type") },
             };
@@ -459,18 +476,22 @@ fn make_getter(
 
 fn make_setter(node_id: &str, prop: &str, av: &AbstractValue, value: TokenStream) -> TokenStream {
     match av {
-        AbstractValue::Number(_) => {
-            quote! { engine.set_property_of_node(#node_id, #prop, AbstractValue::Number(#value)); }
-        }
-        AbstractValue::String(_) => {
-            quote! { engine.set_property_of_node(#node_id, #prop, AbstractValue::String((#value).to_string())); }
-        }
-        AbstractValue::Bool(_) => {
-            quote! { engine.set_property_of_node(#node_id, #prop, AbstractValue::Bool(#value)); }
-        }
-        AbstractValue::Color(_) => {
-            quote! { engine.set_property_of_node(#node_id, #prop, AbstractValue::Color(#value)); }
-        }
+        AbstractValue::Number(_) => quote! {{
+            let _rml_tmp = #value;
+            engine.set_property_of_node(#node_id, #prop, AbstractValue::Number(_rml_tmp));
+        }},
+        AbstractValue::String(_) => quote! {{
+            let _rml_tmp = (#value).to_string();
+            engine.set_property_of_node(#node_id, #prop, AbstractValue::String(_rml_tmp));
+        }},
+        AbstractValue::Bool(_) => quote! {{
+            let _rml_tmp = #value;
+            engine.set_property_of_node(#node_id, #prop, AbstractValue::Bool(_rml_tmp));
+        }},
+        AbstractValue::Color(_) => quote! {{
+            let _rml_tmp = #value;
+            engine.set_property_of_node(#node_id, #prop, AbstractValue::Color(_rml_tmp));
+        }},
         _ => quote! { compile_error!(concat!("Cannot set property '", #node_id, ".", #prop, "': unsupported type")) },
     }
 }
@@ -586,7 +607,9 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
     let mut i = 0;
 
     while i < tokens.len() {
-        // Skip function definitions: `fn ident (` — emit name + params group unchanged.
+        // Skip function definitions: `fn ident (params)` — emit header unchanged,
+        // then process the body (brace group) with mutable=false so that calls to
+        // other RML functions inside the body use `engine` (re-borrow) not `&mut engine`.
         if let TokenTree::Ident(kw) = &tokens[i] {
             if kw.to_string() == "fn" {
                 result.push(tokens[i].clone()); // fn
@@ -601,6 +624,21 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
                         result.push(tokens[i].clone());
                         i += 1;
                     }
+                }
+                // return type tokens (e.g. `-> String`) + body brace group
+                while i < tokens.len() {
+                    if let TokenTree::Group(g) = &tokens[i] {
+                        if g.delimiter() == Delimiter::Brace {
+                            // fn body — inject with mutable=false (re-borrow, not &mut)
+                            let inner_toks: Vec<TokenTree> = g.stream().into_iter().collect();
+                            let new_body = inject_in_slice(&inner_toks, functions, false);
+                            result.push(TokenTree::Group(Group::new(g.delimiter(), new_body)));
+                            i += 1;
+                            break;
+                        }
+                    }
+                    result.push(tokens[i].clone());
+                    i += 1;
                 }
                 continue;
             }
@@ -642,25 +680,45 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
                     if args.delimiter() == Delimiter::Parenthesis {
                         let inner_toks: Vec<TokenTree> = args.stream().into_iter().collect();
 
-                        let new_args = if first_arg_is_engine(&inner_toks) {
+                        if first_arg_is_engine(&inner_toks) {
                             // engine already injected — just recurse into existing args
-                            inject_in_slice(&inner_toks, functions, mutable)
+                            let new_args = inject_in_slice(&inner_toks, functions, mutable);
+                            result.push(tokens[i].clone());
+                            result.push(TokenTree::Group(Group::new(Delimiter::Parenthesis, new_args)));
                         } else {
                             let engine_arg: TokenStream = if mutable {
                                 quote! { &mut engine }
                             } else {
                                 quote! { engine }
                             };
-                            let inner = inject_in_slice(&inner_toks, functions, mutable);
-                            if inner.is_empty() {
-                                engine_arg
+                            let arg_groups = split_comma_args(&inner_toks);
+                            if arg_groups.is_empty() {
+                                // No args: simple engine-only call
+                                result.push(tokens[i].clone());
+                                result.push(TokenTree::Group(Group::new(
+                                    Delimiter::Parenthesis,
+                                    engine_arg,
+                                )));
                             } else {
-                                quote! { #engine_arg, #inner }
+                                // Extract each arg to a temp let binding so nested
+                                // engine borrows are sequential, not simultaneous.
+                                let fn_tok = tokens[i].clone();
+                                let mut preamble = TokenStream::new();
+                                let mut tmp_names: Vec<proc_macro2::Ident> = Vec::new();
+                                for (idx, arg_toks) in arg_groups.iter().enumerate() {
+                                    let processed =
+                                        inject_in_slice(arg_toks, functions, mutable);
+                                    let tmp = format_ident!("_rml_arg_{}", idx);
+                                    preamble.extend(quote! { let #tmp = #processed; });
+                                    tmp_names.push(tmp);
+                                }
+                                let block_ts: TokenStream = quote! {
+                                    { #preamble #fn_tok(#engine_arg, #(#tmp_names),*) }
+                                };
+                                result.extend(block_ts.into_iter());
                             }
-                        };
+                        }
 
-                        result.push(tokens[i].clone()); // ident
-                        result.push(TokenTree::Group(Group::new(Delimiter::Parenthesis, new_args)));
                         i += 2;
                         continue;
                     }
@@ -682,6 +740,23 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
     }
 
     result.into_iter().collect()
+}
+
+/// Split a flat token slice by top-level commas.
+/// Groups (parentheses, brackets, braces) are opaque single tokens, so commas
+/// inside them are hidden and don't affect the split.
+fn split_comma_args(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
+    let mut groups: Vec<Vec<TokenTree>> = vec![Vec::new()];
+    for tok in tokens {
+        if let TokenTree::Punct(p) = tok {
+            if p.as_char() == ',' {
+                groups.push(Vec::new());
+                continue;
+            }
+        }
+        groups.last_mut().unwrap().push(tok.clone());
+    }
+    groups.into_iter().filter(|g| !g.is_empty()).collect()
 }
 
 fn first_arg_is_engine(tokens: &[TokenTree]) -> bool {

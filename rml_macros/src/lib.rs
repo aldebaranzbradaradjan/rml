@@ -52,10 +52,11 @@ pub fn rml(input: TokenStream) -> TokenStream {
         names
     }
     for fn_name in scan_fn_names(input.clone()) {
-        properties_mapping.insert(
-            format!("__fn.{}", fn_name),
-            rml_core::AbstractValue::Bool(true),
-        );
+        // Only insert if not already present (pre_generate may have set Bool(false) for pure fns).
+        // Fns discovered only by scan_fn_names failed to parse → they have $. → impure.
+        properties_mapping
+            .entry(format!("__fn.{}", fn_name))
+            .or_insert(rml_core::AbstractValue::Bool(true));
     }
 
     // Pre-transform explicit $.node.prop references in the whole input so that
@@ -67,7 +68,6 @@ pub fn rml(input: TokenStream) -> TokenStream {
         input_ts2, "", "", &properties_mapping, &node_hierarchy,
     );
     let transformed_input: TokenStream = transformed_input_ts.into();
-
     let res = syn::parse::Parser::parse(
         |input: ParseStream| {
             RmlParser::parse_with_path(input, "".to_string(), false)
@@ -94,6 +94,7 @@ pub fn rml(input: TokenStream) -> TokenStream {
     let functions_name: Vec<String> = parsed_node
         .functions
         .iter()
+        .filter(|f| macros::fn_needs_engine(f))
         .map(|f| f.sig.ident.to_string())
         .collect();
 

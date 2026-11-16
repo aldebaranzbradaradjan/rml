@@ -233,6 +233,8 @@ pub struct RmlEngine {
     bindings: HashMap<PropertyId, Vec<CallbackId>>,
     callbacks_to_eval: Vec<CallbackId>,
 
+    tick_callbacks: Vec<(NodeId, CallbackId)>,
+
     event_manager: EventManager,
     pub current_event: Option<SystemEvent>,
     pub current_event_consumed: bool,
@@ -242,6 +244,9 @@ pub struct RmlEngine {
     textures: HashMap<String, macroquad::prelude::Texture2D>,
 
     models: HashMap<String, AttachedModel>,
+
+    clip_material: Option<macroquad::material::Material>,
+    clip_render_targets: HashMap<String, (macroquad::prelude::RenderTarget, u32, u32)>,
 }
 
 impl RmlEngine {
@@ -252,6 +257,7 @@ impl RmlEngine {
             callbacks: HashMap::new(),
             bindings: HashMap::new(),
             callbacks_to_eval: Vec::new(),
+            tick_callbacks: Vec::new(),
             event_manager: EventManager::new(),
             current_event: None,
             current_event_consumed: false,
@@ -259,6 +265,96 @@ impl RmlEngine {
             default_font: None,
             textures: HashMap::new(),
             models: HashMap::new(),
+            clip_material: None,
+            clip_render_targets: HashMap::new(),
+        }
+    }
+
+    pub fn ensure_clip_material(&mut self) {
+        if self.clip_material.is_some() { return; }
+
+        const VERTEX: &str = r#"#version 100
+            attribute vec3 position;
+            attribute vec2 texcoord;
+            attribute vec4 color0;
+            attribute vec4 normal;
+            varying lowp vec2 uv;
+            varying lowp vec4 color;
+            uniform mat4 Model;
+            uniform mat4 Projection;
+            void main() {
+                gl_Position = Projection * Model * vec4(position, 1);
+                color = color0 / 255.0;
+                uv = texcoord;
+            }"#;
+
+        const FRAGMENT: &str = r#"#version 100
+            varying lowp vec2 uv;
+            varying lowp vec4 color;
+            uniform sampler2D Texture;
+            uniform mediump vec2 u_size;
+            uniform mediump float u_radius;
+
+            mediump float rounded_sdf(mediump vec2 p, mediump vec2 b, mediump float r) {
+                mediump vec2 d = abs(p) - b + r;
+                return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+            }
+
+            void main() {
+                mediump vec2 p = (uv - 0.5) * u_size;
+                mediump float d = rounded_sdf(p, u_size * 0.5, u_radius);
+                mediump float alpha = 1.0 - smoothstep(-0.5, 0.5, d);
+                gl_FragColor = color * texture2D(Texture, uv) * vec4(1.0, 1.0, 1.0, alpha);
+            }"#;
+
+        use macroquad::prelude::{PipelineParams, ShaderSource, UniformDesc, UniformType};
+        use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation};
+        let mat = macroquad::material::load_material(
+            ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT },
+            macroquad::material::MaterialParams {
+                pipeline_params: PipelineParams {
+                    color_blend: Some(BlendState::new(
+                        Equation::Add,
+                        BlendFactor::Value(BlendValue::SourceAlpha),
+                        BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                    )),
+                    ..Default::default()
+                },
+                uniforms: vec![
+                    UniformDesc::new("u_size", UniformType::Float2),
+                    UniformDesc::new("u_radius", UniformType::Float1),
+                ],
+                ..Default::default()
+            },
+        ).expect("rounded clip material");
+        self.clip_material = Some(mat);
+    }
+
+    pub fn get_or_create_clip_render_target(&mut self, node_id: &str, w: u32, h: u32) -> macroquad::prelude::RenderTarget {
+        let entry = self.clip_render_targets.entry(node_id.to_string()).or_insert_with(|| {
+            (macroquad::prelude::render_target(w, h), w, h)
+        });
+        if entry.1 != w || entry.2 != h {
+            *entry = (macroquad::prelude::render_target(w, h), w, h);
+        }
+        entry.0.clone()
+    }
+
+    pub fn register_tick_callback(&mut self, node_id: NodeId, callback_id: CallbackId) {
+        self.tick_callbacks.push((node_id, callback_id));
+    }
+
+    pub fn is_node_enabled(&self, node_id: NodeId) -> bool {
+        let mut current = node_id;
+        loop {
+            let enabled = self.get_property_by_name(current, "enabled")
+                .map(|p| p.get().to_bool().unwrap_or(true))
+                .unwrap_or(true);
+            if !enabled { return false; }
+            match self.get_node(current).and_then(|n| n.parent) {
+                Some(parent) => current = parent,
+                None => return true,
+            }
         }
     }
 
@@ -758,8 +854,10 @@ impl RmlEngine {
     pub fn process_events(&mut self) -> Vec<SystemEvent> {
         // Update from macroquad input
         let events = self.event_manager.update_from_macroquad();
-        let hovered_nodes = self.get_mouse_area_nodes_under_mouse();
-        let mouse_area_nodes = self.get_mouse_area_nodes();
+        let hovered_nodes: Vec<NodeId> = self.get_mouse_area_nodes_under_mouse()
+            .into_iter().filter(|&n| self.is_node_enabled(n)).collect();
+        let mouse_area_nodes: Vec<NodeId> = self.get_mouse_area_nodes()
+            .into_iter().filter(|&n| self.is_node_enabled(n)).collect();
         let focused_node = self.event_manager.get_focused_node();
         let mut current_hovered_nodes = Vec::new();
         self.current_event_consumed = false;
@@ -873,7 +971,10 @@ impl RmlEngine {
         let focused_is_text_input = self.event_manager.get_focused_node()
             .and_then(|id| self.get_node(id))
             .map(|n| n.node_type == ItemTypeEnum::TextInput)
-            .unwrap_or(false);
+            .unwrap_or(false)
+            && self.event_manager.get_focused_node()
+                .map(|id| self.is_node_enabled(id))
+                .unwrap_or(true);
         if !focused_is_text_input {
             while macroquad::prelude::get_char_pressed().is_some() {}
         }
@@ -924,10 +1025,28 @@ impl RmlEngine {
 
         // Update hovered nodes
         self.event_manager.hovered_nodes = current_hovered_nodes;
-        
+
         // Run any property change callbacks that might have been triggered by a property set
         self.run_callbacks();
-        
+
+        // Process Timer tick callbacks
+        let dt = macroquad::prelude::get_frame_time();
+        let tick_cbs: Vec<(NodeId, CallbackId)> = self.tick_callbacks.clone();
+        for (node_id, cb_id) in tick_cbs {
+            let running = self.get_property_by_name(node_id, "running")
+                .map(|p| p.get().to_bool().unwrap_or(true))
+                .unwrap_or(true);
+            if running {
+                if let Some(prop) = self.get_property_by_name_mut(node_id, "dt") {
+                    prop.set(AbstractValue::Number(dt));
+                }
+                if let Some(cb) = self.callbacks.get(&cb_id).cloned() {
+                    cb(self);
+                }
+                self.run_callbacks();
+            }
+        }
+
         events
     }
     

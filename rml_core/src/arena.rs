@@ -26,6 +26,7 @@ pub enum ItemTypeEnum {
     Column,
     Row,
     TextInput,
+    Timer,
 }
 
 pub type ArenaNodeId = String;
@@ -76,6 +77,7 @@ impl ToTokens for ItemTypeEnum {
             ItemTypeEnum::Column => quote! { ItemTypeEnum::Column },
             ItemTypeEnum::Row => quote! { ItemTypeEnum::Row },
             ItemTypeEnum::TextInput => quote! { ItemTypeEnum::TextInput },
+            ItemTypeEnum::Timer => quote! { ItemTypeEnum::Timer },
         };
         tokenized.to_tokens(tokens);
     }
