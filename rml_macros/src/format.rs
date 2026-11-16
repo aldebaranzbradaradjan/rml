@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
-use quote::{format_ident, quote};
+use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
+use quote::{format_ident, quote, quote_spanned};
 use rml_core::AbstractValue;
 
 // ---------------------------------------------------------------------------
@@ -45,7 +45,9 @@ fn transform_slice(
         if let TokenTree::Group(ref g) = tokens[i] {
             let inner_toks: Vec<TokenTree> = g.stream().into_iter().collect();
             let inner = transform_slice(&inner_toks, this_id, parent_id, pm, nh);
-            result.push(TokenTree::Group(Group::new(g.delimiter(), inner)));
+            let mut new_group = Group::new(g.delimiter(), inner);
+            new_group.set_span(g.span());
+            result.push(TokenTree::Group(new_group));
             i += 1;
             continue;
         }
@@ -67,6 +69,7 @@ fn try_dollar(
     nh: &[(String, Vec<String>)],
 ) -> Option<(TokenStream, usize)> {
     is_punct(t.get(i)?, '$')?;
+    let dollar_span = t[i].span();
     is_punct(t.get(i + 1)?, '.')?;
     let raw_node = as_ident(t.get(i + 2)?)?;
     let node_id = match raw_node.as_str() {
@@ -114,7 +117,7 @@ fn try_dollar(
                 {
                     return Some((setter_ts, 7 + consumed));
                 }
-                if let Some(getter) = make_getter(template_root, &field, &key, pm) {
+                if let Some(getter) = make_getter(template_root, &field, &key, pm, dollar_span) {
                     return Some((getter, 7));
                 }
             }
@@ -175,7 +178,7 @@ fn try_dollar(
             };
             if let Some(fn_name_str) = maybe_fn_name {
                 let fn_name_ident =
-                    proc_macro2::Ident::new(&fn_name_str, proc_macro2::Span::call_site());
+                    proc_macro2::Ident::new(&fn_name_str, dollar_span);
                 let args_ts: proc_macro2::TokenStream = args_group.stream();
                 let transformed_args =
                     transform_dollar_tokens(args_ts, this_id, parent_id, pm, nh);
@@ -210,7 +213,7 @@ fn try_dollar(
     }
 
     // --- read ---
-    let getter = make_getter(&node_id, &prop, &key, pm)?;
+    let getter = make_getter(&node_id, &prop, &key, pm, dollar_span)?;
     Some((getter, 5))
 }
 
@@ -456,21 +459,22 @@ fn make_getter(
     prop: &str,
     key: &str,
     pm: &HashMap<String, AbstractValue>,
+    span: Span,
 ) -> Option<TokenStream> {
     match pm.get(key)? {
         AbstractValue::Number(_) => {
-            Some(quote! { engine.get_number_property_of_node(#node_id, #prop, 0.0) })
+            Some(quote_spanned! { span => engine.get_number_property_of_node(#node_id, #prop, 0.0) })
         }
         AbstractValue::String(_) => {
-            Some(quote! { engine.get_string_property_of_node(#node_id, #prop, "".to_string()) })
+            Some(quote_spanned! { span => engine.get_string_property_of_node(#node_id, #prop, "".to_string()) })
         }
         AbstractValue::Bool(_) => {
-            Some(quote! { engine.get_bool_property_of_node(#node_id, #prop, false) })
+            Some(quote_spanned! { span => engine.get_bool_property_of_node(#node_id, #prop, false) })
         }
         AbstractValue::Color(_) => {
-            Some(quote! { engine.get_color_property_of_node(#node_id, #prop, RED) })
+            Some(quote_spanned! { span => engine.get_color_property_of_node(#node_id, #prop, RED) })
         }
-        _ => Some(quote! {}),
+        _ => Some(quote_spanned! { span => }),
     }
 }
 
@@ -632,7 +636,9 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
                             // fn body — inject with mutable=false (re-borrow, not &mut)
                             let inner_toks: Vec<TokenTree> = g.stream().into_iter().collect();
                             let new_body = inject_in_slice(&inner_toks, functions, false);
-                            result.push(TokenTree::Group(Group::new(g.delimiter(), new_body)));
+                            let mut new_g = Group::new(g.delimiter(), new_body);
+                            new_g.set_span(g.span());
+                            result.push(TokenTree::Group(new_g));
                             i += 1;
                             break;
                         }
@@ -663,7 +669,9 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
                         if let Some(TokenTree::Group(body)) = tokens.get(i) {
                             let inner_toks: Vec<TokenTree> = body.stream().into_iter().collect();
                             let new_body = inject_in_slice(&inner_toks, functions, false);
-                            result.push(TokenTree::Group(Group::new(body.delimiter(), new_body)));
+                            let mut new_body_g = Group::new(body.delimiter(), new_body);
+                            new_body_g.set_span(body.span());
+                            result.push(TokenTree::Group(new_body_g));
                             i += 1;
                         }
                         continue;
@@ -730,7 +738,9 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
         if let TokenTree::Group(g) = &tokens[i] {
             let inner_toks: Vec<TokenTree> = g.stream().into_iter().collect();
             let new_inner = inject_in_slice(&inner_toks, functions, mutable);
-            result.push(TokenTree::Group(Group::new(g.delimiter(), new_inner)));
+            let mut new_g = Group::new(g.delimiter(), new_inner);
+            new_g.set_span(g.span());
+            result.push(TokenTree::Group(new_g));
             i += 1;
             continue;
         }
