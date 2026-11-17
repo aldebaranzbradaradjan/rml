@@ -1,0 +1,99 @@
+
+Rectangle {
+    id: ctx_menu_root
+    visible: false
+    width: 120
+    height: 90
+    color: Color::from_rgba(248, 248, 248, 255)
+    border_width: 1
+    border_color: Color::from_rgba(180, 180, 180, 255)
+    radius: 4
+
+    // Signals emitted by the menu items
+    signal cut
+    signal copy
+    signal paste
+
+    // Couper
+    Rectangle {
+        id: ctx_menu_cut
+        anchors: top | left | right
+        height: 30
+        color: Color::from_rgba(0, 0, 0, 0)
+
+        Text {
+            anchors: left | vertical_center
+            margins: 10
+            text: "Couper"
+            font_size: 13
+            color: Color::from_rgba(30, 30, 30, 255)
+        }
+
+        MouseArea {
+            anchors: fill
+            on_mouse_enter: { $.ctx_menu_cut.color = Color::from_rgba(70, 130, 180, 30); }
+            on_mouse_leave: { $.ctx_menu_cut.color = Color::from_rgba(0, 0, 0, 0); }
+            on_click: {
+                engine.selection_cut();
+                $.ctx_menu_root.visible = false;
+                emit(engine, "ctx_menu_root", "cut");
+            }
+        }
+    }
+
+    // Copier
+    Rectangle {
+        id: ctx_menu_copy
+        anchors: left | right
+        y: 30
+        height: 30
+        color: Color::from_rgba(0, 0, 0, 0)
+
+        Text {
+            anchors: left | vertical_center
+            margins: 10
+            text: "Copier"
+            font_size: 13
+            color: Color::from_rgba(30, 30, 30, 255)
+        }
+
+        MouseArea {
+            anchors: fill
+            on_mouse_enter: { $.ctx_menu_copy.color = Color::from_rgba(70, 130, 180, 30); }
+            on_mouse_leave: { $.ctx_menu_copy.color = Color::from_rgba(0, 0, 0, 0); }
+            on_click: {
+                engine.selection_copy();
+                $.ctx_menu_root.visible = false;
+                emit(engine, "ctx_menu_root", "copy");
+            }
+        }
+    }
+
+    // Coller
+    Rectangle {
+        id: ctx_menu_paste
+        anchors: left | right
+        y: 60
+        height: 30
+        color: Color::from_rgba(0, 0, 0, 0)
+
+        Text {
+            anchors: left | vertical_center
+            margins: 10
+            text: "Coller"
+            font_size: 13
+            color: Color::from_rgba(30, 30, 30, 255)
+        }
+
+        MouseArea {
+            anchors: fill
+            on_mouse_enter: { $.ctx_menu_paste.color = Color::from_rgba(70, 130, 180, 30); }
+            on_mouse_leave: { $.ctx_menu_paste.color = Color::from_rgba(0, 0, 0, 0); }
+            on_click: {
+                engine.selection_paste();
+                $.ctx_menu_root.visible = false;
+                emit(engine, "ctx_menu_root", "paste");
+            }
+        }
+    }
+}

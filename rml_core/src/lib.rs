@@ -990,6 +990,92 @@ impl RmlEngine {
         }
     }
 
+    /// Given a text string and a logical X offset (pixels from text origin),
+    /// returns the character index closest to that position.
+    pub fn cursor_pos_from_x(&self, text: &str, font_name: &str, font_size: f32, offset_x: f32) -> usize {
+        use macroquad::prelude::{measure_text, screen_dpi_scale};
+        let dpi = screen_dpi_scale();
+        let atlas_size = (font_size * dpi).ceil() as u16;
+        let font = self.get_effective_font(font_name);
+        let mut accumulated = 0.0f32;
+        for (i, ch) in text.chars().enumerate() {
+            let w = measure_text(&ch.to_string(), font, atlas_size, 1.0).width;
+            if accumulated + w * 0.5 >= offset_x {
+                return i;
+            }
+            accumulated += w;
+        }
+        text.chars().count()
+    }
+
+    /// Copy the current selection of the focused TextInput to clipboard.
+    pub fn selection_copy(&mut self) {
+        use macroquad::miniquad::window::clipboard_set;
+        let Some(focused) = self.event_manager.get_focused_node() else { return };
+        let Some(node) = self.get_node(focused) else { return };
+        let id = node.id.clone();
+        let text = self.get_string_property_of_node(&id, "text", String::new());
+        let cur = self.get_number_property_of_node(&id, "cursor_pos", 0.0) as usize;
+        let anc = self.get_number_property_of_node(&id, "selection_anchor", 0.0) as usize;
+        if cur == anc { return; }
+        let chars: Vec<char> = text.chars().collect();
+        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
+        let selected: String = chars[s..e.min(chars.len())].iter().collect();
+        self.clipboard = selected.clone();
+        clipboard_set(&selected);
+    }
+
+    /// Cut the current selection of the focused TextInput to clipboard.
+    pub fn selection_cut(&mut self) {
+        use macroquad::miniquad::window::clipboard_set;
+        let Some(focused) = self.event_manager.get_focused_node() else { return };
+        let Some(node) = self.get_node(focused) else { return };
+        let id = node.id.clone();
+        let text = self.get_string_property_of_node(&id, "text", String::new());
+        let cur = self.get_number_property_of_node(&id, "cursor_pos", 0.0) as usize;
+        let anc = self.get_number_property_of_node(&id, "selection_anchor", 0.0) as usize;
+        if cur == anc { return; }
+        let mut chars: Vec<char> = text.chars().collect();
+        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
+        let selected: String = chars[s..e.min(chars.len())].iter().collect();
+        self.clipboard = selected.clone();
+        clipboard_set(&selected);
+        chars.drain(s..e.min(chars.len()));
+        let new_text: String = chars.iter().collect();
+        self.set_property_of_node(&id, "text", AbstractValue::String(new_text));
+        self.set_property_of_node(&id, "cursor_pos", AbstractValue::Number(s as f32));
+        self.set_property_of_node(&id, "selection_anchor", AbstractValue::Number(s as f32));
+        self.set_property_of_node(&id, "has_selection", AbstractValue::Bool(false));
+    }
+
+    /// Paste from clipboard into the focused TextInput at cursor position.
+    pub fn selection_paste(&mut self) {
+        use macroquad::miniquad::window::clipboard_get;
+        let Some(focused) = self.event_manager.get_focused_node() else { return };
+        let Some(node) = self.get_node(focused) else { return };
+        let id = node.id.clone();
+        let text = self.get_string_property_of_node(&id, "text", String::new());
+        let cur = self.get_number_property_of_node(&id, "cursor_pos", 0.0) as usize;
+        let anc = self.get_number_property_of_node(&id, "selection_anchor", 0.0) as usize;
+        let paste = clipboard_get()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.clipboard.clone());
+        if paste.is_empty() { return; }
+        let mut chars: Vec<char> = text.chars().collect();
+        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
+        if s != e { chars.drain(s..e.min(chars.len())); }
+        let insert_pos = s.min(chars.len());
+        for (i, ch) in paste.chars().enumerate() {
+            chars.insert(insert_pos + i, ch);
+        }
+        let new_cur = insert_pos + paste.chars().count();
+        let new_text: String = chars.iter().collect();
+        self.set_property_of_node(&id, "text", AbstractValue::String(new_text));
+        self.set_property_of_node(&id, "cursor_pos", AbstractValue::Number(new_cur as f32));
+        self.set_property_of_node(&id, "selection_anchor", AbstractValue::Number(new_cur as f32));
+        self.set_property_of_node(&id, "has_selection", AbstractValue::Bool(false));
+    }
+
     pub fn set_focused_node(&mut self, node_id_str: &str) {
         let node_id = self.get_node_id(node_id_str);
         self.event_manager.set_focused_node(node_id);
