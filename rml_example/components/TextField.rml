@@ -165,11 +165,16 @@ Rectangle {
         bool is_dragging: false
 
         on_mouse_down: {
-            // Left press only: set drag anchor before any movement.
-            // Focus is handled in on_click (fires after engine auto-unfocus).
+            // Left press: set drag anchor, reset selection, focus immediately so the
+            // selection highlight is visible during the drag (focus is also set in
+            // on_click, which fires after engine auto-unfocus, but that's too late
+            // to show the highlight while dragging).
             use macroquad::prelude::{MouseButton, is_mouse_button_pressed};
             if is_mouse_button_pressed(MouseButton::Left) {
                 $.text_field_root_focus_area.is_dragging = true;
+                $.text_field_root_input.focused = true;
+                engine.set_focused_node("text_field_root_input");
+                $.text_field_root.cursor_blink = true;
                 let (mx, _my) = engine.get_mouse_position();
                 let fx = $.text_field_root.computed_x;
                 let scroll = ($.text_field_root_cursor_measure.implicit_width
@@ -181,7 +186,9 @@ Rectangle {
                 let shift = macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::LeftShift)
                     || macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::RightShift);
                 if !shift {
+                    // Clear previous selection and start fresh anchor
                     $.text_field_root_input.selection_anchor = pos;
+                    $.text_field_root_input.cursor_pos = pos;
                     $.text_field_root_input.has_selection = false;
                 }
             }
