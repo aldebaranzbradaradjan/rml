@@ -9,14 +9,13 @@ Rectangle {
     border_color: Color::from_rgba(180, 180, 180, 255)
     radius: 4
 
-    // Signals emitted by the menu items
     signal cut
     signal copy
     signal paste
 
     // Couper
     Rectangle {
-        id: ctx_menu_cut
+        id: ctx_menu_root_cut
         anchors: top | left | right
         height: 30
         color: Color::from_rgba(0, 0, 0, 0)
@@ -31,8 +30,8 @@ Rectangle {
 
         MouseArea {
             anchors: fill
-            on_mouse_enter: { $.ctx_menu_cut.color = Color::from_rgba(70, 130, 180, 30); }
-            on_mouse_leave: { $.ctx_menu_cut.color = Color::from_rgba(0, 0, 0, 0); }
+            on_mouse_enter: { $.ctx_menu_root_cut.color = Color::from_rgba(70, 130, 180, 30); }
+            on_mouse_leave: { $.ctx_menu_root_cut.color = Color::from_rgba(0, 0, 0, 0); }
             on_click: {
                 engine.selection_cut();
                 $.ctx_menu_root.visible = false;
@@ -43,7 +42,7 @@ Rectangle {
 
     // Copier
     Rectangle {
-        id: ctx_menu_copy
+        id: ctx_menu_root_copy
         anchors: left | right
         y: 30
         height: 30
@@ -59,8 +58,8 @@ Rectangle {
 
         MouseArea {
             anchors: fill
-            on_mouse_enter: { $.ctx_menu_copy.color = Color::from_rgba(70, 130, 180, 30); }
-            on_mouse_leave: { $.ctx_menu_copy.color = Color::from_rgba(0, 0, 0, 0); }
+            on_mouse_enter: { $.ctx_menu_root_copy.color = Color::from_rgba(70, 130, 180, 30); }
+            on_mouse_leave: { $.ctx_menu_root_copy.color = Color::from_rgba(0, 0, 0, 0); }
             on_click: {
                 engine.selection_copy();
                 $.ctx_menu_root.visible = false;
@@ -71,7 +70,7 @@ Rectangle {
 
     // Coller
     Rectangle {
-        id: ctx_menu_paste
+        id: ctx_menu_root_paste
         anchors: left | right
         y: 60
         height: 30
@@ -87,8 +86,8 @@ Rectangle {
 
         MouseArea {
             anchors: fill
-            on_mouse_enter: { $.ctx_menu_paste.color = Color::from_rgba(70, 130, 180, 30); }
-            on_mouse_leave: { $.ctx_menu_paste.color = Color::from_rgba(0, 0, 0, 0); }
+            on_mouse_enter: { $.ctx_menu_root_paste.color = Color::from_rgba(70, 130, 180, 30); }
+            on_mouse_leave: { $.ctx_menu_root_paste.color = Color::from_rgba(0, 0, 0, 0); }
             on_click: {
                 engine.selection_paste();
                 $.ctx_menu_root.visible = false;
