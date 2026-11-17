@@ -1,6 +1,14 @@
 use macroquad::prelude::*;
 use crate::{RmlEngine, ItemTypeEnum};
 
+// measure_text uses the logical font_size for atlas lookup, but draw_text_ex internally
+// scales font_size by DPI before lookup. On HiDPI screens this causes diverging advance
+// widths that accumulate over long strings. This wrapper scales identically to draw_text_ex.
+fn dpi_measure(text: &str, font: Option<&Font>, font_size_logical: f32) -> TextDimensions {
+    let dpi = screen_dpi_scale();
+    measure_text(text, font, (font_size_logical * dpi).ceil() as u16, 1.0)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Anchor {
     Top,
@@ -40,11 +48,14 @@ struct Margins {
 impl Margins {
     fn new(engine: &RmlEngine, node_id: &str) -> Self {
         let base_margin = engine.get_number_property_of_node(node_id, "margins", 0.0);
+        // Specific margins are registered with 0.0 by default, so the get_number fallback
+        // is never reached. Fall back to base_margin explicitly when value is still 0.
+        let use_or_base = |v: f32| if v == 0.0 { base_margin } else { v };
         Self {
-            top: engine.get_number_property_of_node(node_id, "top_margin", base_margin),
-            bottom: engine.get_number_property_of_node(node_id, "bottom_margin", base_margin),
-            left: engine.get_number_property_of_node(node_id, "left_margin", base_margin),
-            right: engine.get_number_property_of_node(node_id, "right_margin", base_margin),
+            top:    use_or_base(engine.get_number_property_of_node(node_id, "top_margin", 0.0)),
+            bottom: use_or_base(engine.get_number_property_of_node(node_id, "bottom_margin", 0.0)),
+            left:   use_or_base(engine.get_number_property_of_node(node_id, "left_margin", 0.0)),
+            right:  use_or_base(engine.get_number_property_of_node(node_id, "right_margin", 0.0)),
         }
     }
 
@@ -144,7 +155,7 @@ impl Geometry {
                 let wanted_font = engine.get_string_property_of_node(node_id, "font", String::new());
                 
                 // mesure the text dimensions
-                let text_dimensions = measure_text(&text, engine.get_effective_font(&wanted_font), font_size as u16, 1.0);
+                let text_dimensions = dpi_measure(&text, engine.get_effective_font(&wanted_font), font_size);
                 if geometry.width == 0.0 {
                     geometry.width = text_dimensions.width;
                 }
@@ -255,16 +266,21 @@ fn compute_geometry(engine: &RmlEngine, parent_pos: (f32, f32), node_id: &str) -
     (geometry.x, geometry.y, geometry.width, geometry.height)
 }
 
-fn draw_text_with_wrap(text: &str, x: f32, y: f32, max_width: f32, line_height_override: f32, text_params: &TextParams) {
+// Returns the TextDimensions of the first line (kerning-accurate, from draw_text_ex).
+fn draw_text_with_wrap(text: &str, x: f32, y: f32, max_width: f32, line_height_override: f32, text_params: &TextParams) -> TextDimensions {
     let font_size = text_params.font_size as f32;
     // Use a single reference measurement for baseline (font-dependent, not text-dependent)
-    let ref_dims = measure_text("A", text_params.font, font_size as u16, 1.0);
+    let ref_dims = dpi_measure("A", text_params.font, font_size);
     let baseline_offset = ref_dims.offset_y;
     let line_height = if line_height_override > 0.0 { line_height_override } else { font_size * 1.2 };
 
     if max_width <= 0.0 {
-        draw_text_ex(text, x, y + baseline_offset, text_params.clone());
-        return;
+        return draw_text_ex(text, x, y + baseline_offset, text_params.clone());
+    }
+
+    let total_width = dpi_measure(text, text_params.font, font_size).width;
+    if total_width <= max_width {
+        return draw_text_ex(text, x, y + baseline_offset, text_params.clone());
     }
 
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -278,7 +294,7 @@ fn draw_text_with_wrap(text: &str, x: f32, y: f32, max_width: f32, line_height_o
             format!("{} {}", current_line, word)
         };
 
-        let test_width = measure_text(&test_line, text_params.font, text_params.font_size, 1.0).width;
+        let test_width = dpi_measure(&test_line, text_params.font, text_params.font_size as f32).width;
 
         if test_width <= max_width {
             current_line = test_line;
@@ -286,7 +302,6 @@ fn draw_text_with_wrap(text: &str, x: f32, y: f32, max_width: f32, line_height_o
             lines.push(current_line.clone());
             current_line = word.to_string();
         } else {
-            // Word alone exceeds max_width — push as-is (no truncation support yet)
             lines.push(word.to_string());
         }
     }
@@ -295,10 +310,13 @@ fn draw_text_with_wrap(text: &str, x: f32, y: f32, max_width: f32, line_height_o
         lines.push(current_line);
     }
 
+    let mut first_dims = TextDimensions::default();
     for (i, line) in lines.iter().enumerate() {
         let adjusted_y = y + baseline_offset + (i as f32 * line_height);
-        draw_text_ex(line, x, adjusted_y, text_params.clone());
+        let dims = draw_text_ex(line, x, adjusted_y, text_params.clone());
+        if i == 0 { first_dims = dims; }
     }
+    first_dims
 }
 
 pub fn draw_round_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
@@ -381,26 +399,48 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
         engine.set_property_of_node(node_id, "computed_width", crate::AbstractValue::Number(width));
         engine.set_property_of_node(node_id, "computed_height", crate::AbstractValue::Number(height));
         
+        let node_type = engine.get_node_type(node_id).unwrap_or(ItemTypeEnum::Node);
+
+        // Measure text even when invisible so implicit_width/height stay accurate
+        // for measurement nodes used in cursor/selection positioning.
+        if node_type == ItemTypeEnum::Text {
+            let text = engine.get_string_property_of_node(node_id, "text", String::new());
+            let font_size = engine.get_number_property_of_node(node_id, "font_size", 20.0);
+            let wanted_font = engine.get_string_property_of_node(node_id, "font", String::new());
+            let dims = dpi_measure(&text, engine.get_effective_font(&wanted_font), font_size);
+            engine.set_property_of_node(node_id, "implicit_width", dims.width.into());
+            engine.set_property_of_node(node_id, "implicit_height", dims.height.into());
+        }
+
         let visible = engine.get_bool_property_of_node(node_id, "visible", true);
         if !visible {
-            continue; // skip drawing if the node is not visible
+            continue;
         }
-        
-        let node_type = engine.get_node_type(node_id).unwrap_or(ItemTypeEnum::Node);
         // render the node according to its type
         match node_type {
             ItemTypeEnum::Rectangle => {
                 let color = engine.get_color_property_of_node(node_id, "color", WHITE);
                 let radius = engine.get_number_property_of_node(node_id, "radius", 0.0);
-                if radius > 0.0 {
-                    draw_round_rect(x, y, width, height, radius, color);
-                } else {
-                    draw_rectangle(x, y, width, height, color);
-                }
                 let border_width = engine.get_number_property_of_node(node_id, "border_width", 0.0);
                 if border_width > 0.0 {
                     let border_color = engine.get_color_property_of_node(node_id, "border_color", Color::from_rgba(0, 0, 0, 255));
-                    draw_rectangle_lines(x, y, width, height, border_width, border_color);
+                    if radius > 0.0 {
+                        // Outer rounded rect (border color), then inner rounded rect (fill color)
+                        draw_round_rect(x, y, width, height, radius, border_color);
+                        let bw = border_width;
+                        draw_round_rect(
+                            x + bw, y + bw,
+                            (width - 2.0 * bw).max(0.0), (height - 2.0 * bw).max(0.0),
+                            (radius - bw).max(0.0), color,
+                        );
+                    } else {
+                        draw_rectangle(x, y, width, height, color);
+                        draw_rectangle_lines(x, y, width, height, border_width, border_color);
+                    }
+                } else if radius > 0.0 {
+                    draw_round_rect(x, y, width, height, radius, color);
+                } else {
+                    draw_rectangle(x, y, width, height, color);
                 }
             }
             ItemTypeEnum::Text => {
@@ -410,11 +450,7 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
                 let wanted_font = engine.get_string_property_of_node(node_id, "font", String::new());
                 let max_width = engine.get_number_property_of_node(node_id, "max_width", f32::MAX);
                 let line_height = engine.get_number_property_of_node(node_id, "line_height", 0.0);
-
-                let text_dimensions = measure_text(&text, engine.get_effective_font(&wanted_font), font_size as u16, 1.0);
-                engine.set_property_of_node(node_id, "implicit_width", text_dimensions.width.into());
-                engine.set_property_of_node(node_id, "implicit_height", text_dimensions.height.into());
-
+                // implicit_width/height already computed above (before visibility check)
                 let text_params = TextParams {
                     font: engine.get_effective_font(&wanted_font),
                     font_size: font_size as u16,
@@ -423,43 +459,13 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
                     ..Default::default()
                 };
                 let minimal_width = if max_width < width { max_width } else { width };
-                draw_text_with_wrap(&text, x, y, minimal_width, line_height, &text_params);
+                // draw_text_ex includes kerning; overwrite implicit_width with the kerning-accurate value
+                let render_dims = draw_text_with_wrap(&text, x, y, minimal_width, line_height, &text_params);
+                engine.set_property_of_node(node_id, "implicit_width", render_dims.width.into());
+                engine.set_property_of_node(node_id, "implicit_height", render_dims.height.into());
             }
             ItemTypeEnum::TextInput => {
-                // Visual decoration (background, border) is intentionally absent —
-                // wrap in a TextField component (Rectangle + border_width/border_color) for styling.
-                let focused = engine.get_bool_property_of_node(node_id, "focused", false);
-                let text = engine.get_string_property_of_node(node_id, "text", String::new());
-                let placeholder = engine.get_string_property_of_node(node_id, "placeholder", String::new());
-                let font_size = engine.get_number_property_of_node(node_id, "font_size", 16.0);
-                let wanted_font = engine.get_string_property_of_node(node_id, "font", String::new());
-                let text_color = engine.get_color_property_of_node(node_id, "text_color", BLACK);
-                let placeholder_color = engine.get_color_property_of_node(node_id, "placeholder_color", Color::from_rgba(150, 150, 150, 255));
-                let padding = engine.get_number_property_of_node(node_id, "padding", 6.0);
-
-                let (display_text, display_color) = if text.is_empty() && !focused {
-                    (placeholder, placeholder_color)
-                } else {
-                    (text.clone(), text_color)
-                };
-
-                let text_params = TextParams {
-                    font: engine.get_effective_font(&wanted_font),
-                    font_size: font_size as u16,
-                    font_scale: 1.0,
-                    color: display_color,
-                    ..Default::default()
-                };
-                let dims = measure_text(&display_text, text_params.font, text_params.font_size, 1.0);
-                draw_text_ex(&display_text, x + padding, y + (height + dims.offset_y) / 2.0, text_params);
-
-                if focused {
-                    let cursor_x = x + padding + measure_text(&text, engine.get_effective_font(&wanted_font), font_size as u16, 1.0).width;
-                    let blink = (macroquad::prelude::get_time() * 2.0) as u32 % 2 == 0;
-                    if blink {
-                        draw_line(cursor_x + 1.0, y + 4.0, cursor_x + 1.0, y + height - 4.0, 1.5, text_color);
-                    }
-                }
+                // Pure functional node — no rendering. All visuals live in the wrapping component.
             }
             ItemTypeEnum::MouseArea => {
                 // MouseArea is invisible by default, but can have a debug color

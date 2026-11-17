@@ -601,58 +601,80 @@ fn gen_callback_binding(
     }
 }
 
+/// Single source of truth for common default properties shared by all nodes.
+/// `node_name` is intentionally absent — it uses the runtime node type string
+/// and is emitted separately in the code-gen.
+fn node_common_props() -> Vec<(&'static str, AbstractValue)> {
+    vec![
+        ("x",               AbstractValue::Number(0.0)),
+        ("y",               AbstractValue::Number(0.0)),
+        ("width",           AbstractValue::Number(0.0)),
+        ("height",          AbstractValue::Number(0.0)),
+        ("computed_x",      AbstractValue::Number(0.0)),
+        ("computed_y",      AbstractValue::Number(0.0)),
+        ("computed_width",  AbstractValue::Number(0.0)),
+        ("computed_height", AbstractValue::Number(0.0)),
+        ("color",           AbstractValue::Color(WHITE)),
+        ("anchors",         AbstractValue::String(String::new())),
+        ("margins",         AbstractValue::Number(0.0)),
+        ("top_margin",      AbstractValue::Number(0.0)),
+        ("bottom_margin",   AbstractValue::Number(0.0)),
+        ("left_margin",     AbstractValue::Number(0.0)),
+        ("right_margin",    AbstractValue::Number(0.0)),
+        ("visible",         AbstractValue::Bool(true)),
+        ("enabled",         AbstractValue::Bool(true)),
+    ]
+}
+
+/// Single source of truth for type-specific default properties.
+/// Used by both compile-time type inference (insert_default_props) and
+/// runtime property creation in the generated code.
+fn node_type_specific_props(node_type_str: &str) -> Vec<(&'static str, AbstractValue)> {
+    match node_type_str {
+        "Text" => vec![
+            ("text",             AbstractValue::String(String::new())),
+            ("font_size",        AbstractValue::Number(16.0)),
+            ("implicit_width",   AbstractValue::Number(0.0)),
+            ("implicit_height",  AbstractValue::Number(0.0)),
+        ],
+        "TextInput" => vec![
+            ("text",             AbstractValue::String(String::new())),
+            ("placeholder",      AbstractValue::String(String::new())),
+            ("focused",          AbstractValue::Bool(false)),
+            ("font_size",        AbstractValue::Number(16.0)),
+            ("cursor_pos",       AbstractValue::Number(0.0)),
+            ("selection_anchor", AbstractValue::Number(0.0)),
+            ("has_selection",    AbstractValue::Bool(false)),
+        ],
+        "Rectangle" => vec![
+            ("border_width", AbstractValue::Number(0.0)),
+            ("border_color", AbstractValue::Color(WHITE)),
+        ],
+        "Row" | "Column" => vec![
+            ("spacing", AbstractValue::Number(0.0)),
+        ],
+        "Repeater" => vec![
+            ("item_count", AbstractValue::Number(0.0)),
+        ],
+        "Timer" => vec![
+            ("running",  AbstractValue::Bool(true)),
+            ("interval", AbstractValue::Number(0.0)),
+            ("frame_time", AbstractValue::Number(0.0)),
+        ],
+        _ => vec![],
+    }
+}
+
 fn insert_default_props(properties: &mut HashMap<String, AbstractValue>, id: &str, node_type_str: &str) {
     let mut n = |prop: &str, v: AbstractValue| {
         properties.entry(format!("{}.{}", id, prop)).or_insert(v);
     };
-    n("node_name",        AbstractValue::String("".to_string()));
-    n("x",               AbstractValue::Number(0.0));
-    n("y",               AbstractValue::Number(0.0));
-    n("width",           AbstractValue::Number(0.0));
-    n("height",          AbstractValue::Number(0.0));
-    n("computed_x",      AbstractValue::Number(0.0));
-    n("computed_y",      AbstractValue::Number(0.0));
-    n("computed_width",  AbstractValue::Number(0.0));
-    n("computed_height", AbstractValue::Number(0.0));
-    n("color",           AbstractValue::Color(WHITE));
-    n("anchors",         AbstractValue::String("".to_string()));
-    n("margins",         AbstractValue::Number(0.0));
-    n("top_margin",      AbstractValue::Number(0.0));
-    n("bottom_margin",   AbstractValue::Number(0.0));
-    n("left_margin",     AbstractValue::Number(0.0));
-    n("right_margin",    AbstractValue::Number(0.0));
-    n("visible",         AbstractValue::Bool(false));
-    n("enabled",         AbstractValue::Bool(true));
-
-    match node_type_str {
-        "Text" => {
-            n("text",      AbstractValue::String(String::new()));
-            n("font_size", AbstractValue::Number(16.0));
-        }
-        "TextInput" => {
-            n("text",              AbstractValue::String(String::new()));
-            n("placeholder",       AbstractValue::String(String::new()));
-            n("focused",           AbstractValue::Bool(false));
-            n("font_size",         AbstractValue::Number(16.0));
-            n("text_color",        AbstractValue::Color(WHITE));
-            n("placeholder_color", AbstractValue::Color(WHITE));
-            n("padding",           AbstractValue::Number(6.0));
-        }
-        "Rectangle" => {
-            n("border_width", AbstractValue::Number(0.0));
-            n("border_color", AbstractValue::Color(WHITE));
-        }
-        "Row" | "Column" => {
-            n("spacing", AbstractValue::Number(0.0));
-        }
-        "Repeater" => {
-            n("item_count", AbstractValue::Number(0.0));
-        }
-        "Timer" => {
-            n("running", AbstractValue::Bool(true));
-            n("dt",      AbstractValue::Number(0.0));
-        }
-        _ => {}
+    n("node_name", AbstractValue::String(String::new())); // empty at compile time; runtime uses the actual type str
+    for (prop, value) in node_common_props() {
+        n(prop, value);
+    }
+    for (prop, value) in node_type_specific_props(node_type_str) {
+        n(prop, value);
     }
 }
 
@@ -1205,6 +1227,43 @@ impl RmlNode {
                 }
             }).collect();
 
+        let common_props_code: Vec<proc_macro2::TokenStream> = node_common_props()
+            .into_iter()
+            .map(|(name, value)| {
+                let value_tokens = match &value {
+                    AbstractValue::Bool(b)   => quote! { AbstractValue::Bool(#b) },
+                    AbstractValue::String(s) => quote! { AbstractValue::String(#s.to_string()) },
+                    AbstractValue::Number(n) => quote! { AbstractValue::Number(#n) },
+                    AbstractValue::Color(c)  => {
+                        let (r, g, b, a) = (c.r, c.g, c.b, c.a);
+                        quote! { AbstractValue::Color(Color::new(#r, #g, #b, #a)) }
+                    },
+                    _ => quote! { AbstractValue::Null },
+                };
+                quote! { engine.create_property(#temp_node, #name.to_string(), #value_tokens); }
+            })
+            .collect();
+
+        let type_specific_props_code: Vec<proc_macro2::TokenStream> = node_type_specific_props(&node_type_str)
+            .into_iter()
+            .map(|(name, value)| {
+                // ToTokens for AbstractValue::Color emits Color::new(...) without the
+                // AbstractValue wrapper, which doesn't match create_property's signature.
+                // Build the full AbstractValue::Xxx(...) expression explicitly.
+                let value_tokens = match &value {
+                    AbstractValue::Bool(b)   => quote! { AbstractValue::Bool(#b) },
+                    AbstractValue::String(s) => quote! { AbstractValue::String(#s.to_string()) },
+                    AbstractValue::Number(n) => quote! { AbstractValue::Number(#n) },
+                    AbstractValue::Color(c)  => {
+                        let (r, g, b, a) = (c.r, c.g, c.b, c.a);
+                        quote! { AbstractValue::Color(Color::new(#r, #g, #b, #a)) }
+                    },
+                    _ => quote! { AbstractValue::Null },
+                };
+                quote! { engine.create_property(#temp_node, #name.to_string(), #value_tokens); }
+            })
+            .collect();
+
         let node_code = quote! {
             let #temp_node = engine.add_node(
                 #id.to_string(),
@@ -1212,40 +1271,12 @@ impl RmlNode {
                 HashMap::new(),
             ).unwrap();
 
-            // create default properties for all nodes
+            // node_name uses the actual type string — emitted separately
             engine.create_property(#temp_node, "node_name".to_string(), AbstractValue::String(#node_type_str.to_string()));
-            engine.create_property(#temp_node, "x".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "y".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "width".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "height".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "computed_x".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "computed_y".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "computed_width".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "computed_height".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "color".to_string(), AbstractValue::Color(WHITE));
-            engine.create_property(#temp_node, "anchors".to_string(), AbstractValue::String("".to_string()));
-            engine.create_property(#temp_node, "margins".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "top_margin".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "bottom_margin".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "left_margin".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "right_margin".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "visible".to_string(), AbstractValue::Bool(true));
-            engine.create_property(#temp_node, "enabled".to_string(), AbstractValue::Bool(true));
-
-            if #node_type == ItemTypeEnum::Repeater {
-                engine.create_property(#temp_node, "item_count".to_string(), AbstractValue::Number(0.0));
-            }
-            if #node_type == ItemTypeEnum::TextInput {
-                engine.create_property(#temp_node, "text".to_string(), AbstractValue::String(String::new()));
-                engine.create_property(#temp_node, "placeholder".to_string(), AbstractValue::String(String::new()));
-                engine.create_property(#temp_node, "focused".to_string(), AbstractValue::Bool(false));
-                engine.create_property(#temp_node, "font_size".to_string(), AbstractValue::Number(20.0));
-                engine.create_property(#temp_node, "text_color".to_string(), AbstractValue::Color(macroquad::prelude::BLACK));
-            }
-            if #node_type == ItemTypeEnum::Timer {
-                engine.create_property(#temp_node, "running".to_string(), AbstractValue::Bool(true));
-                engine.create_property(#temp_node, "dt".to_string(), AbstractValue::Number(0.0));
-            }
+            // common default properties (from node_common_props)
+            #(#common_props_code)*
+            // type-specific default properties (from node_type_specific_props)
+            #(#type_specific_props_code)*
 
             #(#properties)*
 

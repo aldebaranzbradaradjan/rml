@@ -142,7 +142,7 @@ async fn main() {
                 id: tick
                 bool running: { $.root.elapsed < $.root.duration }
                 on_tick: {
-                    let dt = $.tick.dt;
+                    let dt = $.tick.frame_time;
                     $.root.elapsed = ($.root.elapsed + dt).min($.root.duration);
                 }
             }

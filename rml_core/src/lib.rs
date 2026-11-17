@@ -1,19 +1,18 @@
-
-pub mod properties;
 pub mod arena;
 pub mod draw;
 pub mod events;
 pub mod model;
+pub mod properties;
 
 use arena::ArenaNodeId;
-pub use arena::{ArenaNode, ArenaTree, NodeId, PropertyMap, PropertyName, ItemTypeEnum};
-pub use properties::{AbstractValue, Property};
-pub use events::{SystemEvent, EventType, EventManager};
+pub use arena::{ArenaNode, ArenaTree, ItemTypeEnum, NodeId, PropertyMap, PropertyName};
+pub use events::{EventManager, EventType, SystemEvent};
 pub use model::RmlModelItem;
 use model::{AttachedModel, ModelView};
+pub use properties::{AbstractValue, Property};
 
+use macroquad::color::Color;
 use std::{collections::HashMap, sync::Arc};
-use macroquad::{color::Color};
 
 pub type CallbackId = usize;
 pub type PropertyId = usize;
@@ -105,7 +104,6 @@ type Callback = Arc<dyn Fn(&mut RmlEngine) + Send + Sync>;
 //     }};
 // }
 
-
 #[macro_export]
 macro_rules! get_mouse_wheel_delta_x {
     ($engine:expr) => {{
@@ -132,10 +130,10 @@ macro_rules! get_mouse_wheel_delta_y {
 macro_rules! get_mouse_event_pos {
     ($engine:expr) => {{
         match &$engine.current_event {
-            Some(SystemEvent::MouseDown { x, y, .. }) |
-            Some(SystemEvent::MouseUp { x, y, .. }) |
-            Some(SystemEvent::Click { x, y, .. }) => (*x, *y),
-            _ => $engine.get_mouse_position()
+            Some(SystemEvent::MouseDown { x, y, .. })
+            | Some(SystemEvent::MouseUp { x, y, .. })
+            | Some(SystemEvent::Click { x, y, .. }) => (*x, *y),
+            _ => $engine.get_mouse_position(),
         }
     }};
 }
@@ -144,10 +142,10 @@ macro_rules! get_mouse_event_pos {
 macro_rules! get_key_event {
     ($engine:expr) => {{
         match &$engine.current_event {
-            Some(SystemEvent::KeyDown { key, .. }) |
-            Some(SystemEvent::KeyUp { key, .. }) |
-            Some(SystemEvent::KeyPressed { key, .. }) => Some(*key),
-            _ => None
+            Some(SystemEvent::KeyDown { key, .. })
+            | Some(SystemEvent::KeyUp { key, .. })
+            | Some(SystemEvent::KeyPressed { key, .. }) => Some(*key),
+            _ => None,
         }
     }};
 }
@@ -166,7 +164,8 @@ macro_rules! get_key_event {
 macro_rules! get_value {
     ($engine:expr, $node:ident, $prop:ident) => {{
         // Get the raw AbstractValue - let the context determine how to use it
-        if let Some(prop_id) = $engine.get_property_id_of_node(stringify!($node), stringify!($prop)) {
+        if let Some(prop_id) = $engine.get_property_id_of_node(stringify!($node), stringify!($prop))
+        {
             if let Some(property) = $engine.get_property(prop_id) {
                 property.get().clone()
             } else {
@@ -182,7 +181,7 @@ pub fn emit(engine: &mut RmlEngine, node: &str, signal: &str) {
     // Emit a signal by setting the signal property to trigger callbacks
     // We use a toggle mechanism to ensure the signal always triggers
     let current_value = engine.get_bool_property_of_node(node, signal, false);
-    engine.set_property_of_node(node, signal, AbstractValue::Bool(!current_value));   
+    engine.set_property_of_node(node, signal, AbstractValue::Bool(!current_value));
 }
 
 pub fn lighter_color(color: Color, amount: f32) -> Color {
@@ -214,7 +213,9 @@ pub fn decompose_color_string(color_string: &str) -> Color {
     // remove rgba( and )
     // split by comma
     // parse each part as f32
-    let s = color_string.trim_start_matches("rgba(").trim_end_matches(")");
+    let s = color_string
+        .trim_start_matches("rgba(")
+        .trim_end_matches(")");
     let parts: Vec<&str> = s.split(',').map(|s| s.trim()).collect();
     let r = parts[0].parse::<f32>().unwrap();
     let g = parts[1].parse::<f32>().unwrap();
@@ -234,6 +235,7 @@ pub struct RmlEngine {
     callbacks_to_eval: Vec<CallbackId>,
 
     tick_callbacks: Vec<(NodeId, CallbackId)>,
+    timer_last_fired: HashMap<NodeId, f64>,
 
     event_manager: EventManager,
     pub current_event: Option<SystemEvent>,
@@ -247,6 +249,10 @@ pub struct RmlEngine {
 
     clip_material: Option<macroquad::material::Material>,
     clip_render_targets: HashMap<String, (macroquad::prelude::RenderTarget, u32, u32)>,
+
+    clipboard: String,
+    // key_repeat_state: (first_press_time, last_fire_time)
+    key_repeat_state: HashMap<u32, (f64, f64)>,
 }
 
 impl RmlEngine {
@@ -258,6 +264,7 @@ impl RmlEngine {
             bindings: HashMap::new(),
             callbacks_to_eval: Vec::new(),
             tick_callbacks: Vec::new(),
+            timer_last_fired: HashMap::new(),
             event_manager: EventManager::new(),
             current_event: None,
             current_event_consumed: false,
@@ -267,11 +274,38 @@ impl RmlEngine {
             models: HashMap::new(),
             clip_material: None,
             clip_render_targets: HashMap::new(),
+            clipboard: String::new(),
+            key_repeat_state: HashMap::new(),
         }
     }
 
+    // Returns true on first press and then repeatedly after repeat_delay, every repeat_rate seconds.
+    fn is_key_active(&mut self, key: macroquad::prelude::KeyCode, now: f64) -> bool {
+        use macroquad::prelude::{is_key_pressed, is_key_down};
+        const REPEAT_DELAY: f64 = 0.4;
+        const REPEAT_RATE:  f64 = 0.04;
+        let key_id = key as u32;
+        if is_key_pressed(key) {
+            self.key_repeat_state.insert(key_id, (now, now));
+            return true;
+        }
+        if is_key_down(key) {
+            if let Some((first, last)) = self.key_repeat_state.get_mut(&key_id) {
+                if now - *first >= REPEAT_DELAY && now - *last >= REPEAT_RATE {
+                    *last = now;
+                    return true;
+                }
+            }
+        } else {
+            self.key_repeat_state.remove(&key_id);
+        }
+        false
+    }
+
     pub fn ensure_clip_material(&mut self) {
-        if self.clip_material.is_some() { return; }
+        if self.clip_material.is_some() {
+            return;
+        }
 
         const VERTEX: &str = r#"#version 100
             attribute vec3 position;
@@ -307,10 +341,13 @@ impl RmlEngine {
                 gl_FragColor = color * texture2D(Texture, uv) * vec4(1.0, 1.0, 1.0, alpha);
             }"#;
 
-        use macroquad::prelude::{PipelineParams, ShaderSource, UniformDesc, UniformType};
         use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation};
+        use macroquad::prelude::{PipelineParams, ShaderSource, UniformDesc, UniformType};
         let mat = macroquad::material::load_material(
-            ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT },
+            ShaderSource::Glsl {
+                vertex: VERTEX,
+                fragment: FRAGMENT,
+            },
             macroquad::material::MaterialParams {
                 pipeline_params: PipelineParams {
                     color_blend: Some(BlendState::new(
@@ -326,14 +363,21 @@ impl RmlEngine {
                 ],
                 ..Default::default()
             },
-        ).expect("rounded clip material");
+        )
+        .expect("rounded clip material");
         self.clip_material = Some(mat);
     }
 
-    pub fn get_or_create_clip_render_target(&mut self, node_id: &str, w: u32, h: u32) -> macroquad::prelude::RenderTarget {
-        let entry = self.clip_render_targets.entry(node_id.to_string()).or_insert_with(|| {
-            (macroquad::prelude::render_target(w, h), w, h)
-        });
+    pub fn get_or_create_clip_render_target(
+        &mut self,
+        node_id: &str,
+        w: u32,
+        h: u32,
+    ) -> macroquad::prelude::RenderTarget {
+        let entry = self
+            .clip_render_targets
+            .entry(node_id.to_string())
+            .or_insert_with(|| (macroquad::prelude::render_target(w, h), w, h));
         if entry.1 != w || entry.2 != h {
             *entry = (macroquad::prelude::render_target(w, h), w, h);
         }
@@ -347,10 +391,13 @@ impl RmlEngine {
     pub fn is_node_enabled(&self, node_id: NodeId) -> bool {
         let mut current = node_id;
         loop {
-            let enabled = self.get_property_by_name(current, "enabled")
+            let enabled = self
+                .get_property_by_name(current, "enabled")
                 .map(|p| p.get().to_bool().unwrap_or(true))
                 .unwrap_or(true);
-            if !enabled { return false; }
+            if !enabled {
+                return false;
+            }
             match self.get_node(current).and_then(|n| n.parent) {
                 Some(parent) => current = parent,
                 None => return true,
@@ -367,7 +414,12 @@ impl RmlEngine {
     }
 
     // arena tree methods
-    pub fn add_node(&mut self, id: String, node_type: ItemTypeEnum, properties: PropertyMap) -> Option<NodeId> {
+    pub fn add_node(
+        &mut self,
+        id: String,
+        node_type: ItemTypeEnum,
+        properties: PropertyMap,
+    ) -> Option<NodeId> {
         self.arena.add_node(node_type, id, properties)
     }
 
@@ -381,7 +433,7 @@ impl RmlEngine {
     pub fn get_root_node(&self) -> Option<&ArenaNode> {
         match self.arena.get_root_node_id() {
             Some(node_id) => self.arena.get_node(node_id),
-            None => None
+            None => None,
         }
     }
 
@@ -408,8 +460,7 @@ impl RmlEngine {
     pub fn get_children_count_by_id(&self, node_id_str: &str) -> usize {
         if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
             return self.arena.get_childrens_ids(*node_id).len();
-        }
-        else {
+        } else {
             0
         }
     }
@@ -425,8 +476,7 @@ impl RmlEngine {
     pub fn get_childrens_ids(&self, node_id_str: &str) -> Vec<NodeId> {
         if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
             return self.arena.get_childrens_ids(*node_id);
-        }
-        else {
+        } else {
             Vec::new()
         }
     }
@@ -504,7 +554,7 @@ impl RmlEngine {
             None
         }
     }
-    
+
     pub fn remove_node(&mut self, node_id: NodeId) {
         // Collect all NodeIds in the subtree before removal so we can fix EventManager refs.
         let mut to_remove = Vec::new();
@@ -514,7 +564,9 @@ impl RmlEngine {
         self.arena.remove_node(node_id);
 
         // Remove handlers for deleted nodes; shift remaining handlers' NodeIds.
-        self.event_manager.handlers.retain(|h| to_remove.binary_search(&h.node_id).is_err());
+        self.event_manager
+            .handlers
+            .retain(|h| to_remove.binary_search(&h.node_id).is_err());
         for handler in &mut self.event_manager.handlers {
             let shift = to_remove.partition_point(|&r| r < handler.node_id);
             handler.node_id -= shift;
@@ -531,7 +583,9 @@ impl RmlEngine {
         }
 
         // Fix hovered_nodes.
-        self.event_manager.hovered_nodes.retain(|&h| to_remove.binary_search(&h).is_err());
+        self.event_manager
+            .hovered_nodes
+            .retain(|&h| to_remove.binary_search(&h).is_err());
         for node in &mut self.event_manager.hovered_nodes {
             let shift = to_remove.partition_point(|&r| r < *node);
             *node -= shift;
@@ -572,15 +626,24 @@ impl RmlEngine {
         create_fn: fn(&mut RmlEngine, u32) -> u32,
         delete_fn: fn(&mut RmlEngine, u32),
     ) {
-        let model = self.models.entry(model_name.to_string()).or_insert_with(AttachedModel::new);
-        model.views.push(ModelView { template_id: template_id.to_string(), create_fn, delete_fn });
+        let model = self
+            .models
+            .entry(model_name.to_string())
+            .or_insert_with(AttachedModel::new);
+        model.views.push(ModelView {
+            template_id: template_id.to_string(),
+            create_fn,
+            delete_fn,
+        });
     }
 
     /// Add an item. Creates a node in every attached view immediately.
     /// Returns the stable key (`$.node.index` in the template).
     pub fn model_push<T: RmlModelItem>(&mut self, model_name: &str, item: T) -> u32 {
         let (key, views) = {
-            let m = self.models.get_mut(model_name)
+            let m = self
+                .models
+                .get_mut(model_name)
                 .unwrap_or_else(|| panic!("model_push: no model '{}'", model_name));
             let key = m.next_key;
             m.next_key += 1;
@@ -601,18 +664,24 @@ impl RmlEngine {
                 panic!("model_remove: no model '{}'", model_name);
             };
             let found = m.keys.contains(&key);
-            if found { m.keys.retain(|k| *k != key); }
+            if found {
+                m.keys.retain(|k| *k != key);
+            }
             (m.views.clone(), found)
         };
         if found {
-            for view in &views { (view.delete_fn)(self, key); }
+            for view in &views {
+                (view.delete_fn)(self, key);
+            }
         }
     }
 
     /// Replace an item's data in every attached view immediately.
     pub fn model_edit<T: RmlModelItem>(&mut self, model_name: &str, key: u32, item: T) {
         let (found, views) = {
-            let Some(m) = self.models.get(model_name) else { return; };
+            let Some(m) = self.models.get(model_name) else {
+                return;
+            };
             (m.keys.contains(&key), m.views.clone())
         };
         if found {
@@ -627,7 +696,10 @@ impl RmlEngine {
         let m = self.models.get(model_name)?;
         let view = m.views.first()?;
         if m.keys.contains(&key) {
-            Some(T::read_from_engine(self, &format!("{}_{}", view.template_id, key)))
+            Some(T::read_from_engine(
+                self,
+                &format!("{}_{}", view.template_id, key),
+            ))
         } else {
             None
         }
@@ -635,8 +707,12 @@ impl RmlEngine {
 
     /// Iterate all items, reading fresh state (from the first view).
     pub fn model_iter<T: RmlModelItem>(&self, model_name: &str) -> Vec<(u32, T)> {
-        let Some(m) = self.models.get(model_name) else { return Vec::new(); };
-        let Some(view) = m.views.first() else { return Vec::new(); };
+        let Some(m) = self.models.get(model_name) else {
+            return Vec::new();
+        };
+        let Some(view) = m.views.first() else {
+            return Vec::new();
+        };
         let keys = m.keys.clone();
         let tmpl = view.template_id.clone();
         keys.into_iter()
@@ -645,21 +721,34 @@ impl RmlEngine {
     }
 
     pub fn model_len(&self, model_name: &str) -> usize {
-        self.models.get(model_name).map(|m| m.keys.len()).unwrap_or(0)
+        self.models
+            .get(model_name)
+            .map(|m| m.keys.len())
+            .unwrap_or(0)
     }
 
     pub fn model_keys(&self, model_name: &str) -> Vec<u32> {
-        self.models.get(model_name).map(|m| m.keys.clone()).unwrap_or_default()
+        self.models
+            .get(model_name)
+            .map(|m| m.keys.clone())
+            .unwrap_or_default()
     }
 
     /// Ensure a named model exists. No-op if already created (e.g. by a Repeater's auto-wiring).
     /// Call this after `rml!()` when you want to register a model by name without using the
     /// Repeater id directly.
     pub fn create_model(&mut self, name: &str) {
-        self.models.entry(name.to_string()).or_insert_with(AttachedModel::new);
+        self.models
+            .entry(name.to_string())
+            .or_insert_with(AttachedModel::new);
     }
 
-    pub fn add_property_to_node(&mut self, node_id: NodeId, name: PropertyName, property_id: PropertyId) {
+    pub fn add_property_to_node(
+        &mut self,
+        node_id: NodeId,
+        name: PropertyName,
+        property_id: PropertyId,
+    ) {
         if let Some(node) = self.arena.get_node_mut(node_id) {
             node.add_property(name, property_id);
         }
@@ -669,7 +758,6 @@ impl RmlEngine {
         let prop = self.add_property(Property::new(value));
         self.add_property_to_node(node_id, name, prop);
     }
-
 
     pub fn get_property_of_node<T>(
         &self,
@@ -688,7 +776,11 @@ impl RmlEngine {
             .unwrap_or(default_value)
     }
 
-    pub fn get_property_id_of_node(&self, node_name: &str, property_name: &str) -> Option<PropertyId> {
+    pub fn get_property_id_of_node(
+        &self,
+        node_name: &str,
+        property_name: &str,
+    ) -> Option<PropertyId> {
         self.arena
             .id_to_node_id
             .get(node_name)
@@ -696,31 +788,64 @@ impl RmlEngine {
             .and_then(|node| node.get_property(property_name))
     }
 
-    pub fn get_number_property_of_node(&self, node_name: &str, property_name: &str, default_value: f32) -> f32 {
-        self.get_property_of_node(node_name, property_name, default_value, |v| v.to_number().map(|n| n as f32))
-    }
-
-    pub fn get_string_property_of_node(&self, node_name: &str, property_name: &str, default_value: String) -> String {
+    pub fn get_number_property_of_node(
+        &self,
+        node_name: &str,
+        property_name: &str,
+        default_value: f32,
+    ) -> f32 {
         self.get_property_of_node(node_name, property_name, default_value, |v| {
-            if matches!(v, AbstractValue::Null) { None } else { Some(v.to_string()) }
+            v.to_number().map(|n| n as f32)
         })
     }
 
-    pub fn get_bool_property_of_node(&self, node_name: &str, property_name: &str, default_value: bool) -> bool {
+    pub fn get_string_property_of_node(
+        &self,
+        node_name: &str,
+        property_name: &str,
+        default_value: String,
+    ) -> String {
+        self.get_property_of_node(node_name, property_name, default_value, |v| {
+            if matches!(v, AbstractValue::Null) {
+                None
+            } else {
+                Some(v.to_string())
+            }
+        })
+    }
+
+    pub fn get_bool_property_of_node(
+        &self,
+        node_name: &str,
+        property_name: &str,
+        default_value: bool,
+    ) -> bool {
         self.get_property_of_node(node_name, property_name, default_value, |v| v.to_bool())
     }
-    
-    pub fn get_color_property_of_node(&self, node_name: &str, property_name: &str, default_value: Color) -> Color {
+
+    pub fn get_color_property_of_node(
+        &self,
+        node_name: &str,
+        property_name: &str,
+        default_value: Color,
+    ) -> Color {
         self.get_property_of_node(node_name, property_name, default_value, |v| v.to_color())
     }
 
-    pub fn set_property_of_node(&mut self, node_name: &str, property_name: &str, value: AbstractValue) -> bool {
+    pub fn set_property_of_node(
+        &mut self,
+        node_name: &str,
+        property_name: &str,
+        value: AbstractValue,
+    ) -> bool {
         if let Some(node_id) = self.arena.id_to_node_id.get(node_name) {
             if let Some(node) = self.arena.get_node_mut(*node_id) {
                 if let Some(property_id) = node.get_property(property_name) {
                     if let Some(property) = self.get_property_mut(property_id) {
                         // test if value changed
-                        if property.get() == value { return false; }
+                        if property.get() == value {
+                            return false;
+                        }
                         property.set(value);
 
                         if let Some(callback_ids) = self.bindings.get(&property_id) {
@@ -764,7 +889,11 @@ impl RmlEngine {
         None
     }
 
-    pub fn get_property_by_name_mut(&mut self, node_id: NodeId, name: &str) -> Option<&mut Property> {
+    pub fn get_property_by_name_mut(
+        &mut self,
+        node_id: NodeId,
+        name: &str,
+    ) -> Option<&mut Property> {
         if let Some(node) = self.arena.get_node(node_id) {
             if let Some(property_id) = node.get_property(name) {
                 return self.get_property_mut(property_id);
@@ -783,13 +912,15 @@ impl RmlEngine {
     }
 
     pub fn bind_property_to_callback(&mut self, prop_id: PropertyId, callback_id: CallbackId) {
-        self.bindings
-            .entry(prop_id)
-            .or_default()
-            .push(callback_id);
+        self.bindings.entry(prop_id).or_default().push(callback_id);
     }
 
-    pub fn bind_node_property_to_callback(&mut self, node_name: &str, property_name: &str, callback_id: CallbackId) {
+    pub fn bind_node_property_to_callback(
+        &mut self,
+        node_name: &str,
+        property_name: &str,
+        callback_id: CallbackId,
+    ) {
         if let Some(node_id) = self.arena.id_to_node_id.get(node_name) {
             if let Some(node) = self.arena.get_node(*node_id) {
                 if let Some(prop_id) = node.get_property(property_name) {
@@ -814,16 +945,24 @@ impl RmlEngine {
     }
 
     pub fn get_node_type(&self, node_id: &str) -> Option<ItemTypeEnum> {
-        self.arena.get_node_by_id(node_id).map(|node| node.node_type.clone())
+        self.arena
+            .get_node_by_id(node_id)
+            .map(|node| node.node_type.clone())
     }
 
     // Event system methods
-    pub fn add_event_handler(&mut self, event_type: EventType, node_id_str: &str, callback_id: CallbackId) {
+    pub fn add_event_handler(
+        &mut self,
+        event_type: EventType,
+        node_id_str: &str,
+        callback_id: CallbackId,
+    ) {
         if let Some(node_id) = self.get_node_id(node_id_str) {
-            self.event_manager.add_event_handler(event_type, node_id, callback_id);
+            self.event_manager
+                .add_event_handler(event_type, node_id, callback_id);
         }
     }
-    
+
     pub fn get_event_manager(&self) -> &EventManager {
         &self.event_manager
     }
@@ -835,7 +974,12 @@ impl RmlEngine {
     /// Fire a Click event on `node_id_str`. Useful in tests to trigger `on_click` callbacks.
     pub fn fire_click_on_node(&mut self, node_id_str: &str) {
         if let Some(node_id) = self.get_node_id(node_id_str) {
-            self.handle_system_event(&SystemEvent::Click { node_id, x: 0.0, y: 0.0, button: macroquad::prelude::MouseButton::Left });
+            self.handle_system_event(&SystemEvent::Click {
+                node_id,
+                x: 0.0,
+                y: 0.0,
+                button: macroquad::prelude::MouseButton::Left,
+            });
         }
     }
 
@@ -845,19 +989,25 @@ impl RmlEngine {
             self.handle_system_event(&SystemEvent::Submit { node_id });
         }
     }
-    
+
     pub fn set_focused_node(&mut self, node_id_str: &str) {
         let node_id = self.get_node_id(node_id_str);
         self.event_manager.set_focused_node(node_id);
     }
-    
+
     pub fn process_events(&mut self) -> Vec<SystemEvent> {
         // Update from macroquad input
         let events = self.event_manager.update_from_macroquad();
-        let hovered_nodes: Vec<NodeId> = self.get_mouse_area_nodes_under_mouse()
-            .into_iter().filter(|&n| self.is_node_enabled(n)).collect();
-        let mouse_area_nodes: Vec<NodeId> = self.get_mouse_area_nodes()
-            .into_iter().filter(|&n| self.is_node_enabled(n)).collect();
+        let hovered_nodes: Vec<NodeId> = self
+            .get_mouse_area_nodes_under_mouse()
+            .into_iter()
+            .filter(|&n| self.is_node_enabled(n))
+            .collect();
+        let mouse_area_nodes: Vec<NodeId> = self
+            .get_mouse_area_nodes()
+            .into_iter()
+            .filter(|&n| self.is_node_enabled(n))
+            .collect();
         let focused_node = self.event_manager.get_focused_node();
         let mut current_hovered_nodes = Vec::new();
         self.current_event_consumed = false;
@@ -875,40 +1025,60 @@ impl RmlEngine {
             }
             if let Some(consume) = self.get_property_by_name(node, "consume_mouse_enter") {
                 self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                if self.current_event_consumed { break; }
+                if self.current_event_consumed {
+                    break;
+                }
             }
         }
 
         for event in &events {
             match event {
                 // global events
-                SystemEvent::WindowResize { .. } |SystemEvent::WindowFocus { .. } | SystemEvent::WindowLostFocus { .. } => {
+                SystemEvent::WindowResize { .. }
+                | SystemEvent::WindowFocus { .. }
+                | SystemEvent::WindowLostFocus { .. } => {
                     self.handle_system_event(event);
                 }
 
                 // key events
                 SystemEvent::KeyUp { node_id: _, key } => {
                     if let Some(node_id) = focused_node {
-                        self.handle_system_event(&SystemEvent::KeyUp { node_id: node_id, key: *key });
+                        self.handle_system_event(&SystemEvent::KeyUp {
+                            node_id: node_id,
+                            key: *key,
+                        });
                     }
                 }
                 SystemEvent::KeyDown { node_id: _, key } => {
                     if let Some(node_id) = focused_node {
-                        self.handle_system_event(&SystemEvent::KeyDown { node_id: node_id, key: *key });
+                        self.handle_system_event(&SystemEvent::KeyDown {
+                            node_id: node_id,
+                            key: *key,
+                        });
                     }
-                    
                 }
                 SystemEvent::KeyPressed { node_id: _, key } => {
                     if let Some(node_id) = focused_node {
-                        self.handle_system_event(&SystemEvent::KeyPressed { node_id: node_id, key: *key });
+                        self.handle_system_event(&SystemEvent::KeyPressed {
+                            node_id: node_id,
+                            key: *key,
+                        });
                     }
                 }
 
                 // mouse events
-                SystemEvent::Click { node_id: _, x, y, button } => {
+                SystemEvent::Click {
+                    node_id: _,
+                    x,
+                    y,
+                    button,
+                } => {
                     // Unfocus all TextInputs before firing click handlers; a component's
                     // MouseArea is responsible for re-focusing its own TextInput.
-                    let all_text_input_ids: Vec<String> = self.arena.nodes.iter()
+                    let all_text_input_ids: Vec<String> = self
+                        .arena
+                        .nodes
+                        .iter()
                         .filter(|n| n.node_type == ItemTypeEnum::TextInput)
                         .map(|n| n.id.clone())
                         .collect();
@@ -918,46 +1088,110 @@ impl RmlEngine {
                     self.event_manager.set_focused_node(None);
 
                     for node in &hovered_nodes {
-                        self.handle_system_event(&SystemEvent::Click { node_id: *node, x: *x, y: *y, button: *button });
-                        if let Some(consume) = self.get_property_by_name(*node, "consume_mouse_click") {
+                        self.handle_system_event(&SystemEvent::Click {
+                            node_id: *node,
+                            x: *x,
+                            y: *y,
+                            button: *button,
+                        });
+                        if let Some(consume) =
+                            self.get_property_by_name(*node, "consume_mouse_click")
+                        {
                             self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed { break; }
+                            if self.current_event_consumed {
+                                break;
+                            }
                         }
                     }
                 }
-                SystemEvent::MouseDown { node_id: _, x, y, button } => {
+                SystemEvent::MouseDown {
+                    node_id: _,
+                    x,
+                    y,
+                    button,
+                } => {
                     for node in &hovered_nodes {
-                        self.handle_system_event(&SystemEvent::MouseDown { node_id: *node, x: *x, y: *y, button: *button });
-                        if let Some(consume) = self.get_property_by_name(*node, "consume_mouse_down") {
+                        self.handle_system_event(&SystemEvent::MouseDown {
+                            node_id: *node,
+                            x: *x,
+                            y: *y,
+                            button: *button,
+                        });
+                        if let Some(consume) =
+                            self.get_property_by_name(*node, "consume_mouse_down")
+                        {
                             self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed { break; }
+                            if self.current_event_consumed {
+                                break;
+                            }
                         }
                     }
                 }
-                SystemEvent::MouseUp { node_id: _, x, y, button } => {
+                SystemEvent::MouseUp {
+                    node_id: _,
+                    x,
+                    y,
+                    button,
+                } => {
                     for node in &hovered_nodes {
-                        self.handle_system_event(&SystemEvent::MouseUp { node_id: *node, x: *x, y: *y, button: *button });
-                        if let Some(consume) = self.get_property_by_name(*node, "consume_mouse_up") {
+                        self.handle_system_event(&SystemEvent::MouseUp {
+                            node_id: *node,
+                            x: *x,
+                            y: *y,
+                            button: *button,
+                        });
+                        if let Some(consume) = self.get_property_by_name(*node, "consume_mouse_up")
+                        {
                             self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed { break; }
+                            if self.current_event_consumed {
+                                break;
+                            }
                         }
                     }
                 }
-                SystemEvent::MouseMove { node_id: _, x, y, delta_x, delta_y } => {
+                SystemEvent::MouseMove {
+                    node_id: _,
+                    x,
+                    y,
+                    delta_x,
+                    delta_y,
+                } => {
                     for node in &mouse_area_nodes {
-                        self.handle_system_event(&SystemEvent::MouseMove { node_id: *node, x: *x, y: *y, delta_x: *delta_x, delta_y: *delta_y });
-                        if let Some(consume) = self.get_property_by_name(*node, "consume_mouse_move") {
+                        self.handle_system_event(&SystemEvent::MouseMove {
+                            node_id: *node,
+                            x: *x,
+                            y: *y,
+                            delta_x: *delta_x,
+                            delta_y: *delta_y,
+                        });
+                        if let Some(consume) =
+                            self.get_property_by_name(*node, "consume_mouse_move")
+                        {
                             self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed { break; }
+                            if self.current_event_consumed {
+                                break;
+                            }
                         }
                     }
                 }
-                SystemEvent::MouseWheel { node_id: _, delta_x, delta_y } => {
+                SystemEvent::MouseWheel {
+                    node_id: _,
+                    delta_x,
+                    delta_y,
+                } => {
                     for node in &mouse_area_nodes {
-                        self.handle_system_event(&SystemEvent::MouseWheel { node_id: *node, delta_x: *delta_x, delta_y: *delta_y });
-                        if let Some(consume) = self.get_property_by_name(*node, "consume_mouse_wheel") {
+                        self.handle_system_event(&SystemEvent::MouseWheel {
+                            node_id: *node,
+                            delta_x: *delta_x,
+                            delta_y: *delta_y,
+                        });
+                        if let Some(consume) =
+                            self.get_property_by_name(*node, "consume_mouse_wheel")
+                        {
                             self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed { break; }
+                            if self.current_event_consumed {
+                                break;
+                            }
                         }
                     }
                 }
@@ -968,43 +1202,179 @@ impl RmlEngine {
         // TextInput character processing for the focused node.
         // Always drain the char buffer — if nothing is focused the chars are
         // discarded so they don't accumulate and burst into the next focused field.
-        let focused_is_text_input = self.event_manager.get_focused_node()
+        let focused_is_text_input = self
+            .event_manager
+            .get_focused_node()
             .and_then(|id| self.get_node(id))
             .map(|n| n.node_type == ItemTypeEnum::TextInput)
             .unwrap_or(false)
-            && self.event_manager.get_focused_node()
+            && self
+                .event_manager
+                .get_focused_node()
                 .map(|id| self.is_node_enabled(id))
                 .unwrap_or(true);
         if !focused_is_text_input {
             while macroquad::prelude::get_char_pressed().is_some() {}
         }
         if let Some(focused_id) = self.event_manager.get_focused_node() {
-            if self.get_node(focused_id).map(|n| n.node_type == ItemTypeEnum::TextInput).unwrap_or(false) {
-                let node_str_id = self.get_node(focused_id).map(|n| n.id.clone()).unwrap_or_default();
+            if self
+                .get_node(focused_id)
+                .map(|n| n.node_type == ItemTypeEnum::TextInput)
+                .unwrap_or(false)
+            {
+                let node_str_id = self
+                    .get_node(focused_id)
+                    .map(|n| n.id.clone())
+                    .unwrap_or_default();
+
+                use macroquad::prelude::{get_char_pressed, is_key_down, is_key_pressed, get_time, KeyCode};
+                use macroquad::miniquad::window::{clipboard_get, clipboard_set};
+                let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+                let ctrl  = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+                let now = get_time();
+
+                let text_str = self.get_string_property_of_node(&node_str_id, "text", String::new());
+                let mut chars: Vec<char> = text_str.chars().collect();
+                let mut cur = (self.get_number_property_of_node(&node_str_id, "cursor_pos", 0.0) as usize).min(chars.len());
+                let mut anc = (self.get_number_property_of_node(&node_str_id, "selection_anchor", 0.0) as usize).min(chars.len());
+
+                let mut text_changed = false;
                 let mut submit = false;
-                // Collect chars this frame
-                while let Some(ch) = macroquad::prelude::get_char_pressed() {
+
+                // Drain char buffer — printable chars inserted at cursor
+                while let Some(ch) = get_char_pressed() {
                     if ch == '\r' || ch == '\n' {
                         submit = true;
-                    } else if ch == '\x08' {
-                        // Backspace handled below via KeyCode
-                    } else if !ch.is_control() {
-                        let mut text = self.get_string_property_of_node(&node_str_id, "text", String::new());
-                        text.push(ch);
-                        self.set_property_of_node(&node_str_id, "text", AbstractValue::String(text));
+                    } else if ch == '\x08' || ch.is_control() {
+                        // control chars handled via is_key_pressed below
+                    } else if !ctrl {
+                        if cur != anc {
+                            let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
+                            chars.drain(s..e);
+                            cur = s; anc = s;
+                        }
+                        chars.insert(cur, ch);
+                        cur += 1; anc = cur;
+                        text_changed = true;
                     }
                 }
-                // Backspace via key press
-                if macroquad::prelude::is_key_pressed(macroquad::prelude::KeyCode::Backspace) {
-                    let mut text = self.get_string_property_of_node(&node_str_id, "text", String::new());
-                    text.pop();
-                    self.set_property_of_node(&node_str_id, "text", AbstractValue::String(text));
+
+                // Backspace
+                if self.is_key_active(KeyCode::Backspace, now) {
+                    if cur != anc {
+                        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
+                        chars.drain(s..e);
+                        cur = s; anc = s;
+                    } else if cur > 0 {
+                        cur -= 1;
+                        chars.remove(cur);
+                        anc = cur;
+                    }
+                    text_changed = true;
                 }
+
+                // Delete
+                if self.is_key_active(KeyCode::Delete, now) {
+                    if cur != anc {
+                        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
+                        chars.drain(s..e);
+                        cur = s; anc = s;
+                    } else if cur < chars.len() {
+                        chars.remove(cur);
+                    }
+                    text_changed = true;
+                }
+
+                // Arrow left
+                if self.is_key_active(KeyCode::Left, now) {
+                    if shift {
+                        if cur > 0 { cur -= 1; }
+                    } else if cur != anc {
+                        cur = cur.min(anc); anc = cur;
+                    } else if cur > 0 {
+                        cur -= 1; anc = cur;
+                    }
+                }
+
+                // Arrow right
+                if self.is_key_active(KeyCode::Right, now) {
+                    if shift {
+                        if cur < chars.len() { cur += 1; }
+                    } else if cur != anc {
+                        cur = cur.max(anc); anc = cur;
+                    } else if cur < chars.len() {
+                        cur += 1; anc = cur;
+                    }
+                }
+
+                // Home / End
+                if self.is_key_active(KeyCode::Home, now) {
+                    cur = 0;
+                    if !shift { anc = 0; }
+                }
+                if self.is_key_active(KeyCode::End, now) {
+                    cur = chars.len();
+                    if !shift { anc = cur; }
+                }
+
+                // Ctrl shortcuts
+                if ctrl {
+                    if is_key_pressed(KeyCode::A) {
+                        anc = 0; cur = chars.len();
+                    }
+                    if is_key_pressed(KeyCode::C) || is_key_pressed(KeyCode::X) {
+                        if cur != anc {
+                            let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
+                            let selected: String = chars[s..e].iter().collect();
+                            // Store internally (reliable) and attempt OS clipboard (best-effort)
+                            self.clipboard = selected.clone();
+                            clipboard_set(&selected);
+                        }
+                        if is_key_pressed(KeyCode::X) && cur != anc {
+                            let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
+                            chars.drain(s..e);
+                            cur = s; anc = s;
+                            text_changed = true;
+                        }
+                    }
+                    if is_key_pressed(KeyCode::V) {
+                        // Prefer OS clipboard; fall back to internal (Wayland ownership model
+                        // breaks clipboard_get() after clipboard_set() within the same app)
+                        let paste = clipboard_get()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| self.clipboard.clone());
+                        if !paste.is_empty() {
+                            if cur != anc {
+                                let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
+                                chars.drain(s..e);
+                                cur = s; anc = s;
+                            }
+                            for ch in paste.chars().filter(|c| !c.is_control()) {
+                                chars.insert(cur, ch);
+                                cur += 1;
+                            }
+                            anc = cur;
+                            text_changed = true;
+                        }
+                    }
+                }
+
+                if text_changed {
+                    let new_text: String = chars.iter().collect();
+                    self.set_property_of_node(&node_str_id, "text", AbstractValue::String(new_text));
+                }
+                self.set_property_of_node(&node_str_id, "cursor_pos",       AbstractValue::Number(cur as f32));
+                self.set_property_of_node(&node_str_id, "selection_anchor", AbstractValue::Number(anc as f32));
+                self.set_property_of_node(&node_str_id, "has_selection",    AbstractValue::Bool(cur != anc));
+
                 if submit {
                     self.handle_system_event(&SystemEvent::Submit { node_id: focused_id });
-                    // Clear text after submit
-                    self.set_property_of_node(&node_str_id, "text", AbstractValue::String(String::new()));
+                    self.set_property_of_node(&node_str_id, "text",             AbstractValue::String(String::new()));
+                    self.set_property_of_node(&node_str_id, "cursor_pos",       AbstractValue::Number(0.0));
+                    self.set_property_of_node(&node_str_id, "selection_anchor", AbstractValue::Number(0.0));
+                    self.set_property_of_node(&node_str_id, "has_selection",    AbstractValue::Bool(false));
                 }
+
             }
         }
 
@@ -1019,7 +1389,9 @@ impl RmlEngine {
             }
             if let Some(consume) = self.get_property_by_name(node_id, "consume_mouse_leave") {
                 self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                if self.current_event_consumed { break; }
+                if self.current_event_consumed {
+                    break;
+                }
             }
         }
 
@@ -1031,13 +1403,30 @@ impl RmlEngine {
 
         // Process Timer tick callbacks
         let dt = macroquad::prelude::get_frame_time();
+        let now = macroquad::prelude::get_time();
         let tick_cbs: Vec<(NodeId, CallbackId)> = self.tick_callbacks.clone();
         for (node_id, cb_id) in tick_cbs {
             let running = self.get_property_by_name(node_id, "running")
                 .map(|p| p.get().to_bool().unwrap_or(true))
                 .unwrap_or(true);
-            if running {
-                if let Some(prop) = self.get_property_by_name_mut(node_id, "dt") {
+            if !running { continue; }
+
+            let interval = self.get_property_by_name(node_id, "interval")
+                .map(|p| p.get().to_number().unwrap_or(0.0))
+                .unwrap_or(0.0);
+
+            let should_fire = if interval <= 0.0 {
+                true
+            } else {
+                let last = self.timer_last_fired.get(&node_id).copied().unwrap_or(0.0);
+                now - last >= interval as f64
+            };
+
+            if should_fire {
+                if interval > 0.0 {
+                    self.timer_last_fired.insert(node_id, now);
+                }
+                if let Some(prop) = self.get_property_by_name_mut(node_id, "frame_time") {
                     prop.set(AbstractValue::Number(dt));
                 }
                 if let Some(cb) = self.callbacks.get(&cb_id).cloned() {
@@ -1049,15 +1438,15 @@ impl RmlEngine {
 
         events
     }
-    
+
     fn handle_system_event(&mut self, event: &SystemEvent) {
         let event_type = event.event_type();
         let mut callbacks_with_event = Vec::new();
-        
+
         match event {
             // node related events
             SystemEvent::MouseWheel { node_id, .. }
-            | SystemEvent::MouseMove { node_id, .. } 
+            | SystemEvent::MouseMove { node_id, .. }
             | SystemEvent::MouseDown { node_id, .. }
             | SystemEvent::MouseUp { node_id, .. }
             | SystemEvent::Click { node_id, .. }
@@ -1067,11 +1456,13 @@ impl RmlEngine {
             | SystemEvent::KeyUp { node_id, .. }
             | SystemEvent::KeyPressed { node_id, .. }
             | SystemEvent::Submit { node_id } => {
-                let handlers = self.event_manager.get_handlers_for_node(*node_id, &event_type);
+                let handlers = self
+                    .event_manager
+                    .get_handlers_for_node(*node_id, &event_type);
                 for handler in handlers {
                     callbacks_with_event.push((handler.callback_id, event.clone()));
                 }
-            },
+            }
             // globals events
             SystemEvent::WindowResize { .. }
             | SystemEvent::WindowFocus { .. }
@@ -1091,23 +1482,23 @@ impl RmlEngine {
                 callback(self);
                 // Clear immediately after callback execution
                 self.current_event = None;
-                
             }
         }
     }
-    
+
     fn get_mouse_area_nodes_under_mouse(&self) -> Vec<NodeId> {
         let mouse_pos = self.event_manager.get_mouse_position();
         self.get_mouse_area_nodes_at_position(mouse_pos.0, mouse_pos.1)
     }
-    
 
     fn get_mouse_area_nodes_at_position(&self, x: f32, y: f32) -> Vec<NodeId> {
         let mut nodes = Vec::new();
-        
+
         // Check MouseArea and TextInput nodes for mouse events
         for node in &self.arena.nodes {
-            if node.node_type == ItemTypeEnum::MouseArea || node.node_type == ItemTypeEnum::TextInput {
+            if node.node_type == ItemTypeEnum::MouseArea
+                || node.node_type == ItemTypeEnum::TextInput
+            {
                 if let Some(node_id) = self.arena.id_to_node_id.get(&node.id) {
                     if self.is_point_inside_node(*node_id, x, y) {
                         nodes.push(*node_id);
@@ -1117,14 +1508,14 @@ impl RmlEngine {
         }
 
         nodes.reverse(); // Reverse to ensure topmost nodes are checked first
-        // like the nodes are created in a top-down manner, the last created node is the topmost one
-        // and any node before a node in the list is below it visually 
+                         // like the nodes are created in a top-down manner, the last created node is the topmost one
+                         // and any node before a node in the list is below it visually
         nodes
     }
 
     fn get_mouse_area_nodes(&self) -> Vec<NodeId> {
         let mut nodes = Vec::new();
-        
+
         // Only check MouseArea nodes for mouse events
         for node in &self.arena.nodes {
             if node.node_type == ItemTypeEnum::MouseArea {
@@ -1135,22 +1526,25 @@ impl RmlEngine {
         }
 
         nodes.reverse(); // Reverse to ensure topmost nodes are checked first
-        // like the nodes are created in a top-down manner, the last created node is the topmost one
-        // and any node before a node in the list is below it visually 
+                         // like the nodes are created in a top-down manner, the last created node is the topmost one
+                         // and any node before a node in the list is below it visually
         nodes
     }
-    
+
     fn is_point_inside_node(&self, node_id: NodeId, x: f32, y: f32) -> bool {
         // Use pre-computed absolute geometry from draw phase
         if let Some(node) = self.arena.get_node(node_id) {
             let computed_abs_x = self.get_number_property_of_node(&node.id, "computed_x", 0.0);
             let computed_abs_y = self.get_number_property_of_node(&node.id, "computed_y", 0.0);
             let computed_width = self.get_number_property_of_node(&node.id, "computed_width", 0.0);
-            let computed_height = self.get_number_property_of_node(&node.id, "computed_height", 0.0);
-            
+            let computed_height =
+                self.get_number_property_of_node(&node.id, "computed_height", 0.0);
+
             // Now we can directly compare with mouse coordinates (both in window coordinates)
-            x >= computed_abs_x && x <= computed_abs_x + computed_width && 
-            y >= computed_abs_y && y <= computed_abs_y + computed_height
+            x >= computed_abs_x
+                && x <= computed_abs_x + computed_width
+                && y >= computed_abs_y
+                && y <= computed_abs_y + computed_height
         } else {
             false
         }
@@ -1179,7 +1573,9 @@ impl RmlEngine {
         if !node_font_name.is_empty() {
             self.fonts.get(node_font_name)
         } else {
-            self.default_font.as_deref().and_then(|name| self.fonts.get(name))
+            self.default_font
+                .as_deref()
+                .and_then(|name| self.fonts.get(name))
         }
     }
 
@@ -1190,7 +1586,6 @@ impl RmlEngine {
     pub fn get_texture(&self, name: &str) -> Option<&macroquad::texture::Texture2D> {
         self.textures.get(name)
     }
-
 }
 
 pub mod prelude {
@@ -1198,9 +1593,6 @@ pub mod prelude {
     pub use std::collections::HashMap;
 
     pub use super::{
-        RmlEngine,
-        Property,
-        AbstractValue,
         // get_value,
         // get_bool,
         // set_bool,
@@ -1211,19 +1603,22 @@ pub mod prelude {
         // get_color,
         // set_color,
         darker_color,
-        lighter_color,
-        invert_color,
-        emit,
-        EventType,
-        ItemTypeEnum,
         decompose_color_string,
+        emit,
         get_key_event,
-        SystemEvent,
-        NodeId,
-        RmlModelItem,
         // model methods are on RmlEngine: attach_model_fns, model_push, model_remove, model_get, model_iter
         get_mouse_event_pos,
         get_mouse_wheel_delta_x,
         get_mouse_wheel_delta_y,
+        invert_color,
+        lighter_color,
+        AbstractValue,
+        EventType,
+        ItemTypeEnum,
+        NodeId,
+        Property,
+        RmlEngine,
+        RmlModelItem,
+        SystemEvent,
     };
 }

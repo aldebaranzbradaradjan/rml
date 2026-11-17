@@ -1,45 +1,154 @@
 
 Rectangle {
     id: text_field_root
-    number width: 200
-    number height: 36
-    color color: {
+    width: 200
+    height: 36
+    color: {
         if $.text_field_root.enabled { WHITE }
         else { Color::from_rgba(242, 242, 242, 255) }
     }
-    number radius: 4
-    number border_width: { if $.text_field_root_input.focused { 2.0 } else { 1.0 } }
-    color border_color: {
+    radius: 5
+    border_width: { if $.text_field_root_input.focused { 2.0 } else { 1.0 } }
+    border_color: {
         if !$.text_field_root.enabled { Color::from_rgba(210, 210, 210, 255) }
         else if $.text_field_root_input.focused { Color::from_rgba(70, 130, 180, 255) }
         else { Color::from_rgba(120, 120, 120, 255) }
     }
+    clip: true
+
     string text: { $.text_field_root_input.text.clone() }
     string placeholder: ""
     number font_size: 16
+    number padding: 8
     color text_color: {
         if $.text_field_root.enabled { Color::from_rgba(30, 30, 30, 255) }
         else { Color::from_rgba(180, 180, 180, 255) }
     }
+    color placeholder_color: { Color::from_rgba(150, 150, 150, 255) }
     signal submit
     bool focused: { $.text_field_root_input.focused }
+
+    // Cursor blink state — toggled by the Timer below
+    bool cursor_blink: false
+
 
     fn focus() {
         $.text_field_root_input.focused = true;
         engine.set_focused_node("text_field_root_input");
+        let len = $.text_field_root_input.text.chars().count() as f32;
+        $.text_field_root_input.cursor_pos = len;
+        $.text_field_root_input.selection_anchor = len;
     }
 
+    // Pure functional input sink — no visuals of its own
     TextInput {
         id: text_field_root_input
-        anchors: fill
-        string text: { $.text_field_root.text }
-        string placeholder: { $.text_field_root.placeholder }
-        number font_size: { $.text_field_root.font_size }
-        color text_color: { $.text_field_root.text_color }
-        number padding: 8
+        text: { $.text_field_root.text }
+        placeholder: { $.text_field_root.placeholder }
+        font_size: { $.text_field_root.font_size }
+        font: ""
         on_submit: {
             $.text_field_root.text = $.text_field_root_input.text.clone();
             emit(engine, "text_field_root", "submit");
+        }
+    }
+
+    // Transparent measurement node: text prefix up to cursor_pos → implicit_width = cursor x
+    Text {
+        id: text_field_root_cursor_measure
+        color: Color::from_rgba(0, 0, 0, 0)
+        text: {
+            let pos = $.text_field_root_input.cursor_pos as usize;
+            $.text_field_root_input.text.chars().take(pos).collect::<String>()
+        }
+        font_size: { $.text_field_root.font_size }
+    }
+
+    // Transparent measurement node: text prefix up to selection_anchor → implicit_width = anchor x
+    Text {
+        id: text_field_root_anchor_measure
+        color: Color::from_rgba(0, 0, 0, 0)
+        text: {
+            let pos = $.text_field_root_input.selection_anchor as usize;
+            $.text_field_root_input.text.chars().take(pos).collect::<String>()
+        }
+        font_size: { $.text_field_root.font_size }
+    }
+
+    // Display text or placeholder
+    Text {
+        id: text_field_root_display
+        anchors: vertical_center
+        x: {
+            let cw = $.text_field_root_cursor_measure.implicit_width;
+            let visible_w = $.text_field_root.width - 2.0 * $.text_field_root.padding;
+            $.text_field_root.padding - (cw - visible_w).max(0.0)
+        }
+        bool show_placeholder: { $.text_field_root_input.text.is_empty() && !$.text_field_root_input.focused }
+        text: {
+            if ($.text_field_root_display.show_placeholder) {
+                $.text_field_root.placeholder
+            } else {
+                $.text_field_root_input.text
+            }
+        }
+        color: {
+            if ($.text_field_root_display.show_placeholder) {
+                $.text_field_root.placeholder_color
+            } else {
+                $.text_field_root.text_color
+            }
+        }
+        font_size: { $.text_field_root.font_size }
+    }
+
+    // Selection highlight (behind cursor)
+    Rectangle {
+        id: text_field_root_selection
+        anchors: vertical_center
+        color: Color::from_rgba(70, 130, 180, 80)
+        visible: { $.text_field_root_input.has_selection && $.text_field_root_input.focused }
+        x: {
+            let cw = $.text_field_root_cursor_measure.implicit_width;
+            let aw = $.text_field_root_anchor_measure.implicit_width;
+            let visible_w = $.text_field_root.width - 2.0 * $.text_field_root.padding;
+            let scroll = (cw - visible_w).max(0.0);
+            $.text_field_root.padding + (if cw < aw { cw } else { aw }) - scroll
+        }
+        width: {
+            let cw = $.text_field_root_cursor_measure.implicit_width;
+            let aw = $.text_field_root_anchor_measure.implicit_width;
+            (cw - aw).abs()
+        }
+        height: { $.text_field_root.height * 0.6 }
+    }
+
+    // Blinking cursor
+    Rectangle {
+        id: text_field_root_cursor
+        anchors: vertical_center
+        width: 2
+        height: { $.text_field_root.height * 0.5 }
+        x: {
+            let cw = $.text_field_root_cursor_measure.implicit_width;
+            let visible_w = $.text_field_root.width - 2.0 * $.text_field_root.padding;
+            let scroll = (cw - visible_w).max(0.0);
+            $.text_field_root.padding + cw - scroll
+        }
+        color: { $.text_field_root.text_color }
+        visible: { $.text_field_root_input.focused && $.text_field_root.cursor_blink }
+    }
+
+    // Timer: fires every 500 ms to toggle cursor blink
+    Timer {
+        id: text_field_root_blink
+        interval: 0.5
+        on_tick: {
+            if $.text_field_root_input.focused {
+                $.text_field_root.cursor_blink = !$.text_field_root.cursor_blink;
+            } else {
+                $.text_field_root.cursor_blink = false;
+            }
         }
     }
 

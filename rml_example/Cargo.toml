@@ -87,7 +87,7 @@ path = "src/7tasks/cells.rs"
 [dependencies]
 rml_core = { path = "../rml_core" }
 rml_macros = { path = "../rml_macros" }
-macroquad = { version = "0.4.14" }
+macroquad = { version = "0.4.16" }
 
 [dev-dependencies]
 trybuild = { version = "1", features = ["diff"] }

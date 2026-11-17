@@ -6,5 +6,5 @@ edition = "2021"
 [dependencies]
 quote = "1.0"
 proc-macro2 = "1.0"
-macroquad = { version = "0.4.14" }
+macroquad = { version = "0.4.16" }
 indexmap = "2.9.0"
