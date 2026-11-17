@@ -34,6 +34,7 @@ Rectangle {
         let len = $.text_field_root_input.text.chars().count() as f32;
         $.text_field_root_input.cursor_pos = len;
         $.text_field_root_input.selection_anchor = len;
+        $.text_field_root_input.has_selection = false;
     }
 
     // Pure functional input sink — no visuals of its own
@@ -71,9 +72,8 @@ Rectangle {
         font_size: { $.text_field_root.font_size }
     }
 
-    // Clipping area: text display, selection highlight, blinking cursor
-    // This sub-rectangle clips its children so text doesn't overflow the field.
-    // The ContextMenu lives outside this clip so it can extend beyond the field height.
+    // Clipping area: text display, selection highlight, blinking cursor.
+    // ContextMenu lives outside this clip so it can extend beyond the field.
     Rectangle {
         id: text_field_root_clip_area
         anchors: fill
@@ -107,7 +107,7 @@ Rectangle {
             font_size: { $.text_field_root.font_size }
         }
 
-        // Selection highlight (behind cursor)
+        // Selection highlight
         Rectangle {
             id: text_field_root_selection
             anchors: vertical_center
@@ -145,7 +145,6 @@ Rectangle {
         }
     }
 
-    // Timer: fires every 500 ms to toggle cursor blink
     Timer {
         id: text_field_root_blink
         interval: 0.5
@@ -161,18 +160,21 @@ Rectangle {
     MouseArea {
         id: text_field_root_focus_area
         anchors: fill
+
+        // Tracks whether the user is currently dragging to select
+        bool is_dragging: false
+
         on_mouse_down: {
-            // Set drag anchor on left press BEFORE any movement.
-            // Focus is NOT set here — the engine auto-unfocuses on the subsequent
-            // Click event, so focus must be (re-)set inside on_click instead.
-            use macroquad::prelude::{MouseButton, is_mouse_button_pressed, mouse_position};
+            // Left press only: set drag anchor before any movement.
+            // Focus is handled in on_click (fires after engine auto-unfocus).
+            use macroquad::prelude::{MouseButton, is_mouse_button_pressed};
             if is_mouse_button_pressed(MouseButton::Left) {
-                let (mx, _my) = mouse_position();
+                $.text_field_root_focus_area.is_dragging = true;
+                let (mx, _my) = engine.get_mouse_position();
                 let fx = $.text_field_root.computed_x;
-                let cw = $.text_field_root_cursor_measure.implicit_width;
-                let visible_w = $.text_field_root.width - 2.0 * $.text_field_root.padding;
-                let scroll = (cw - visible_w).max(0.0);
-                let offset_x = (mx - fx - $.text_field_root.padding) + scroll;
+                let scroll = ($.text_field_root_cursor_measure.implicit_width
+                    - ($.text_field_root.width - 2.0 * $.text_field_root.padding)).max(0.0);
+                let offset_x = mx - fx - $.text_field_root.padding + scroll;
                 let pos = engine.cursor_pos_from_x(
                     &$.text_field_root_input.text.clone(), "", $.text_field_root.font_size, offset_x,
                 ) as f32;
@@ -184,54 +186,19 @@ Rectangle {
                 }
             }
         }
-        on_click: {
-            // on_click fires AFTER the engine auto-unfocuses all TextInputs,
-            // so it is safe to re-focus here.
-            use macroquad::prelude::{MouseButton, is_mouse_button_released, mouse_position};
-            let (mx, _my) = mouse_position();
-            let is_right = is_mouse_button_released(MouseButton::Right);
-            let fx = $.text_field_root.computed_x;
-            let cw = $.text_field_root_cursor_measure.implicit_width;
-            let visible_w = $.text_field_root.width - 2.0 * $.text_field_root.padding;
-            let scroll = (cw - visible_w).max(0.0);
-            let offset_x = (mx - fx - $.text_field_root.padding) + scroll;
-            let pos = engine.cursor_pos_from_x(
-                &$.text_field_root_input.text.clone(), "", $.text_field_root.font_size, offset_x,
-            ) as f32;
-            // Always (re-)focus — works for both left and right click
-            $.text_field_root_input.focused = true;
-            engine.set_focused_node("text_field_root_input");
-            $.text_field_root.cursor_blink = true;
-            if is_right {
-                // Right-click: show context menu below the field
-                let fh = $.text_field_root.computed_height;
-                $.text_field_root_ctx_menu.visible = true;
-                $.text_field_root_ctx_menu.x = (mx - fx).max(0.0);
-                $.text_field_root_ctx_menu.y = fh;
-            } else {
-                // Left-click: position cursor; keep drag selection if has_selection is set
-                $.text_field_root_ctx_menu.visible = false;
-                $.text_field_root_input.cursor_pos = pos;
-                let shift = macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::LeftShift)
-                    || macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::RightShift);
-                if !shift && !$.text_field_root_input.has_selection {
-                    // Simple click with no active drag: reset anchor
-                    $.text_field_root_input.selection_anchor = pos;
-                } else if shift {
-                    $.text_field_root_input.has_selection = pos != $.text_field_root_input.selection_anchor;
-                }
-            }
+
+        on_mouse_up: {
+            $.text_field_root_focus_area.is_dragging = false;
         }
+
         on_mouse_move: {
-            // Drag selection: extend selection while left button held
-            use macroquad::prelude::{MouseButton, is_mouse_button_down, mouse_position};
-            if is_mouse_button_down(MouseButton::Left) {
-                let (mx, _my) = mouse_position();
+            // Extend drag selection while left button held
+            if $.text_field_root_focus_area.is_dragging {
+                let (mx, _my) = engine.get_mouse_position();
                 let fx = $.text_field_root.computed_x;
-                let cw = $.text_field_root_cursor_measure.implicit_width;
-                let visible_w = $.text_field_root.width - 2.0 * $.text_field_root.padding;
-                let scroll = (cw - visible_w).max(0.0);
-                let offset_x = (mx - fx - $.text_field_root.padding) + scroll;
+                let scroll = ($.text_field_root_cursor_measure.implicit_width
+                    - ($.text_field_root.width - 2.0 * $.text_field_root.padding)).max(0.0);
+                let offset_x = mx - fx - $.text_field_root.padding + scroll;
                 let pos = engine.cursor_pos_from_x(
                     &$.text_field_root_input.text.clone(), "", $.text_field_root.font_size, offset_x,
                 ) as f32;
@@ -239,10 +206,52 @@ Rectangle {
                 $.text_field_root_input.has_selection = pos != $.text_field_root_input.selection_anchor;
             }
         }
+
+        on_click: {
+            // on_click fires AFTER engine auto-unfocus — safe to re-focus here.
+            let (mx, _my) = engine.get_mouse_position();
+            // Detect right-click via current_event button field
+            let is_right = matches!(
+                engine.current_event,
+                Some(rml_core::SystemEvent::Click { button, .. }) if button == macroquad::prelude::MouseButton::Right
+            );
+            // Always re-focus
+            $.text_field_root_input.focused = true;
+            engine.set_focused_node("text_field_root_input");
+            $.text_field_root.cursor_blink = true;
+            if is_right {
+                // Show context menu below the field
+                let fx = $.text_field_root.computed_x;
+                let fh = $.text_field_root.computed_height;
+                $.text_field_root_ctx_menu.visible = true;
+                $.text_field_root_ctx_menu.x = (mx - fx).max(0.0);
+                $.text_field_root_ctx_menu.y = fh;
+            } else {
+                $.text_field_root_ctx_menu.visible = false;
+                // Position cursor at click location
+                let fx = $.text_field_root.computed_x;
+                let scroll = ($.text_field_root_cursor_measure.implicit_width
+                    - ($.text_field_root.width - 2.0 * $.text_field_root.padding)).max(0.0);
+                let offset_x = mx - fx - $.text_field_root.padding + scroll;
+                let pos = engine.cursor_pos_from_x(
+                    &$.text_field_root_input.text.clone(), "", $.text_field_root.font_size, offset_x,
+                ) as f32;
+                $.text_field_root_input.cursor_pos = pos;
+                let shift = macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::LeftShift)
+                    || macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::RightShift);
+                if shift {
+                    // Extend selection from existing anchor
+                    $.text_field_root_input.has_selection = pos != $.text_field_root_input.selection_anchor;
+                } else if !$.text_field_root_input.has_selection {
+                    // Simple click (no drag just completed): reset anchor to cursor
+                    $.text_field_root_input.selection_anchor = pos;
+                }
+                // If has_selection is true here it was set by on_mouse_move (drag) — keep it.
+            }
+        }
     }
 
-    // Context menu (Couper / Copier / Coller) — rendered OUTSIDE the clip area
-    // so it can extend below the field boundary
+    // Context menu — rendered outside clip area so it extends below the field
     ContextMenu {
         id: text_field_root_ctx_menu
     }
