@@ -2,6 +2,7 @@
 use rml_core::prelude::*;
 use rml_macros::rml;
 
+
 fn window_conf() -> Conf {
     Conf {
         window_title: "RML Example".to_owned(),

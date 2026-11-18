@@ -250,7 +250,7 @@ pub struct RmlEngine {
     clip_material: Option<macroquad::material::Material>,
     clip_render_targets: HashMap<String, (macroquad::prelude::RenderTarget, u32, u32)>,
 
-    clipboard: String,
+    pub clipboard: String,
     // key_repeat_state: (first_press_time, last_fire_time)
     key_repeat_state: HashMap<u32, (f64, f64)>,
 }
@@ -280,7 +280,7 @@ impl RmlEngine {
     }
 
     // Returns true on first press and then repeatedly after repeat_delay, every repeat_rate seconds.
-    fn is_key_active(&mut self, key: macroquad::prelude::KeyCode, now: f64) -> bool {
+    pub fn is_key_active(&mut self, key: macroquad::prelude::KeyCode, now: f64) -> bool {
         use macroquad::prelude::{is_key_pressed, is_key_down};
         const REPEAT_DELAY: f64 = 0.4;
         const REPEAT_RATE:  f64 = 0.04;
@@ -990,93 +990,15 @@ impl RmlEngine {
         }
     }
 
-    /// Given a text string and a logical X offset (pixels from text origin),
-    /// returns the character index closest to that position.
-    pub fn cursor_pos_from_x(&self, text: &str, font_name: &str, font_size: f32, offset_x: f32) -> usize {
-        use macroquad::prelude::{measure_text, screen_dpi_scale};
-        let dpi = screen_dpi_scale();
-        let atlas_size = (font_size * dpi).ceil() as u16;
-        let font = self.get_effective_font(font_name);
-        let mut accumulated = 0.0f32;
-        for (i, ch) in text.chars().enumerate() {
-            let w = measure_text(&ch.to_string(), font, atlas_size, 1.0).width;
-            if accumulated + w * 0.5 >= offset_x {
-                return i;
-            }
-            accumulated += w;
-        }
-        text.chars().count()
-    }
-
-    /// Copy the current selection of the focused TextInput to clipboard.
-    pub fn selection_copy(&mut self) {
-        use macroquad::miniquad::window::clipboard_set;
-        let Some(focused) = self.event_manager.get_focused_node() else { return };
-        let Some(node) = self.get_node(focused) else { return };
-        let id = node.id.clone();
-        let text = self.get_string_property_of_node(&id, "text", String::new());
-        let cur = self.get_number_property_of_node(&id, "cursor_pos", 0.0) as usize;
-        let anc = self.get_number_property_of_node(&id, "selection_anchor", 0.0) as usize;
-        if cur == anc { return; }
-        let chars: Vec<char> = text.chars().collect();
-        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-        let selected: String = chars[s..e.min(chars.len())].iter().collect();
-        self.clipboard = selected.clone();
-        clipboard_set(&selected);
-    }
-
-    /// Cut the current selection of the focused TextInput to clipboard.
-    pub fn selection_cut(&mut self) {
-        use macroquad::miniquad::window::clipboard_set;
-        let Some(focused) = self.event_manager.get_focused_node() else { return };
-        let Some(node) = self.get_node(focused) else { return };
-        let id = node.id.clone();
-        let text = self.get_string_property_of_node(&id, "text", String::new());
-        let cur = self.get_number_property_of_node(&id, "cursor_pos", 0.0) as usize;
-        let anc = self.get_number_property_of_node(&id, "selection_anchor", 0.0) as usize;
-        if cur == anc { return; }
-        let mut chars: Vec<char> = text.chars().collect();
-        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-        let selected: String = chars[s..e.min(chars.len())].iter().collect();
-        self.clipboard = selected.clone();
-        clipboard_set(&selected);
-        chars.drain(s..e.min(chars.len()));
-        let new_text: String = chars.iter().collect();
-        self.set_property_of_node(&id, "text", AbstractValue::String(new_text));
-        self.set_property_of_node(&id, "cursor_pos", AbstractValue::Number(s as f32));
-        self.set_property_of_node(&id, "selection_anchor", AbstractValue::Number(s as f32));
-        self.set_property_of_node(&id, "has_selection", AbstractValue::Bool(false));
-    }
-
-    /// Paste from clipboard into the focused TextInput at cursor position.
-    pub fn selection_paste(&mut self) {
-        use macroquad::miniquad::window::clipboard_get;
-        let Some(focused) = self.event_manager.get_focused_node() else { return };
-        let Some(node) = self.get_node(focused) else { return };
-        let id = node.id.clone();
-        let text = self.get_string_property_of_node(&id, "text", String::new());
-        let cur = self.get_number_property_of_node(&id, "cursor_pos", 0.0) as usize;
-        let anc = self.get_number_property_of_node(&id, "selection_anchor", 0.0) as usize;
-        let paste = clipboard_get()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| self.clipboard.clone());
-        if paste.is_empty() { return; }
-        let mut chars: Vec<char> = text.chars().collect();
-        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-        if s != e { chars.drain(s..e.min(chars.len())); }
-        let insert_pos = s.min(chars.len());
-        for (i, ch) in paste.chars().enumerate() {
-            chars.insert(insert_pos + i, ch);
-        }
-        let new_cur = insert_pos + paste.chars().count();
-        let new_text: String = chars.iter().collect();
-        self.set_property_of_node(&id, "text", AbstractValue::String(new_text));
-        self.set_property_of_node(&id, "cursor_pos", AbstractValue::Number(new_cur as f32));
-        self.set_property_of_node(&id, "selection_anchor", AbstractValue::Number(new_cur as f32));
-        self.set_property_of_node(&id, "has_selection", AbstractValue::Bool(false));
-    }
-
     pub fn set_focused_node(&mut self, node_id_str: &str) {
+        // Unfocus all other TextInputs so at most one is focused at a time
+        let others: Vec<String> = self.arena.nodes.iter()
+            .filter(|n| n.node_type == ItemTypeEnum::TextInput && n.id != node_id_str)
+            .map(|n| n.id.clone())
+            .collect();
+        for id in others {
+            self.set_property_of_node(&id, "focused", AbstractValue::Bool(false));
+        }
         let node_id = self.get_node_id(node_id_str);
         self.event_manager.set_focused_node(node_id);
     }
@@ -1159,8 +1081,14 @@ impl RmlEngine {
                     y,
                     button,
                 } => {
-                    // Unfocus all TextInputs before firing click handlers; a component's
-                    // MouseArea is responsible for re-focusing its own TextInput.
+                    // Unfocus all TextInputs before firing click handlers.
+                    // Exception: if a MouseArea is currently dragging (user released mouse
+                    // outside the field), keep the focused TextInput focused so the selection
+                    // is preserved. set_focused_node() will unfocus it if a new field is focused.
+                    let any_dragging = self.arena.nodes.iter()
+                        .filter(|n| n.node_type == ItemTypeEnum::MouseArea)
+                        .any(|n| self.get_bool_property_of_node(&n.id, "is_dragging", false));
+
                     let all_text_input_ids: Vec<String> = self
                         .arena
                         .nodes
@@ -1168,25 +1096,52 @@ impl RmlEngine {
                         .filter(|n| n.node_type == ItemTypeEnum::TextInput)
                         .map(|n| n.id.clone())
                         .collect();
-                    for str_id in all_text_input_ids {
-                        self.set_property_of_node(&str_id, "focused", AbstractValue::Bool(false));
-                    }
-                    self.event_manager.set_focused_node(None);
 
-                    for node in &hovered_nodes {
-                        self.handle_system_event(&SystemEvent::Click {
-                            node_id: *node,
-                            x: *x,
-                            y: *y,
-                            button: *button,
-                        });
-                        if let Some(consume) =
-                            self.get_property_by_name(*node, "consume_mouse_click")
-                        {
-                            self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed {
-                                break;
+                    let focused_str_id = focused_node
+                        .and_then(|id| self.get_node(id))
+                        .map(|n| n.id.clone());
+
+                    for str_id in &all_text_input_ids {
+                        let is_focused = focused_str_id.as_ref().map(|id| id == str_id).unwrap_or(false);
+                        if is_focused && any_dragging {
+                            continue; // preserve focus during drag release outside
+                        }
+                        self.set_property_of_node(str_id, "focused", AbstractValue::Bool(false));
+                    }
+                    if !any_dragging {
+                        self.event_manager.set_focused_node(None);
+                    }
+
+                    // If any MouseArea was dragging, this is a drag-release, not a real click.
+                    // Don't fire on_click on other nodes to prevent accidental button activations.
+                    if !any_dragging {
+                        for node in &hovered_nodes {
+                            self.handle_system_event(&SystemEvent::Click {
+                                node_id: *node,
+                                x: *x,
+                                y: *y,
+                                button: *button,
+                            });
+                            if let Some(consume) =
+                                self.get_property_by_name(*node, "consume_mouse_click")
+                            {
+                                self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
+                                if self.current_event_consumed {
+                                    break;
+                                }
                             }
+                        }
+                    }
+
+                    // After all click handlers: clear is_dragging on all MouseAreas so that
+                    // the drag-preserve-focus logic above doesn't persist indefinitely.
+                    let mouse_area_ids: Vec<String> = self.arena.nodes.iter()
+                        .filter(|n| n.node_type == ItemTypeEnum::MouseArea)
+                        .map(|n| n.id.clone())
+                        .collect();
+                    for str_id in mouse_area_ids {
+                        if self.get_bool_property_of_node(&str_id, "is_dragging", false) {
+                            self.set_property_of_node(&str_id, "is_dragging", AbstractValue::Bool(false));
                         }
                     }
                 }
@@ -1308,159 +1263,27 @@ impl RmlEngine {
                 .map(|n| n.node_type == ItemTypeEnum::TextInput)
                 .unwrap_or(false)
             {
-                let node_str_id = self
-                    .get_node(focused_id)
-                    .map(|n| n.id.clone())
-                    .unwrap_or_default();
+                use macroquad::prelude::{get_char_pressed, is_key_down, KeyCode};
+                let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
 
-                use macroquad::prelude::{get_char_pressed, is_key_down, is_key_pressed, get_time, KeyCode};
-                use macroquad::miniquad::window::{clipboard_get, clipboard_set};
-                let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
-                let ctrl  = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
-                let now = get_time();
-
-                let text_str = self.get_string_property_of_node(&node_str_id, "text", String::new());
-                let mut chars: Vec<char> = text_str.chars().collect();
-                let mut cur = (self.get_number_property_of_node(&node_str_id, "cursor_pos", 0.0) as usize).min(chars.len());
-                let mut anc = (self.get_number_property_of_node(&node_str_id, "selection_anchor", 0.0) as usize).min(chars.len());
-
-                let mut text_changed = false;
-                let mut submit = false;
-
-                // Drain char buffer — printable chars inserted at cursor
+                // Drain char buffer: fire CharInput for printable chars, Submit for Enter.
+                // All text/cursor/selection management is handled by the component via
+                // on_char_input and on_key_down callbacks.
+                let mut chars_to_fire: Vec<(bool, char)> = Vec::new(); // (is_submit, ch)
                 while let Some(ch) = get_char_pressed() {
                     if ch == '\r' || ch == '\n' {
-                        submit = true;
-                    } else if ch == '\x08' || ch.is_control() {
-                        // control chars handled via is_key_pressed below
-                    } else if !ctrl {
-                        if cur != anc {
-                            let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                            chars.drain(s..e);
-                            cur = s; anc = s;
-                        }
-                        chars.insert(cur, ch);
-                        cur += 1; anc = cur;
-                        text_changed = true;
+                        chars_to_fire.push((true, ch));
+                    } else if !ch.is_control() && !ctrl {
+                        chars_to_fire.push((false, ch));
                     }
                 }
-
-                // Backspace
-                if self.is_key_active(KeyCode::Backspace, now) {
-                    if cur != anc {
-                        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                        chars.drain(s..e);
-                        cur = s; anc = s;
-                    } else if cur > 0 {
-                        cur -= 1;
-                        chars.remove(cur);
-                        anc = cur;
-                    }
-                    text_changed = true;
-                }
-
-                // Delete
-                if self.is_key_active(KeyCode::Delete, now) {
-                    if cur != anc {
-                        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                        chars.drain(s..e);
-                        cur = s; anc = s;
-                    } else if cur < chars.len() {
-                        chars.remove(cur);
-                    }
-                    text_changed = true;
-                }
-
-                // Arrow left
-                if self.is_key_active(KeyCode::Left, now) {
-                    if shift {
-                        if cur > 0 { cur -= 1; }
-                    } else if cur != anc {
-                        cur = cur.min(anc); anc = cur;
-                    } else if cur > 0 {
-                        cur -= 1; anc = cur;
+                for (is_submit, ch) in chars_to_fire {
+                    if is_submit {
+                        self.handle_system_event(&SystemEvent::Submit { node_id: focused_id });
+                    } else {
+                        self.handle_system_event(&SystemEvent::CharInput { node_id: focused_id, ch });
                     }
                 }
-
-                // Arrow right
-                if self.is_key_active(KeyCode::Right, now) {
-                    if shift {
-                        if cur < chars.len() { cur += 1; }
-                    } else if cur != anc {
-                        cur = cur.max(anc); anc = cur;
-                    } else if cur < chars.len() {
-                        cur += 1; anc = cur;
-                    }
-                }
-
-                // Home / End
-                if self.is_key_active(KeyCode::Home, now) {
-                    cur = 0;
-                    if !shift { anc = 0; }
-                }
-                if self.is_key_active(KeyCode::End, now) {
-                    cur = chars.len();
-                    if !shift { anc = cur; }
-                }
-
-                // Ctrl shortcuts
-                if ctrl {
-                    if is_key_pressed(KeyCode::A) {
-                        anc = 0; cur = chars.len();
-                    }
-                    if is_key_pressed(KeyCode::C) || is_key_pressed(KeyCode::X) {
-                        if cur != anc {
-                            let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                            let selected: String = chars[s..e].iter().collect();
-                            // Store internally (reliable) and attempt OS clipboard (best-effort)
-                            self.clipboard = selected.clone();
-                            clipboard_set(&selected);
-                        }
-                        if is_key_pressed(KeyCode::X) && cur != anc {
-                            let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                            chars.drain(s..e);
-                            cur = s; anc = s;
-                            text_changed = true;
-                        }
-                    }
-                    if is_key_pressed(KeyCode::V) {
-                        // Prefer OS clipboard; fall back to internal (Wayland ownership model
-                        // breaks clipboard_get() after clipboard_set() within the same app)
-                        let paste = clipboard_get()
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| self.clipboard.clone());
-                        if !paste.is_empty() {
-                            if cur != anc {
-                                let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                                chars.drain(s..e);
-                                cur = s; anc = s;
-                            }
-                            for ch in paste.chars().filter(|c| !c.is_control()) {
-                                chars.insert(cur, ch);
-                                cur += 1;
-                            }
-                            anc = cur;
-                            text_changed = true;
-                        }
-                    }
-                }
-
-                if text_changed {
-                    let new_text: String = chars.iter().collect();
-                    self.set_property_of_node(&node_str_id, "text", AbstractValue::String(new_text));
-                }
-                self.set_property_of_node(&node_str_id, "cursor_pos",       AbstractValue::Number(cur as f32));
-                self.set_property_of_node(&node_str_id, "selection_anchor", AbstractValue::Number(anc as f32));
-                self.set_property_of_node(&node_str_id, "has_selection",    AbstractValue::Bool(cur != anc));
-
-                if submit {
-                    self.handle_system_event(&SystemEvent::Submit { node_id: focused_id });
-                    self.set_property_of_node(&node_str_id, "text",             AbstractValue::String(String::new()));
-                    self.set_property_of_node(&node_str_id, "cursor_pos",       AbstractValue::Number(0.0));
-                    self.set_property_of_node(&node_str_id, "selection_anchor", AbstractValue::Number(0.0));
-                    self.set_property_of_node(&node_str_id, "has_selection",    AbstractValue::Bool(false));
-                }
-
             }
         }
 
@@ -1541,7 +1364,8 @@ impl RmlEngine {
             | SystemEvent::KeyDown { node_id, .. }
             | SystemEvent::KeyUp { node_id, .. }
             | SystemEvent::KeyPressed { node_id, .. }
-            | SystemEvent::Submit { node_id } => {
+            | SystemEvent::Submit { node_id }
+            | SystemEvent::CharInput { node_id, .. } => {
                 let handlers = self
                     .event_manager
                     .get_handlers_for_node(*node_id, &event_type);

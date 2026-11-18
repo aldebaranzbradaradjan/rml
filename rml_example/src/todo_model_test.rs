@@ -26,6 +26,7 @@ struct TodoItem {
 async fn main() {
     // Build the UI — the Repeater is just a view, it has no model yet.
     let mut engine = rml!(
+
         import "components"
 
         Node {
@@ -183,6 +184,21 @@ async fn main() {
                     on_submit :{ emit(engine, "edit_popup", "confirm"); }
                 }
             }
+
+            Rectangle {
+                id: test_move
+                width: 50
+                height: 50
+                color: RED
+
+                Timer {
+                    interval: 0.5
+                    on_tick: {
+                        $.parent.x += 1.0; //$.this.frame_time;
+                    }
+                }
+            }
+
         }
     );
 

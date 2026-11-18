@@ -33,7 +33,6 @@ Rectangle {
             on_mouse_enter: { $.ctx_menu_root_cut.color = Color::from_rgba(70, 130, 180, 30); }
             on_mouse_leave: { $.ctx_menu_root_cut.color = Color::from_rgba(0, 0, 0, 0); }
             on_click: {
-                engine.selection_cut();
                 $.ctx_menu_root.visible = false;
                 emit(engine, "ctx_menu_root", "cut");
             }
@@ -61,7 +60,6 @@ Rectangle {
             on_mouse_enter: { $.ctx_menu_root_copy.color = Color::from_rgba(70, 130, 180, 30); }
             on_mouse_leave: { $.ctx_menu_root_copy.color = Color::from_rgba(0, 0, 0, 0); }
             on_click: {
-                engine.selection_copy();
                 $.ctx_menu_root.visible = false;
                 emit(engine, "ctx_menu_root", "copy");
             }
@@ -89,7 +87,6 @@ Rectangle {
             on_mouse_enter: { $.ctx_menu_root_paste.color = Color::from_rgba(70, 130, 180, 30); }
             on_mouse_leave: { $.ctx_menu_root_paste.color = Color::from_rgba(0, 0, 0, 0); }
             on_click: {
-                engine.selection_paste();
                 $.ctx_menu_root.visible = false;
                 emit(engine, "ctx_menu_root", "paste");
             }

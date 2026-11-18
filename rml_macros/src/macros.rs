@@ -1194,6 +1194,7 @@ impl RmlNode {
                             "window_focus" => quote! { EventType::WindowFocus },
                             "window_lost_focus" => quote! { EventType::WindowLostFocus },
                             "submit" => quote! { EventType::Submit },
+                            "char_input" => quote! { EventType::CharInput },
                             _ => return quote! {}, // Unknown event type
                         };
                         

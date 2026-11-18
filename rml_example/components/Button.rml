@@ -1,16 +1,10 @@
 
 Rectangle {
     id: root_btn_template
-    number width: 160
-    number height: 40
-    string text: ""
-    color base_color: { Color::new(0.3, 0.8, 0.6, 1.0) }
-    bool hovered: false
-    bool pushed: false
-    string font: ""
-    number radius: 10
-
-    color color: {
+    width: 160
+    height: 40
+    radius: 10
+    color: {
         if !$.root_btn_template.enabled {
             Color::from_rgba(180, 180, 180, 255)
         } else if $.root_btn_template.pushed { darker_color($.root_btn_template.base_color, 0.1) }
@@ -18,18 +12,24 @@ Rectangle {
         else { $.root_btn_template.base_color }
     }
 
+    string text: ""
+    color base_color: { Color::new(0.3, 0.8, 0.6, 1.0) }
+    bool hovered: false
+    bool pushed: false
+    string font: ""
+
     signal click
 
     Text {
         anchors: center
         max_width: { $.root_btn_template.width }
-        string text: { $.root_btn_template.text }
-        string font: { $.root_btn_template.font }
-        color color: {
+        text: { $.root_btn_template.text }
+        font: { $.root_btn_template.font }
+        color: {
             if $.root_btn_template.enabled { WHITE }
             else { Color::from_rgba(120, 120, 120, 255) }
         }
-        number font_size: 16
+        font_size: 16
     }
 
     MouseArea {
