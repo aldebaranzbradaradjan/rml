@@ -11,6 +11,7 @@ fn window_conf() -> Conf {
             linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
             ..Default::default()
         },
+        high_dpi: true,
         ..Default::default()
     }
 }
@@ -33,6 +34,13 @@ async fn main() {
             id: root
             anchors: fill
             color: rgba(245, 245, 245, 255)
+
+            Palette {
+                id: palette
+                on_ready: {
+                    $.palette.preset_warm();
+                }
+            }
 
             Text {
                 id: title
@@ -96,22 +104,13 @@ async fn main() {
                         spacing: 8
                         height: 30
 
-                        Button {
-                            id: todo_check_bg
-                            width: 30
-                            height: 30
-                            color: { if $.todos.model.done { Color::from_rgba(70, 180, 70, 255) } else { WHITE } }
-                            on_click: {
-                                $.todos.model.done = !$.todos.model.done;
-                            }
-
-                            Rectangle {
-                                anchors: center
-                                width: 10
-                                height: 10
-                                radius: { $.this.height * 0.5 }
-                                color: WHITE
-                            }
+                        CheckBox {
+                            id: todo_check
+                            size: 24
+                            checked: { $.todos.model.done }
+                            //check_color: { Color::from_rgba(70, 180, 70, 255) }
+                            //font: "liberation"
+                            on_change: { $.todos.model.done = !$.todos.model.done; }
                         }
 
                         Text {
@@ -130,7 +129,7 @@ async fn main() {
                             id: todo_edit_bg
                             width: 24
                             height: 24
-                            color: rgba(70, 130, 180, 255)
+                            //color: rgba(70, 130, 180, 255)
                             text: "E"
                             on_click: {
                                 $.edit_popup.editing_key = $.todo_row.index;

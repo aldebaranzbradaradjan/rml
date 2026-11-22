@@ -8,6 +8,7 @@ fn window_conf() -> Conf {
         window_title: "RML Example".to_owned(),
         window_width: 500,
         window_height: 500,
+        high_dpi: true,
         ..Default::default()
     }
 }

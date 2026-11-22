@@ -72,6 +72,21 @@ fn try_dollar(
     let dollar_span = t[i].span();
     is_punct(t.get(i + 1)?, '.')?;
     let raw_node = as_ident(t.get(i + 2)?)?;
+
+    // --- palette helpers: $.palette_color("name", fallback) / $.palette_number(...) / $.palette_string(...) ---
+    // These 4-token patterns ($  .  fn_name  (args)) bypass the normal $.node.prop flow.
+    if matches!(raw_node.as_str(), "palette_color" | "palette_number" | "palette_string") {
+        if let Some(TokenTree::Group(args)) = t.get(i + 3) {
+            if args.delimiter() == Delimiter::Parenthesis {
+                let fn_name_ident = proc_macro2::Ident::new(&raw_node, dollar_span);
+                let args_ts = args.stream();
+                let transformed_args = transform_dollar_tokens(args_ts, this_id, parent_id, pm, nh);
+                let ts = quote! { engine.#fn_name_ident(#transformed_args) };
+                return Some((ts, 4));
+            }
+        }
+    }
+
     let node_id = match raw_node.as_str() {
         "this" => this_id.to_string(),
         "parent" => parent_id.to_string(),
@@ -862,6 +877,32 @@ pub fn find_related_property_for_binding(
 
     for line in block_string.lines() {
         let line = line.trim();
+
+        // Palette helpers are scanned unconditionally — a line can contain both
+        // get_xxx_property_of_node(...) and palette_color(...), and the else-if
+        // chain would have silently dropped the palette dependencies.
+        if line.contains("palette_color(")
+            || line.contains("palette_number(")
+            || line.contains("palette_string(")
+        {
+            for fn_sig in &["palette_color(", "palette_number(", "palette_string("] {
+                let mut offset = 0;
+                while let Some(pos) = line[offset..].find(fn_sig) {
+                    let after_paren = offset + pos + fn_sig.len();
+                    let rest = &line[after_paren..];
+                    if let Some(q1) = rest.find('"') {
+                        let content = &rest[q1 + 1..];
+                        if let Some(q2) = content.find('"') {
+                            let prop_name = &content[..q2];
+                            if !prop_name.is_empty() {
+                                related_properties.push(("palette".to_string(), prop_name.to_string()));
+                            }
+                        }
+                    }
+                    offset = after_paren;
+                }
+            }
+        }
 
         if line.contains("get_value!")
             || line.contains("get_number!")

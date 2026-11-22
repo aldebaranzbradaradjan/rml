@@ -11,6 +11,7 @@ fn window_conf() -> Conf {
         window_title: "RML MouseArea Test".to_owned(),
         window_width: 800,
         window_height: 600,
+        high_dpi: true,
         ..Default::default()
     }
 }

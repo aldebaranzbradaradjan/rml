@@ -1,0 +1,91 @@
+Node {
+    id: palette
+
+    // Accent
+    color accent:          rgba(74,  144, 217, 255)
+    color accent_hover:    rgba(106, 171, 235, 255)
+    color accent_pressed:  rgba(46,  114, 181, 255)
+
+    // Status
+    color danger:          rgba(217,  68,  68, 255)
+    color success:         rgba( 61, 173, 104, 255)
+
+    // Surfaces
+    color surface:         rgba(255, 255, 255, 255)
+    color surface_hover:   rgba(244, 245, 249, 255)
+    color background:      rgba(239, 241, 245, 255)
+
+    // Borders
+    color border:          rgba(209, 211, 220, 255)
+    color border_active:   rgba( 74, 144, 217, 255)
+
+    // Text
+    color text:            rgba( 28,  28,  34, 255)
+    color text_muted:      rgba(128, 128, 144, 255)
+    color text_disabled:   rgba(184, 184, 196, 255)
+
+    // Overlay (popup backdrop)
+    color overlay:         rgba(  0,   0,   0,  90)
+
+    // Typography
+    number font_size_xs:   12
+    number font_size_sm:   14
+    number font_size_md:   16
+    number font_size_lg:   20
+    number font_size_xl:   28
+    string font:           ""
+
+    // Shape
+    number radius_sm:      4
+    number radius_md:      8
+
+    fn preset_dracula() {
+        $.palette.accent         = Color::from_rgba(189, 147, 249, 255);
+        $.palette.accent_hover   = Color::from_rgba(207, 171, 253, 255);
+        $.palette.accent_pressed = Color::from_rgba(162, 118, 220, 255);
+        $.palette.border_active  = Color::from_rgba(189, 147, 249, 255);
+        $.palette.danger         = Color::from_rgba(255,  85,  85, 255);
+        $.palette.success        = Color::from_rgba( 80, 250, 123, 255);
+        $.palette.surface        = Color::from_rgba( 68,  71,  90, 255);
+        $.palette.surface_hover  = Color::from_rgba( 88,  92, 116, 255);
+        $.palette.background     = Color::from_rgba( 40,  42,  54, 255);
+        $.palette.border         = Color::from_rgba(110, 125, 175, 255);
+        $.palette.text           = Color::from_rgba(248, 248, 242, 255);
+        $.palette.text_muted     = Color::from_rgba(160, 170, 210, 255);
+        $.palette.text_disabled  = Color::from_rgba(100, 105, 135, 255);
+        $.palette.overlay        = Color::from_rgba(  0,   0,   0, 180);
+    }
+
+    fn preset_alucard() {
+        $.palette.accent         = Color::from_rgba(100,  74, 201, 255);
+        $.palette.accent_hover   = Color::from_rgba(129,  92, 214, 255);
+        $.palette.accent_pressed = Color::from_rgba( 76,  55, 160, 255);
+        $.palette.border_active  = Color::from_rgba(129,  92, 214, 255);
+        $.palette.danger         = Color::from_rgba(203,  58,  42, 255);
+        $.palette.success        = Color::from_rgba( 20, 113,  10, 255);
+        $.palette.surface        = Color::from_rgba(239, 237, 220, 255);
+        $.palette.surface_hover  = Color::from_rgba(222, 220, 207, 255);
+        $.palette.background     = Color::from_rgba(255, 251, 235, 255);
+        $.palette.border         = Color::from_rgba(206, 204, 192, 255);
+        $.palette.text           = Color::from_rgba( 31,  31,  31, 255);
+        $.palette.text_muted     = Color::from_rgba(108, 102,  75, 255);
+        $.palette.text_disabled  = Color::from_rgba(188, 186, 179, 255);
+        $.palette.overlay        = Color::from_rgba( 31,  31,  31, 150);
+    }
+
+    fn preset_warm() {
+        $.palette.accent         = Color::from_rgba(192, 105,  58, 255);
+        $.palette.accent_hover   = Color::from_rgba(212, 133,  90, 255);
+        $.palette.accent_pressed = Color::from_rgba(160,  77,  34, 255);
+        $.palette.border_active  = Color::from_rgba(192, 105,  58, 255);
+        $.palette.danger         = Color::from_rgba(190,  60,  60, 255);
+        $.palette.surface        = Color::from_rgba(255, 253, 248, 255);
+        $.palette.surface_hover  = Color::from_rgba(248, 244, 237, 255);
+        $.palette.background     = Color::from_rgba(239, 234, 224, 255);
+        $.palette.border         = Color::from_rgba(210, 200, 182, 255);
+        $.palette.text           = Color::from_rgba( 42,  36,  28, 255);
+        $.palette.text_muted     = Color::from_rgba(125, 115,  98, 255);
+        $.palette.text_disabled  = Color::from_rgba(178, 168, 150, 255);
+        $.palette.overlay        = Color::from_rgba(  0,   0,   0,  80);
+    }
+}

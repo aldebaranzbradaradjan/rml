@@ -636,6 +636,7 @@ fn node_type_specific_props(node_type_str: &str) -> Vec<(&'static str, AbstractV
             ("font_size",        AbstractValue::Number(16.0)),
             ("implicit_width",   AbstractValue::Number(0.0)),
             ("implicit_height",  AbstractValue::Number(0.0)),
+            ("rendering",        AbstractValue::String("super".to_string())),
         ],
         "TextInput" => vec![
             ("text",             AbstractValue::String(String::new())),
@@ -1009,7 +1010,9 @@ impl RmlNode {
                         if let Some(err) = check_block_syntax(&block_ts, &ctx) {
                             return Some(err);
                         }
-                        Some(quote! { { #block_ts } })
+                        // Rebind engine as &mut so component function calls work at top-level.
+                        // At this point engine is owned (RmlEngine), but fns expect &mut RmlEngine.
+                        Some(quote! { { #[allow(unused_variables)] let engine: &mut RmlEngine = &mut engine; #block_ts } })
                     }
                     _ => None,
                 }
@@ -1040,7 +1043,13 @@ impl RmlNode {
             let repeater_delete_fn = format_ident!("{}_delete_item", id);
             let tmpl_root = repeater_template_root_id.as_str();
             quote! {
-                engine.model_attach(#model_name, #tmpl_root, #repeater_create_fn, #repeater_delete_fn);
+                // If the Repeater has an explicit `model_name` prop set at init time, use it.
+                // This lets a component forward a caller-supplied model name via a reactive binding.
+                {
+                    let _mn = engine.get_string_property_of_node(#id, "model_name", #model_name.to_string());
+                    let _mn = if _mn.is_empty() { #model_name.to_string() } else { _mn };
+                    engine.model_attach(&_mn, #tmpl_root, #repeater_create_fn, #repeater_delete_fn);
+                }
                 {
                     let _r_count = engine.get_number_property_of_node(#id, "item_count", 0.0) as u32;
                     for _r_i in 0 .. _r_count {

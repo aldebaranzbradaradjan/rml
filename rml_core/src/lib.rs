@@ -832,6 +832,20 @@ impl RmlEngine {
         self.get_property_of_node(node_name, property_name, default_value, |v| v.to_color())
     }
 
+    // Palette shortcuts — read from the "palette" node with an explicit fallback.
+    // Safe to call whether or not Palette { id: palette } is declared.
+    pub fn palette_color(&self, name: &str, fallback: Color) -> Color {
+        self.get_color_property_of_node("palette", name, fallback)
+    }
+
+    pub fn palette_number(&self, name: &str, fallback: f32) -> f32 {
+        self.get_number_property_of_node("palette", name, fallback)
+    }
+
+    pub fn palette_string(&self, name: &str, fallback: String) -> String {
+        self.get_string_property_of_node("palette", name, fallback)
+    }
+
     pub fn set_property_of_node(
         &mut self,
         node_name: &str,
@@ -1466,6 +1480,17 @@ impl RmlEngine {
 
     pub fn add_font(&mut self, name: String, font: macroquad::text::Font) {
         self.fonts.insert(name, font);
+    }
+
+    pub fn add_font_nearest(&mut self, name: String, mut font: macroquad::text::Font) {
+        font.set_filter(macroquad::miniquad::FilterMode::Nearest);
+        self.fonts.insert(name, font);
+    }
+
+    pub fn set_fonts_filter_nearest(&mut self) {
+        for font in self.fonts.values_mut() {
+            font.set_filter(macroquad::miniquad::FilterMode::Nearest);
+        }
     }
 
     /// Set the global fallback font used when a node has no explicit `font` property.

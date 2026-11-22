@@ -3,8 +3,13 @@
 use macroquad::prelude::*;
 
 use rml_core::prelude::*;
-use rml_macros::rml;
+use rml_macros::{rml, RmlModelItem};
 use std::collections::HashMap;
+
+#[derive(RmlModelItem, Clone)]
+struct ComboItem {
+    label: String,
+}
 
 fn window_conf() -> Conf {
     Conf {
@@ -60,8 +65,9 @@ async fn main() {
             }
 
             // Third button at bottom
-            UI::ButtonRed {
+            UI::Button {
                 id: third_button
+                base_color: rgba(220, 60, 60, 255)
                 anchors: bottom | left
                 margins: 20
                 text: { "Click Me" }
@@ -71,16 +77,24 @@ async fn main() {
                     println!("Third button clicked!");
                     $.info_card.content = "Third button clicked! (with unique ID) - see console output for more info about the event".to_string();
                     $.this.count += 1.;
-                    update();
+                    $.third_button.text = if $.third_button.count == 0.0 {
+                        "Click Me".to_string()
+                    } else {
+                        format!("Clicked : {}", $.third_button.count)
+                    };
                 }
+            }
 
-                fn update() {
-                    if $.third_button.count == 0.0 {
-                        $.third_button.text = "Click Me".to_string();
-                    }
-                    else {
-                        $.third_button.text = format!("Clicked : {}", $.third_button.count).to_string();
-                    }
+            UI::ComboBox {
+                id: lang_combo
+                anchors: top | right
+                top_margin: 80
+                right_margin: 20
+                width: 180
+                placeholder: "Language…"
+                model_name: "languages"
+                on_change: {
+                    println!("Selected: {} (index {})", $.lang_combo.selected, $.lang_combo.selected_index);
                 }
             }
 
@@ -97,6 +111,16 @@ async fn main() {
         }
     );
 
+    engine.create_model("languages");
+    for label in ["Rust", "C++", "Go", "Zig"] {
+        engine.model_push(
+            "languages",
+            ComboItem {
+                label: label.to_string(),
+            },
+        );
+    }
+
     println!("RML Component Test initialized");
     //println!("node from macro:\n {:#?}", engine.get_arena());
 
@@ -104,6 +128,7 @@ async fn main() {
         .await
         .unwrap();
     engine.add_font("liberation".to_string(), font);
+    engine.set_default_font("liberation");
 
     set_default_filter_mode(FilterMode::Linear);
 

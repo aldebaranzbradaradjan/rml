@@ -15,6 +15,7 @@ fn window_conf() -> Conf {
             linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
             ..Default::default()
         },
+        high_dpi: true,
         ..Default::default()
     }
 }
@@ -29,7 +30,7 @@ pub fn create_smiley_ui() -> RmlEngine {
             color color: { GRAY }
 
             on_ready: {
-                emit(&mut engine, "sad_btn", "click" ); 
+                emit(engine, "sad_btn", "click"); 
             }
             
             // Title

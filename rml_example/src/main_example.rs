@@ -14,6 +14,7 @@ fn window_conf() -> Conf {
             linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
             ..Default::default()
         },
+        high_dpi: true,
         ..Default::default()
     }
 }
@@ -118,11 +119,12 @@ async fn main() {
 
                 on_ready: {
                     for i in 0 .. $.this.item_count as u32 {
-                        repeater_example_create_item(&mut engine, i);
+                        repeater_example_create_item(engine, i);
                     }
                 }
 
-                UI::ButtonRed {
+                UI::Button {
+                    base_color: rgba(220, 60, 60, 255)
                     number index: 0
                     text: { format!("Item {}", $.this.index) }
                     font: "liberation"

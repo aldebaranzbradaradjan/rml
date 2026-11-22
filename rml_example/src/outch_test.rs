@@ -11,6 +11,7 @@ fn window_conf() -> Conf {
         window_title: "RML Component Test".to_owned(),
         window_width: 400,
         window_height: 300,
+        high_dpi: true,
         ..Default::default()
     }
 }

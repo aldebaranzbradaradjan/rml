@@ -1,18 +1,16 @@
+use crate::{ItemTypeEnum, RmlEngine};
 use macroquad::prelude::*;
-use crate::{RmlEngine, ItemTypeEnum};
 
-// measure_text uses the logical font_size for atlas lookup, but draw_text_ex internally
-// scales font_size by DPI before lookup. On HiDPI screens this causes diverging advance
-// widths that accumulate over long strings. This wrapper scales identically to draw_text_ex.
+// Both measure_text and draw_text_ex handle DPI scaling internally in macroquad 0.4+,
+// so pass the logical font_size to both.
 fn dpi_measure(text: &str, font: Option<&Font>, font_size_logical: f32) -> TextDimensions {
-    let dpi = screen_dpi_scale();
-    measure_text(text, font, (font_size_logical * dpi).ceil() as u16, 1.0)
+    measure_text(text, font, font_size_logical as u16, 1.0)
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum Anchor {
     Top,
-    Bottom, 
+    Bottom,
     Left,
     Right,
     HorizontalCenter,
@@ -52,10 +50,10 @@ impl Margins {
         // is never reached. Fall back to base_margin explicitly when value is still 0.
         let use_or_base = |v: f32| if v == 0.0 { base_margin } else { v };
         Self {
-            top:    use_or_base(engine.get_number_property_of_node(node_id, "top_margin", 0.0)),
+            top: use_or_base(engine.get_number_property_of_node(node_id, "top_margin", 0.0)),
             bottom: use_or_base(engine.get_number_property_of_node(node_id, "bottom_margin", 0.0)),
-            left:   use_or_base(engine.get_number_property_of_node(node_id, "left_margin", 0.0)),
-            right:  use_or_base(engine.get_number_property_of_node(node_id, "right_margin", 0.0)),
+            left: use_or_base(engine.get_number_property_of_node(node_id, "left_margin", 0.0)),
+            right: use_or_base(engine.get_number_property_of_node(node_id, "right_margin", 0.0)),
         }
     }
 
@@ -81,13 +79,23 @@ impl Margins {
         }
 
         // if fill is specified, don't alter margins
-        if anchors.contains(&Anchor::Fill) { return; }
+        if anchors.contains(&Anchor::Fill) {
+            return;
+        }
 
         // special logic: if we don't have the corresponding anchor, no margin
-        if !anchors.contains(&Anchor::Left) { self.left = 0.0; }
-        if !anchors.contains(&Anchor::Right) { self.right = 0.0; }
-        if !anchors.contains(&Anchor::Top) { self.top = 0.0; }
-        if !anchors.contains(&Anchor::Bottom) { self.bottom = 0.0; }
+        if !anchors.contains(&Anchor::Left) {
+            self.left = 0.0;
+        }
+        if !anchors.contains(&Anchor::Right) {
+            self.right = 0.0;
+        }
+        if !anchors.contains(&Anchor::Top) {
+            self.top = 0.0;
+        }
+        if !anchors.contains(&Anchor::Bottom) {
+            self.bottom = 0.0;
+        }
     }
 }
 
@@ -112,12 +120,19 @@ impl Geometry {
         // We read absolute computed_x/y but only use the bounding-box SIZE (max-min),
         // never the absolute position — that is handled by anchors + apply_margins below.
         if let Some(node) = engine.get_node_by_id(node_id) {
-            if node.node_type == ItemTypeEnum::Column || node.node_type == ItemTypeEnum::Row || node.node_type == ItemTypeEnum::Repeater {
+            if node.node_type == ItemTypeEnum::Column
+                || node.node_type == ItemTypeEnum::Row
+                || node.node_type == ItemTypeEnum::Repeater
+            {
                 // Column sees through Repeater children; Repeater uses its direct children.
-                let children_ids = if node.node_type == ItemTypeEnum::Column || node.node_type == ItemTypeEnum::Row {
+                let children_ids = if node.node_type == ItemTypeEnum::Column
+                    || node.node_type == ItemTypeEnum::Row
+                {
                     engine.get_flat_children_str_ids_by_id(node_id)
                 } else {
-                    engine.get_children_str_ids_by_id(node_id).unwrap_or_default()
+                    engine
+                        .get_children_str_ids_by_id(node_id)
+                        .unwrap_or_default()
                 };
 
                 let mut min_x = f32::MAX;
@@ -128,13 +143,23 @@ impl Geometry {
                 for child_id in &children_ids {
                     let child_x = engine.get_number_property_of_node(child_id, "computed_x", 0.0);
                     let child_y = engine.get_number_property_of_node(child_id, "computed_y", 0.0);
-                    let child_width = engine.get_number_property_of_node(child_id, "computed_width", 0.0);
-                    let child_height = engine.get_number_property_of_node(child_id, "computed_height", 0.0);
+                    let child_width =
+                        engine.get_number_property_of_node(child_id, "computed_width", 0.0);
+                    let child_height =
+                        engine.get_number_property_of_node(child_id, "computed_height", 0.0);
 
-                    if child_x < min_x { min_x = child_x; }
-                    if child_y < min_y { min_y = child_y; }
-                    if child_x + child_width > max_x { max_x = child_x + child_width; }
-                    if child_y + child_height > max_y { max_y = child_y + child_height; }
+                    if child_x < min_x {
+                        min_x = child_x;
+                    }
+                    if child_y < min_y {
+                        min_y = child_y;
+                    }
+                    if child_x + child_width > max_x {
+                        max_x = child_x + child_width;
+                    }
+                    if child_y + child_height > max_y {
+                        max_y = child_y + child_height;
+                    }
                 }
 
                 if min_x < f32::MAX && min_y < f32::MAX {
@@ -152,10 +177,12 @@ impl Geometry {
             if node.node_type == ItemTypeEnum::Text {
                 let text = engine.get_string_property_of_node(node_id, "text", String::new());
                 let font_size = engine.get_number_property_of_node(node_id, "font_size", 20.0);
-                let wanted_font = engine.get_string_property_of_node(node_id, "font", String::new());
-                
+                let wanted_font =
+                    engine.get_string_property_of_node(node_id, "font", String::new());
+
                 // mesure the text dimensions
-                let text_dimensions = dpi_measure(&text, engine.get_effective_font(&wanted_font), font_size);
+                let text_dimensions =
+                    dpi_measure(&text, engine.get_effective_font(&wanted_font), font_size);
                 if geometry.width == 0.0 {
                     geometry.width = text_dimensions.width;
                 }
@@ -205,7 +232,7 @@ impl Geometry {
 
     fn apply_margins(&mut self, margins: &Margins, anchors: &[Anchor], parent_pos: (f32, f32)) {
         let (parent_x, parent_y) = parent_pos;
-        
+
         // fill special case; if fill is specified, also alter the width and height
         if anchors.contains(&Anchor::Fill) {
             self.x = parent_x + self.x + margins.left;
@@ -237,7 +264,12 @@ fn get_parent_size(engine: &RmlEngine, node_id: &str) -> (f32, f32) {
     }
 }
 
-fn compute_root_geometry(window_width: f32, window_height: f32, engine: &RmlEngine, node_id: &str) -> (f32, f32, f32, f32) {
+fn compute_root_geometry(
+    window_width: f32,
+    window_height: f32,
+    engine: &RmlEngine,
+    node_id: &str,
+) -> (f32, f32, f32, f32) {
     let mut geometry = Geometry::new(engine, node_id);
 
     let anchor_string = engine.get_string_property_of_node(node_id, "anchors", String::new());
@@ -251,10 +283,14 @@ fn compute_root_geometry(window_width: f32, window_height: f32, engine: &RmlEngi
     (geometry.x, geometry.y, geometry.width, geometry.height)
 }
 
-fn compute_geometry(engine: &RmlEngine, parent_pos: (f32, f32), node_id: &str) -> (f32, f32, f32, f32) {
+fn compute_geometry(
+    engine: &RmlEngine,
+    parent_pos: (f32, f32),
+    node_id: &str,
+) -> (f32, f32, f32, f32) {
     let mut geometry = Geometry::new(engine, node_id);
     let parent_size = get_parent_size(engine, node_id);
-    
+
     let anchor_string = engine.get_string_property_of_node(node_id, "anchors", String::new());
     let anchors = parse_anchors(&anchor_string);
     geometry.apply_anchors(&anchors, parent_size);
@@ -266,21 +302,70 @@ fn compute_geometry(engine: &RmlEngine, parent_pos: (f32, f32), node_id: &str) -
     (geometry.x, geometry.y, geometry.width, geometry.height)
 }
 
-// Returns the TextDimensions of the first line (kerning-accurate, from draw_text_ex).
-fn draw_text_with_wrap(text: &str, x: f32, y: f32, max_width: f32, line_height_override: f32, text_params: &TextParams) -> TextDimensions {
-    let font_size = text_params.font_size as f32;
-    // Use a single reference measurement for baseline (font-dependent, not text-dependent)
-    let ref_dims = dpi_measure("A", text_params.font, font_size);
+// Draw `text` with 2× atlas but 1× advance metrics for consistent character spacing.
+// draw_text_ex at 2× has integer glyph offsets that don't halve perfectly, so we draw
+// each character individually and advance by the 1× measured width instead.
+fn draw_text_super(text: &str, x: f32, y: f32, params: &TextParams) -> TextDimensions {
+    if text.is_empty() {
+        return TextDimensions::default();
+    }
+    let visual_font_size = params.font_size as f32 * params.font_scale;
+    let mut cx = x;
+    let mut max_height = 0.0_f32;
+    let mut max_offset_y = 0.0_f32;
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let s = ch.encode_utf8(&mut buf);
+        let drawn = draw_text_ex(s as &str, cx, y, params.clone());
+        if drawn.height > max_height { max_height = drawn.height; }
+        if drawn.offset_y > max_offset_y { max_offset_y = drawn.offset_y; }
+        // Advance by 1× metrics so spacing matches smooth mode.
+        cx += dpi_measure(s, params.font, visual_font_size).width;
+    }
+    TextDimensions { width: cx - x, height: max_height, offset_y: max_offset_y }
+}
+
+// Returns the TextDimensions of the first line.
+// font_scale=0.5 with font_size*2 → 2× supersampling (draw_text_super for consistent spacing).
+fn draw_text_with_wrap(
+    text: &str,
+    x: f32,
+    y: f32,
+    max_width: f32,
+    line_height_override: f32,
+    text_params: &TextParams,
+) -> TextDimensions {
+    // Visual size = atlas size × scale (e.g. 40px atlas × 0.5 scale = 20px visual).
+    let visual_font_size = text_params.font_size as f32 * text_params.font_scale;
+    let ref_dims = dpi_measure("A", text_params.font, visual_font_size);
     let baseline_offset = ref_dims.offset_y;
-    let line_height = if line_height_override > 0.0 { line_height_override } else { font_size * 1.2 };
+    let line_height = if line_height_override > 0.0 {
+        line_height_override
+    } else {
+        visual_font_size * 1.2
+    };
+
+    let dpi = screen_dpi_scale();
+    let snap = |v: f32| (v * dpi).round() / dpi;
+    let sx = snap(x);
+    let sy = snap(y + baseline_offset);
+
+    let draw_line = |line: &str, lx: f32, ly: f32| -> TextDimensions {
+        if text_params.font_scale != 1.0 {
+            // super: draw at 2× atlas, advance by 1× metrics for consistent spacing.
+            draw_text_super(line, lx, ly, text_params)
+        } else {
+            draw_text_ex(line, lx, ly, text_params.clone())
+        }
+    };
 
     if max_width <= 0.0 {
-        return draw_text_ex(text, x, y + baseline_offset, text_params.clone());
+        return draw_line(text, sx, sy);
     }
 
-    let total_width = dpi_measure(text, text_params.font, font_size).width;
+    let total_width = dpi_measure(text, text_params.font, visual_font_size).width;
     if total_width <= max_width {
-        return draw_text_ex(text, x, y + baseline_offset, text_params.clone());
+        return draw_line(text, sx, sy);
     }
 
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -294,7 +379,7 @@ fn draw_text_with_wrap(text: &str, x: f32, y: f32, max_width: f32, line_height_o
             format!("{} {}", current_line, word)
         };
 
-        let test_width = dpi_measure(&test_line, text_params.font, text_params.font_size as f32).width;
+        let test_width = dpi_measure(&test_line, text_params.font, visual_font_size).width;
 
         if test_width <= max_width {
             current_line = test_line;
@@ -312,32 +397,36 @@ fn draw_text_with_wrap(text: &str, x: f32, y: f32, max_width: f32, line_height_o
 
     let mut first_dims = TextDimensions::default();
     for (i, line) in lines.iter().enumerate() {
-        let adjusted_y = y + baseline_offset + (i as f32 * line_height);
-        let dims = draw_text_ex(line, x, adjusted_y, text_params.clone());
-        if i == 0 { first_dims = dims; }
+        let adjusted_y = snap(y + baseline_offset + (i as f32 * line_height));
+        let dims = draw_line(line, sx, adjusted_y);
+        if i == 0 {
+            first_dims = dims;
+        }
     }
     first_dims
 }
 
 pub fn draw_round_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
     // rectangle central
-    draw_rectangle(x + r, y, w - 2.0*r, h, color);
-    draw_rectangle(x, y + r, w, h - 2.0*r, color);
+    draw_rectangle(x + r, y, w - 2.0 * r, h, color);
+    draw_rectangle(x, y + r, w, h - 2.0 * r, color);
 
     // 4 coins arrondis (cercles)
-    draw_circle(x + r,     y + r,     r, color);
-    draw_circle(x + w - r, y + r,     r, color);
-    draw_circle(x + r,     y + h - r, r, color);
+    draw_circle(x + r, y + r, r, color);
+    draw_circle(x + w - r, y + r, r, color);
+    draw_circle(x + r, y + h - r, r, color);
     draw_circle(x + w - r, y + h - r, r, color);
 }
 
 pub fn draw_root(engine: &mut RmlEngine) {
+
     // draw the root node,
     // then draw chils
     if let Some(root_node) = engine.get_root_node_str_id() {
         // get  macroquad window size
         let (window_width, window_height) = miniquad::window::screen_size();
-        let (x, y, width, height) = compute_root_geometry(window_width, window_height, engine, &root_node);
+        let (x, y, width, height) =
+            compute_root_geometry(window_width, window_height, engine, &root_node);
 
         engine.set_property_of_node(&root_node, "x", crate::AbstractValue::Number(x));
         engine.set_property_of_node(&root_node, "y", crate::AbstractValue::Number(y));
@@ -345,17 +434,31 @@ pub fn draw_root(engine: &mut RmlEngine) {
         engine.set_property_of_node(&root_node, "height", crate::AbstractValue::Number(height));
         engine.set_property_of_node(&root_node, "computed_x", crate::AbstractValue::Number(x));
         engine.set_property_of_node(&root_node, "computed_y", crate::AbstractValue::Number(y));
-        engine.set_property_of_node(&root_node, "computed_width", crate::AbstractValue::Number(width));
-        engine.set_property_of_node(&root_node, "computed_height", crate::AbstractValue::Number(height));
+        engine.set_property_of_node(
+            &root_node,
+            "computed_width",
+            crate::AbstractValue::Number(width),
+        );
+        engine.set_property_of_node(
+            &root_node,
+            "computed_height",
+            crate::AbstractValue::Number(height),
+        );
 
         let color = engine.get_color_property_of_node(&root_node, "color", RED);
         draw_rectangle(x, y, width, height, color);
 
-        draw_childs(engine, "root", (0.0, 0.0));
+        draw_childs_impl(engine, "root", (0.0, 0.0), false, false);
+        draw_childs_impl(engine, "root", (0.0, 0.0), false, true);
     }
 }
 
 pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)) {
+    draw_childs_impl(engine, node_id, parent_pos, false, false);
+    draw_childs_impl(engine, node_id, parent_pos, false, true);
+}
+
+fn draw_childs_impl(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32), layout_only: bool, overlay_mode: bool) {
     // Column/Row layout: position flat children before computing geometry.
     match engine.get_node_type(node_id) {
         Some(ItemTypeEnum::Column) => {
@@ -363,10 +466,22 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
             let flat_children = engine.get_flat_children_str_ids_by_id(node_id);
             let mut y = 0.0;
             for child_id in flat_children {
-                engine.set_property_of_node(&child_id, "anchors", crate::AbstractValue::String("horizontal_center__top".to_string()));
-                engine.set_property_of_node(&child_id, "top_margin", crate::AbstractValue::Number(y));
+                engine.set_property_of_node(
+                    &child_id,
+                    "anchors",
+                    crate::AbstractValue::String("horizontal_center__top".to_string()),
+                );
+                engine.set_property_of_node(
+                    &child_id,
+                    "top_margin",
+                    crate::AbstractValue::Number(y),
+                );
                 let h = engine.get_number_property_of_node(&child_id, "height", 0.0);
-                let h = if h == 0.0 { engine.get_number_property_of_node(&child_id, "computed_height", 0.0) } else { h };
+                let h = if h == 0.0 {
+                    engine.get_number_property_of_node(&child_id, "computed_height", 0.0)
+                } else {
+                    h
+                };
                 y += h + spacing;
             }
         }
@@ -375,10 +490,22 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
             let flat_children = engine.get_flat_children_str_ids_by_id(node_id);
             let mut x = 0.0;
             for child_id in flat_children {
-                engine.set_property_of_node(&child_id, "anchors", crate::AbstractValue::String("vertical_center__left".to_string()));
-                engine.set_property_of_node(&child_id, "left_margin", crate::AbstractValue::Number(x));
+                engine.set_property_of_node(
+                    &child_id,
+                    "anchors",
+                    crate::AbstractValue::String("vertical_center__left".to_string()),
+                );
+                engine.set_property_of_node(
+                    &child_id,
+                    "left_margin",
+                    crate::AbstractValue::Number(x),
+                );
                 let w = engine.get_number_property_of_node(&child_id, "width", 0.0);
-                let w = if w == 0.0 { engine.get_number_property_of_node(&child_id, "computed_width", 0.0) } else { w };
+                let w = if w == 0.0 {
+                    engine.get_number_property_of_node(&child_id, "computed_width", 0.0)
+                } else {
+                    w
+                };
                 x += w + spacing;
             }
         }
@@ -386,8 +513,12 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
     }
 
     // Get the node by its ID
-    let children_ids = engine.get_children_str_ids_by_id(node_id).unwrap_or_default();
-    if children_ids.is_empty() { return; }
+    let children_ids = engine
+        .get_children_str_ids_by_id(node_id)
+        .unwrap_or_default();
+    if children_ids.is_empty() {
+        return;
+    }
 
     // compute geometry for the node
     for node_id in &children_ids {
@@ -396,9 +527,17 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
         // x, y are absolute coordinates (computed_geometry includes parent_pos)
         engine.set_property_of_node(node_id, "computed_x", crate::AbstractValue::Number(x));
         engine.set_property_of_node(node_id, "computed_y", crate::AbstractValue::Number(y));
-        engine.set_property_of_node(node_id, "computed_width", crate::AbstractValue::Number(width));
-        engine.set_property_of_node(node_id, "computed_height", crate::AbstractValue::Number(height));
-        
+        engine.set_property_of_node(
+            node_id,
+            "computed_width",
+            crate::AbstractValue::Number(width),
+        );
+        engine.set_property_of_node(
+            node_id,
+            "computed_height",
+            crate::AbstractValue::Number(height),
+        );
+
         let node_type = engine.get_node_type(node_id).unwrap_or(ItemTypeEnum::Node);
 
         // Measure text even when invisible so implicit_width/height stay accurate
@@ -414,8 +553,26 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
 
         let visible = engine.get_bool_property_of_node(node_id, "visible", true);
         if !visible {
+            draw_childs_impl(engine, node_id, (x, y), true, false);
             continue;
         }
+        if layout_only {
+            draw_childs_impl(engine, node_id, (x, y), true, false);
+            continue;
+        }
+
+        let z = engine.get_number_property_of_node(node_id, "z_index", 0.0);
+        if overlay_mode && z == 0.0 {
+            // Overlay pass: scan subtree for z>0 descendants without drawing this node.
+            draw_childs_impl(engine, node_id, (x, y), false, true);
+            continue;
+        }
+        if !overlay_mode && z > 0.0 {
+            // Normal pass: defer this subtree to overlay pass, still compute its layout.
+            draw_childs_impl(engine, node_id, (x, y), true, false);
+            continue;
+        }
+
         // render the node according to its type
         match node_type {
             ItemTypeEnum::Rectangle => {
@@ -423,15 +580,22 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
                 let radius = engine.get_number_property_of_node(node_id, "radius", 0.0);
                 let border_width = engine.get_number_property_of_node(node_id, "border_width", 0.0);
                 if border_width > 0.0 {
-                    let border_color = engine.get_color_property_of_node(node_id, "border_color", Color::from_rgba(0, 0, 0, 255));
+                    let border_color = engine.get_color_property_of_node(
+                        node_id,
+                        "border_color",
+                        Color::from_rgba(0, 0, 0, 255),
+                    );
                     if radius > 0.0 {
                         // Outer rounded rect (border color), then inner rounded rect (fill color)
                         draw_round_rect(x, y, width, height, radius, border_color);
                         let bw = border_width;
                         draw_round_rect(
-                            x + bw, y + bw,
-                            (width - 2.0 * bw).max(0.0), (height - 2.0 * bw).max(0.0),
-                            (radius - bw).max(0.0), color,
+                            x + bw,
+                            y + bw,
+                            (width - 2.0 * bw).max(0.0),
+                            (height - 2.0 * bw).max(0.0),
+                            (radius - bw).max(0.0),
+                            color,
                         );
                     } else {
                         draw_rectangle(x, y, width, height, color);
@@ -447,20 +611,33 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
                 let text = engine.get_string_property_of_node(node_id, "text", String::new());
                 let color = engine.get_color_property_of_node(node_id, "color", WHITE);
                 let font_size = engine.get_number_property_of_node(node_id, "font_size", 20.0);
-                let wanted_font = engine.get_string_property_of_node(node_id, "font", String::new());
+                let wanted_font =
+                    engine.get_string_property_of_node(node_id, "font", String::new());
                 let max_width = engine.get_number_property_of_node(node_id, "max_width", f32::MAX);
                 let line_height = engine.get_number_property_of_node(node_id, "line_height", 0.0);
-                // implicit_width/height already computed above (before visibility check)
+                let rendering =
+                    engine.get_string_property_of_node(node_id, "rendering", "super".to_string());
+                let (draw_font_size, draw_font_scale) = if rendering == "super" {
+                    ((font_size * 2.0) as u16, 0.5_f32)
+                } else {
+                    (font_size as u16, 1.0_f32)
+                };
                 let text_params = TextParams {
                     font: engine.get_effective_font(&wanted_font),
-                    font_size: font_size as u16,
-                    font_scale: 1.0,
+                    font_size: draw_font_size,
+                    font_scale: draw_font_scale,
                     color,
                     ..Default::default()
                 };
                 let minimal_width = if max_width < width { max_width } else { width };
-                // draw_text_ex includes kerning; overwrite implicit_width with the kerning-accurate value
-                let render_dims = draw_text_with_wrap(&text, x, y, minimal_width, line_height, &text_params);
+                let render_dims = draw_text_with_wrap(
+                    &text,
+                    x,
+                    y,
+                    minimal_width,
+                    line_height,
+                    &text_params,
+                );
                 engine.set_property_of_node(node_id, "implicit_width", render_dims.width.into());
                 engine.set_property_of_node(node_id, "implicit_height", render_dims.height.into());
             }
@@ -471,16 +648,23 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
                 // MouseArea is invisible by default, but can have a debug color
                 let debug = engine.get_bool_property_of_node(node_id, "debug", false);
                 if debug {
-                    let debug_color = engine.get_color_property_of_node(node_id, "debug_color", 
-                        Color::from_rgba(255, 0, 0, 50)); // Semi-transparent red
+                    let debug_color = engine.get_color_property_of_node(
+                        node_id,
+                        "debug_color",
+                        Color::from_rgba(255, 0, 0, 50),
+                    ); // Semi-transparent red
                     draw_rectangle(x, y, width, height, debug_color);
                 }
             }
             ItemTypeEnum::Texture => {
-                let texture_name = engine.get_string_property_of_node(node_id, "source", String::new());
-                let keep_aspect_ratio = engine.get_bool_property_of_node(node_id, "keep_aspect_ratio", false);
-                let mut w = width; let mut h = height;
-                let mut x = x; let mut y = y;
+                let texture_name =
+                    engine.get_string_property_of_node(node_id, "source", String::new());
+                let keep_aspect_ratio =
+                    engine.get_bool_property_of_node(node_id, "keep_aspect_ratio", false);
+                let mut w = width;
+                let mut h = height;
+                let mut x = x;
+                let mut y = y;
                 if keep_aspect_ratio {
                     w = w.min(h);
                     h = w;
@@ -508,7 +692,10 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
         let radius = engine.get_number_property_of_node(node_id, "radius", 0.0);
 
         if clip && radius > 0.0 {
-            let rt = engine.get_or_create_clip_render_target(node_id, width as u32, height as u32);
+            let dpi = screen_dpi_scale();
+            let rt_w = (width * dpi).ceil() as u32;
+            let rt_h = (height * dpi).ceil() as u32;
+            let rt = engine.get_or_create_clip_render_target(node_id, rt_w, rt_h);
 
             macroquad::prelude::push_camera_state();
             macroquad::prelude::set_camera(&macroquad::prelude::Camera2D {
@@ -519,7 +706,7 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
             });
             macroquad::prelude::clear_background(macroquad::prelude::Color::from_rgba(0, 0, 0, 0));
 
-            draw_childs(engine, node_id, (x, y));
+            draw_childs_impl(engine, node_id, (x, y), layout_only, false);
 
             macroquad::prelude::pop_camera_state();
 
@@ -530,7 +717,8 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
             macroquad::prelude::gl_use_material(&material);
             macroquad::prelude::draw_texture_ex(
                 &rt.texture,
-                x, y,
+                x,
+                y,
                 macroquad::prelude::WHITE,
                 macroquad::prelude::DrawTextureParams {
                     dest_size: Some(macroquad::math::vec2(width, height)),
@@ -540,18 +728,21 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
             );
             macroquad::prelude::gl_use_default_material();
         } else if clip {
+            let dpi = screen_dpi_scale();
             unsafe {
-                macroquad::window::get_internal_gl()
-                    .quad_gl
-                    .scissor(Some((x as i32, y as i32, width as i32, height as i32)));
+                macroquad::window::get_internal_gl().quad_gl.scissor(Some((
+                    (x * dpi) as i32,
+                    (y * dpi) as i32,
+                    (width * dpi).ceil() as i32,
+                    (height * dpi).ceil() as i32,
+                )));
             }
-            draw_childs(engine, node_id, (x, y));
+            draw_childs_impl(engine, node_id, (x, y), layout_only, false);
             unsafe {
                 macroquad::window::get_internal_gl().quad_gl.scissor(None);
             }
         } else {
-            draw_childs(engine, node_id, (x, y));
+            draw_childs_impl(engine, node_id, (x, y), layout_only, false);
         }
-
     }
 }

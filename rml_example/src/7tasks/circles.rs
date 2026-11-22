@@ -44,6 +44,8 @@ async fn main() {
             id: root
             anchors: fill
 
+            Palette { id: palette }
+
             bool has_click: false
             number click_x: 0
             number click_y: 0
@@ -180,6 +182,10 @@ async fn main() {
         }
     );
 
+    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
+    engine.add_font("liberation".to_string(), font);
+    engine.set_default_font("liberation");
+
     let mut circles: Vec<Circle> = Vec::new();
     let mut history: Vec<Vec<Circle>> = vec![vec![]];
     let mut history_idx = 0usize;
@@ -277,7 +283,7 @@ async fn main() {
         }
 
         // Draw
-        clear_background(Color::from_rgba(242, 242, 242, 255));
+        clear_background(engine.palette_color("background", Color::from_rgba(239, 241, 245, 255)));
 
         // Canvas background (manual, so circles appear on top)
         draw_rectangle(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, WHITE);

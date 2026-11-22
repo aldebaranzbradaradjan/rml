@@ -11,6 +11,7 @@ fn window_conf() -> Conf {
             linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
             ..Default::default()
         },
+        high_dpi: true,
         ..Default::default()
     }
 }
@@ -18,10 +19,14 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut engine = rml!(
+        import "components"
+
         Node {
             id: root
             anchors: fill
             color: rgba(245, 245, 245, 255)
+
+            Palette { id: palette }
 
             Text {
                 id: title
@@ -176,9 +181,13 @@ async fn main() {
         }
     );
 
+    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
+    engine.add_font("liberation".to_string(), font);
+    engine.set_default_font("liberation");
+
     loop {
         engine.process_events();
-        clear_background(Color::from_rgba(245, 245, 245, 255));
+        clear_background(engine.palette_color("background", Color::from_rgba(239, 241, 245, 255)));
         rml_core::draw::draw_root(&mut engine);
         next_frame().await
     }

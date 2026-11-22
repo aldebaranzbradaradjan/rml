@@ -4,15 +4,15 @@ Rectangle {
     width: 200
     height: 36
     color: {
-        if $.text_field_root.enabled { WHITE }
-        else { Color::from_rgba(242, 242, 242, 255) }
+        if $.text_field_root.enabled { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
+        else { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
     }
-    radius: 5
+    radius: { $.palette_number("radius_sm", 4.0) }
     border_width: { if $.text_field_root_input.focused { 2.0 } else { 1.0 } }
     border_color: {
-        if !$.text_field_root.enabled { Color::from_rgba(210, 210, 210, 255) }
-        else if $.text_field_root_input.focused { Color::from_rgba(70, 130, 180, 255) }
-        else { Color::from_rgba(120, 120, 120, 255) }
+        if !$.text_field_root.enabled { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+        else if $.text_field_root_input.focused { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
+        else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
     }
 
     string text: { $.text_field_root_input.text.clone() }
@@ -22,10 +22,10 @@ Rectangle {
     // Pixel offset of the visible window into the text (updated synchronously when cursor moves)
     number scroll_offset: 0
     color text_color: {
-        if $.text_field_root.enabled { Color::from_rgba(30, 30, 30, 255) }
-        else { Color::from_rgba(180, 180, 180, 255) }
+        if $.text_field_root.enabled { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
+        else { $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255)) }
     }
-    color placeholder_color: { Color::from_rgba(150, 150, 150, 255) }
+    color placeholder_color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
     signal submit
     bool focused: { $.text_field_root_input.focused }
     bool cursor_blink: false
@@ -333,7 +333,7 @@ Rectangle {
         Rectangle {
             id: text_field_root_selection
             anchors: vertical_center
-            color: Color::from_rgba(70, 130, 180, 80)
+            color: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); Color::new(c.r, c.g, c.b, 0.3_f32) }
             visible: { $.text_field_root_input.has_selection && $.text_field_root_input.focused }
             x: {
                 let cw = $.text_field_root_cursor_measure.implicit_width;
@@ -458,9 +458,23 @@ Rectangle {
         }
     }
 
+    // Full-screen backdrop: dismisses the context menu when clicking anywhere outside it.
+    // Large negative offset so computed_x/y (absolute) covers the whole screen.
+    MouseArea {
+        id: text_field_root_ctx_dismiss
+        z_index: 1
+        enabled: { $.text_field_root_ctx_menu.visible }
+        x: -9000
+        y: -9000
+        width: 18000
+        height: 18000
+        on_click: { $.text_field_root_ctx_menu.visible = false; }
+    }
+
     // Context menu — rendered outside clip area so it extends below the field
     ContextMenu {
         id: text_field_root_ctx_menu
+        z_index: 1
         on_cut_changed: { $.text_field_root.cut() }
         on_copy_changed: { $.text_field_root.copy() }
         on_paste_changed: { $.text_field_root.paste() }

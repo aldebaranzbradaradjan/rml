@@ -84,6 +84,14 @@ path = "src/7tasks/circles.rs"
 name = "7guis_cells"
 path = "src/7tasks/cells.rs"
 
+[[bin]]
+name = "text_rendering"
+path = "src/text_rendering_test.rs"
+
+[[bin]]
+name = "gallery"
+path = "src/gallery.rs"
+
 [dependencies]
 rml_core = { path = "../rml_core" }
 rml_macros = { path = "../rml_macros" }

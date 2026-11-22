@@ -59,6 +59,8 @@ async fn main() {
             anchors: fill
             color: rgba(242, 242, 242, 255)
 
+            Palette { id: palette }
+
             number pending_action: 0
             number selected_db_idx: -1
             bool has_selection: false
@@ -238,6 +240,10 @@ async fn main() {
         }
     );
 
+    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
+    engine.add_font("liberation".to_string(), font);
+    engine.set_default_font("liberation");
+
     engine.create_model("crud_model");
 
     let mut db: Vec<(String, String)> = vec![
@@ -308,7 +314,7 @@ async fn main() {
             }
         }
 
-        clear_background(Color::from_rgba(242, 242, 242, 255));
+        clear_background(engine.palette_color("background", Color::from_rgba(239, 241, 245, 255)));
         rml_core::draw::draw_root(&mut engine);
         next_frame().await
     }

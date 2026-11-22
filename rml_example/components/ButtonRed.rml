@@ -1,6 +1,0 @@
-import "." as UI
-
-UI::Button {
-    base_color: { RED }
-}
-

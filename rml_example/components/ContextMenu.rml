@@ -1,19 +1,19 @@
 
 Rectangle {
     id: ctx_menu_root
+    z_index: 1
     visible: false
     width: 120
     height: 90
-    color: Color::from_rgba(248, 248, 248, 255)
+    color: { $.palette_color("surface", Color::from_rgba(252, 252, 252, 255)) }
     border_width: 1
-    border_color: Color::from_rgba(180, 180, 180, 255)
-    radius: 4
+    border_color: { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+    radius: { $.palette_number("radius_sm", 4.0) }
 
     signal cut
     signal copy
     signal paste
 
-    // Couper
     Rectangle {
         id: ctx_menu_root_cut
         anchors: top | left | right
@@ -25,21 +25,18 @@ Rectangle {
             margins: 10
             text: "Couper"
             font_size: 13
-            color: Color::from_rgba(30, 30, 30, 255)
+            color: { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
         }
 
         MouseArea {
             anchors: fill
-            on_mouse_enter: { $.ctx_menu_root_cut.color = Color::from_rgba(70, 130, 180, 30); }
+            enabled: { $.ctx_menu_root.visible }
+            on_mouse_enter: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); $.ctx_menu_root_cut.color = Color::new(c.r, c.g, c.b, 0.1_f32); }
             on_mouse_leave: { $.ctx_menu_root_cut.color = Color::from_rgba(0, 0, 0, 0); }
-            on_click: {
-                $.ctx_menu_root.visible = false;
-                emit(engine, "ctx_menu_root", "cut");
-            }
+            on_click: { $.ctx_menu_root.visible = false; emit(engine, "ctx_menu_root", "cut"); }
         }
     }
 
-    // Copier
     Rectangle {
         id: ctx_menu_root_copy
         anchors: left | right
@@ -52,21 +49,18 @@ Rectangle {
             margins: 10
             text: "Copier"
             font_size: 13
-            color: Color::from_rgba(30, 30, 30, 255)
+            color: { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
         }
 
         MouseArea {
             anchors: fill
-            on_mouse_enter: { $.ctx_menu_root_copy.color = Color::from_rgba(70, 130, 180, 30); }
+            enabled: { $.ctx_menu_root.visible }
+            on_mouse_enter: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); $.ctx_menu_root_copy.color = Color::new(c.r, c.g, c.b, 0.1_f32); }
             on_mouse_leave: { $.ctx_menu_root_copy.color = Color::from_rgba(0, 0, 0, 0); }
-            on_click: {
-                $.ctx_menu_root.visible = false;
-                emit(engine, "ctx_menu_root", "copy");
-            }
+            on_click: { $.ctx_menu_root.visible = false; emit(engine, "ctx_menu_root", "copy"); }
         }
     }
 
-    // Coller
     Rectangle {
         id: ctx_menu_root_paste
         anchors: left | right
@@ -79,17 +73,15 @@ Rectangle {
             margins: 10
             text: "Coller"
             font_size: 13
-            color: Color::from_rgba(30, 30, 30, 255)
+            color: { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
         }
 
         MouseArea {
             anchors: fill
-            on_mouse_enter: { $.ctx_menu_root_paste.color = Color::from_rgba(70, 130, 180, 30); }
+            enabled: { $.ctx_menu_root.visible }
+            on_mouse_enter: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); $.ctx_menu_root_paste.color = Color::new(c.r, c.g, c.b, 0.1_f32); }
             on_mouse_leave: { $.ctx_menu_root_paste.color = Color::from_rgba(0, 0, 0, 0); }
-            on_click: {
-                $.ctx_menu_root.visible = false;
-                emit(engine, "ctx_menu_root", "paste");
-            }
+            on_click: { $.ctx_menu_root.visible = false; emit(engine, "ctx_menu_root", "paste"); }
         }
     }
 }

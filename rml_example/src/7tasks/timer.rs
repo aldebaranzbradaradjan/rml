@@ -27,6 +27,8 @@ async fn main() {
             anchors: fill
             color: rgba(242, 242, 242, 255)
 
+            Palette { id: palette }
+
             number elapsed: 0
             number duration: 15
 
@@ -82,47 +84,15 @@ async fn main() {
                 text: { format!("Duration: {:.0} s", $.root.duration) }
             }
 
-            Rectangle {
-                id: slider_track
-                number x: 20
-                number y: 154
-                number width: 400
-                number height: 12
-                color: rgba(200, 200, 200, 255)
-                radius: 6
-
-                Rectangle {
-                    id: slider_fill
-                    number x: 0
-                    number y: 0
-                    number height: 12
-                    number width: { ($.root.duration / 30.0_f32) * 400.0_f32 }
-                    color: rgba(70, 130, 180, 255)
-                    radius: 6
-                }
-
-                Rectangle {
-                    id: slider_thumb
-                    number width: 22
-                    number height: 22
-                    number y: -5
-                    number x: { ($.root.duration / 30.0_f32) * 400.0_f32 - 11.0_f32 }
-                    color: rgba(70, 130, 180, 255)
-                    radius: 11
-                }
-
-                MouseArea {
-                    id: slider_ma
-                    anchors: fill
-
-                    on_click: {
-                        let (mx, _my) = macroquad::input::mouse_position();
-                        let tx = $.slider_track.computed_x;
-                        let tw = $.slider_track.computed_width;
-                        let rel = ((mx - tx) / tw).max(0.0_f32).min(1.0_f32);
-                        $.root.duration = rel * 30.0;
-                    }
-                }
+            Slider {
+                id: dur_slider
+                x: 20
+                y: 154
+                width: 400
+                value: 15
+                min: 0
+                max: 30
+                on_change: { $.root.duration = $.dur_slider.value; }
             }
 
             Button {
@@ -149,9 +119,13 @@ async fn main() {
         }
     );
 
+    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
+    engine.add_font("liberation".to_string(), font);
+    engine.set_default_font("liberation");
+
     loop {
         engine.process_events();
-        clear_background(Color::from_rgba(242, 242, 242, 255));
+        clear_background(engine.palette_color("background", Color::from_rgba(239, 241, 245, 255)));
         rml_core::draw::draw_root(&mut engine);
         next_frame().await
     }

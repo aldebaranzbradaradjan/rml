@@ -1,0 +1,68 @@
+Rectangle {
+    id: root_slider
+    width: 200
+    height: 24
+    color: { Color::from_rgba(0, 0, 0, 0) }
+
+    number value: 0
+    number min: 0
+    number max: 1
+    bool dragging: false
+    signal change
+
+    Rectangle {
+        id: sldr_track
+        anchors: vertical_center | left | right
+        height: 6
+        radius: 3
+        color: { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+
+        Rectangle {
+            id: sldr_fill
+            anchors: top | left
+            height: 6
+            radius: 3
+            width: {
+                let range = ($.root_slider.max - $.root_slider.min).max(0.001_f32);
+                (($.root_slider.value - $.root_slider.min) / range).clamp(0.0_f32, 1.0_f32)
+                    * $.root_slider.width
+            }
+            color: { $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)) }
+        }
+    }
+
+    Rectangle {
+        id: sldr_thumb
+        anchors: vertical_center
+        width: 18
+        height: 18
+        radius: 9
+        x: {
+            let range = ($.root_slider.max - $.root_slider.min).max(0.001_f32);
+            let ratio = (($.root_slider.value - $.root_slider.min) / range).clamp(0.0_f32, 1.0_f32);
+            ratio * ($.root_slider.width - 18.0_f32)
+        }
+        color: { $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)) }
+    }
+
+    MouseArea {
+        id: sldr_ma
+        anchors: fill
+        on_mouse_down: { $.root_slider.dragging = true; }
+        on_mouse_move: {
+            if $.root_slider.dragging {
+                if macroquad::input::is_mouse_button_down(macroquad::input::MouseButton::Left) {
+                    let (mx, _) = macroquad::input::mouse_position();
+                    let tx = $.root_slider.computed_x;
+                    let tw = $.root_slider.computed_width;
+                    let ratio = ((mx - tx) / tw).max(0.0_f32).min(1.0_f32);
+                    $.root_slider.value = $.root_slider.min + ratio * ($.root_slider.max - $.root_slider.min);
+                    emit(engine, "root_slider", "change");
+                } else {
+                    $.root_slider.dragging = false;
+                }
+            }
+        }
+        on_mouse_up: { $.root_slider.dragging = false; }
+    }
+}
