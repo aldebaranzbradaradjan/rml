@@ -185,7 +185,7 @@ The parts listed below barely works for some.
 
 * Implement rapid setter / getter $ macro ( $.draggable.x = new_x; ) there is some limitations but it's a start ✅
 
-* Rework the rapid access syntax to get rid of the need for the $ and :f32 :string etc syntax ✅
+* Rework the rapid access syntax to get rid of the need for the :f32 :string etc syntax ✅
 
 * Adding optionnal typing for properties, used to handle the $ syntax but may be forced in futur ✅
 
@@ -199,41 +199,53 @@ The parts listed below barely works for some.
 
 * Implement `$.this` and `$.parent` notations ✅
 
-## Planned Features / TODO (order by interest)
+* Continue Repeater (add delete items, allow the node in a repeater to be listed as children of the repeater parent) ✅
 
-* Continue Repeater (add delete items, allow the node in a repeater to be listed as children of the repeater parent)
+* Implement a child access system (`$.this.children_count`, `$.this.children[i].computed_y`) ✅
 
-* Implement a child access system (`$.this.children_count`, `$.this.children[i].computed_y`)
+* Implement TextInput based on the KeyEvent system ✅
 
-* Implement TextInput based on the KeyEvent system
+* Implement Timer (integrate in signals logic) ✅
 
-* Implement Timer (integrate in signals logic)
+* Positioning items: Column and Row ✅
+
+* Add tests (normalss test and visual test with diff check) ✅
+
+* Basic data models ✅
+
+## Planned Features / TODO (not order by interest)
 
 * Add the ability to bind a property to a callback at runtime
     Like qml Qt.binding : `$.this.children[i].top_margin = Rml.binding(fn() { return $.this.margins; })`
     That will set the property and setup and register a callback that will be evaluated when the detected property changes
     Like actual callback in initializer but at runtime. All other callback related to this property must be deleted.
 
-* Add tests
+* Add more tests
+
+* Refactor TextInput to dehardcode visual and only have a pure functionnal component
+
+* Implement a full ui lib based on the rml buitin components
 
 * Layout & positioning:
     * Layout system
-    * Positioning items: Column, Row, Grid; compatible with anchors and the layout system
+    * Positioning items: Grid
 
 * Data models:
-    * ListModel, TableModel via declarative Rust macros
-    * Support for field access, sorting, and filtering
-    * This will certainly need a way to access the data in the engine context
+    * function based model
+    * Support for sorting, and filtering
 
 * Extend import logic (multiple imports per file, global import at root node)
 
 * Implement all tasks from : https://eugenkiss.github.io/7guis/tasks/ 
 
-* Rename to CML (Cute Markup Language) or RTML (Rustic Markup Language - Rust Toy Markup Language - Real Tiny Markup Language ? Real Time Markup Language ??)
-I'm considering renaming it to CML (Cute Markup Language) or RTML - a more playful alternative to RML, which could be misinterpreted as Rust Markup Language.
-Obviously, build by myself and alone an ui lib that can be called RML and that will be used by all end every rust project as the defacto standard has always be my goal but... well it's pretty hard
-Anyway, I'm lazy to rename it now. I will keep it like that until I get a better name and the motivation to change it.
-That being said, I'm open to feedback; if you disagree with the name, feel free to open an issue and we can discuss it. For now, the project is small, so it's not a top priority.
+* Implement a ternary operator ? I yes like this :
+ ```rml
+  $.root.status_msg = match? $.root.is_return
+    : format!("Booked return: {} → {}", $.t1_input.text, $.t2_input.text)
+    : format!("Booked one-way on {}", $.t1_input.text);
+```
+
+* Rename to CML (Cute Markup Language) or RTML (Rustic Markup Language - Rust Toy Markup Language - Real Tiny Markup Language ? Real Time Markup Language ??) or MML (Macroquad Markup Language) or RMML / RTMML / RT2ML (Rustic Macroquad Markup Language)
 
 ## License
 
