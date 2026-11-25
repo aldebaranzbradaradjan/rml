@@ -27,6 +27,7 @@ Rectangle {
     }
     color placeholder_color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
     signal submit
+    signal cancel
     bool focused: { $.text_field_root_input.focused }
     bool cursor_blink: false
 
@@ -243,6 +244,11 @@ Rectangle {
             $.text_field_root_input.cursor_pos = cur as f32;
             $.text_field_root_input.selection_anchor = anc as f32;
             $.text_field_root_input.has_selection = cur != anc;
+
+            // Escape cancels editing
+            if macroquad::prelude::is_key_pressed(KeyCode::Escape) {
+                emit(engine, "text_field_root", "cancel");
+            }
         }
         on_char_input: {
             let ch = match engine.current_event {

@@ -1,0 +1,120 @@
+
+Rectangle {
+    id: scrollbar_root
+    color: { $.palette_color("surface_hover", Color::from_rgba(240, 241, 246, 255)) }
+    radius: 0
+
+    number value: 0
+    number page_size: 100
+    number content_size: 1000
+    bool horizontal: false
+    signal value_changed
+
+    number _max: { ($.scrollbar_root.content_size - $.scrollbar_root.page_size).max(0.0) }
+    number _ratio: {
+        if $.scrollbar_root.content_size > 0.0 {
+            ($.scrollbar_root.page_size / $.scrollbar_root.content_size).min(1.0).max(0.04)
+        } else { 1.0 }
+    }
+    number _thumb_px: {
+        let track = if $.scrollbar_root.horizontal { $.scrollbar_root.computed_width } else { $.scrollbar_root.computed_height };
+        let thumb = $.scrollbar_root._ratio * track;
+        let travel = track - thumb;
+        if $.scrollbar_root._max > 0.0 { $.scrollbar_root.value / $.scrollbar_root._max * travel } else { 0.0 }
+    }
+
+    bool _dragging: false
+    number _drag_start_mouse: 0
+    number _drag_start_value: 0
+
+    // Track — page-jump on click outside the thumb
+    MouseArea {
+        id: scrollbar_root_track_ma
+        anchors: fill
+        on_click: {
+            use macroquad::prelude::MouseButton;
+            if !matches!(engine.current_event, Some(rml_core::SystemEvent::Click { button, .. }) if button == MouseButton::Left) { return; }
+            let (mx, my) = engine.get_mouse_position();
+            let pos = if $.scrollbar_root.horizontal { mx - $.scrollbar_root.computed_x } else { my - $.scrollbar_root.computed_y };
+            let track_len = if $.scrollbar_root.horizontal { $.scrollbar_root.computed_width } else { $.scrollbar_root.computed_height };
+            let thumb_start = $.scrollbar_root._thumb_px;
+            let thumb_len   = $.scrollbar_root._ratio * track_len;
+            if pos < thumb_start {
+                let new_v = ($.scrollbar_root.value - $.scrollbar_root.page_size).max(0.0);
+                $.scrollbar_root.value = new_v;
+                emit(engine, "scrollbar_root", "value_changed");
+            } else if pos > thumb_start + thumb_len {
+                let new_v = ($.scrollbar_root.value + $.scrollbar_root.page_size).min($.scrollbar_root._max);
+                $.scrollbar_root.value = new_v;
+                emit(engine, "scrollbar_root", "value_changed");
+            }
+        }
+    }
+
+    // Thumb
+    Rectangle {
+        id: scrollbar_root_thumb
+        radius: 3
+        color: { $.palette_color("border", Color::from_rgba(170, 174, 190, 255)) }
+        x: { if $.scrollbar_root.horizontal { $.scrollbar_root._thumb_px } else { 2.0 } }
+        y: { if !$.scrollbar_root.horizontal { $.scrollbar_root._thumb_px } else { 2.0 } }
+        width: {
+            if $.scrollbar_root.horizontal { $.scrollbar_root._ratio * $.scrollbar_root.computed_width }
+            else { $.scrollbar_root.computed_width - 4.0 }
+        }
+        height: {
+            if !$.scrollbar_root.horizontal { $.scrollbar_root._ratio * $.scrollbar_root.computed_height }
+            else { $.scrollbar_root.computed_height - 4.0 }
+        }
+
+        MouseArea {
+            id: scrollbar_root_thumb_ma
+            anchors: fill
+            on_mouse_down: {
+                use macroquad::prelude::{MouseButton, is_mouse_button_pressed};
+                if !is_mouse_button_pressed(MouseButton::Left) { return; }
+                $.scrollbar_root._dragging = true;
+                $.scrollbar_root._drag_start_value = $.scrollbar_root.value;
+                let (mx, my) = engine.get_mouse_position();
+                $.scrollbar_root._drag_start_mouse = if $.scrollbar_root.horizontal { mx } else { my };
+                $.scrollbar_root_overlay.x = -$.scrollbar_root.computed_x;
+                $.scrollbar_root_overlay.y = -$.scrollbar_root.computed_y;
+                $.scrollbar_root_overlay.enabled = true;
+            }
+        }
+    }
+
+    // Full-screen drag overlay — only active while dragging
+    MouseArea {
+        id: scrollbar_root_overlay
+        z_index: 100
+        enabled: false
+        width: 20000
+        height: 20000
+        on_mouse_move: {
+            if !$.scrollbar_root._dragging { return; }
+            use macroquad::prelude::{MouseButton, is_mouse_button_down};
+            if !is_mouse_button_down(MouseButton::Left) {
+                $.scrollbar_root._dragging = false;
+                $.scrollbar_root_overlay.enabled = false;
+                return;
+            }
+            let (mx, my) = engine.get_mouse_position();
+            let mouse_pos = if $.scrollbar_root.horizontal { mx } else { my };
+            let delta = mouse_pos - $.scrollbar_root._drag_start_mouse;
+            let track_len = if $.scrollbar_root.horizontal { $.scrollbar_root.computed_width } else { $.scrollbar_root.computed_height };
+            let thumb_len = $.scrollbar_root._ratio * track_len;
+            let travel = track_len - thumb_len;
+            if travel > 0.0 {
+                let new_v = ($.scrollbar_root._drag_start_value + delta / travel * $.scrollbar_root._max)
+                    .clamp(0.0, $.scrollbar_root._max);
+                $.scrollbar_root.value = new_v;
+                emit(engine, "scrollbar_root", "value_changed");
+            }
+        }
+        on_mouse_up: {
+            $.scrollbar_root._dragging = false;
+            $.scrollbar_root_overlay.enabled = false;
+        }
+    }
+}

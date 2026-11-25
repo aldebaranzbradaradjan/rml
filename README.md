@@ -213,6 +213,8 @@ The parts listed below barely works for some.
 
 * Basic data models ✅
 
+* Basic color palette ✅
+
 ## Planned Features / TODO (not order by interest)
 
 * Add the ability to bind a property to a callback at runtime

@@ -1,124 +1,358 @@
 use macroquad::prelude::*;
 use rml_core::prelude::*;
 use rml_macros::rml;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+
+const COLS: usize = 10;
+const ROWS: usize = 10;
+
+// ── Formula engine (pure helpers) ─────────────────────────────────────────────
+
+fn col_char(col: usize) -> char {
+    (b'A' + col as u8) as char
+}
+
+fn parse_cell_ref(s: &str) -> Option<(usize, usize)> {
+    let s = s.trim();
+    if s.len() < 2 {
+        return None;
+    }
+    let col_c = s.chars().next()?;
+    if !col_c.is_ascii_uppercase() {
+        return None;
+    }
+    let col = (col_c as u8 - b'A') as usize;
+    let row: usize = s[1..].parse().ok()?;
+    if col < COLS && row < ROWS {
+        Some((row, col))
+    } else {
+        None
+    }
+}
+
+fn expand_range(a: (usize, usize), b: (usize, usize)) -> Vec<(usize, usize)> {
+    let (r0, c0) = (a.0.min(b.0), a.1.min(b.1));
+    let (r1, c1) = (a.0.max(b.0), a.1.max(b.1));
+    (r0..=r1)
+        .flat_map(|r| (c0..=c1).map(move |c| (r, c)))
+        .collect()
+}
+
+fn deps_of(formula: &str) -> Vec<(usize, usize)> {
+    if !formula.starts_with('=') {
+        return vec![];
+    }
+    let s = &formula[1..];
+    let chars: Vec<char> = s.chars().collect();
+    let mut refs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_uppercase() {
+            let col = (chars[i] as u8 - b'A') as usize;
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 1 {
+                let row_s: String = chars[i + 1..j].iter().collect();
+                if let Ok(row) = row_s.parse::<usize>() {
+                    if col < COLS && row < ROWS {
+                        if j < chars.len()
+                            && chars[j] == ':'
+                            && j + 1 < chars.len()
+                            && chars[j + 1].is_ascii_uppercase()
+                        {
+                            let col2 = (chars[j + 1] as u8 - b'A') as usize;
+                            let mut k = j + 2;
+                            while k < chars.len() && chars[k].is_ascii_digit() {
+                                k += 1;
+                            }
+                            if k > j + 2 {
+                                let row2_s: String = chars[j + 2..k].iter().collect();
+                                if let Ok(row2) = row2_s.parse::<usize>() {
+                                    if col2 < COLS && row2 < ROWS {
+                                        for rc in expand_range((row, col), (row2, col2)) {
+                                            if !refs.contains(&rc) {
+                                                refs.push(rc);
+                                            }
+                                        }
+                                        i = k;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        if !refs.contains(&(row, col)) {
+                            refs.push((row, col));
+                        }
+                    }
+                }
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    refs
+}
+
+fn split_args(s: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0i32;
+    for ch in s.chars() {
+        match ch {
+            '(' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            ')' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            ',' if depth == 0 => {
+                args.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => {
+                cur.push(ch);
+            }
+        }
+    }
+    if !cur.trim().is_empty() {
+        args.push(cur.trim().to_string());
+    }
+    args
+}
+
+fn get_vals(arg: &str, num: &HashMap<(usize, usize), f64>) -> Vec<f64> {
+    let arg = arg.trim();
+    if arg.is_empty() {
+        return vec![];
+    }
+    if let Some(c) = arg.find(':') {
+        if let (Some(a), Some(b)) = (parse_cell_ref(&arg[..c]), parse_cell_ref(&arg[c + 1..])) {
+            return expand_range(a, b)
+                .iter()
+                .map(|&rc| *num.get(&rc).unwrap_or(&0.0))
+                .collect();
+        }
+    }
+    if let Some(rc) = parse_cell_ref(arg) {
+        return vec![*num.get(&rc).unwrap_or(&0.0)];
+    }
+    vec![arg.parse::<f64>().unwrap_or(0.0)]
+}
+
+fn fmt_num(v: f64) -> String {
+    if v.is_nan() || v.is_infinite() {
+        return "#ERR".into();
+    }
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        format!("{:.6}", v)
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
+    }
+}
+
+fn eval(formula: &str, num: &HashMap<(usize, usize), f64>) -> Result<f64, String> {
+    let f = formula.trim();
+    if f.is_empty() {
+        return Ok(0.0);
+    }
+    if !f.starts_with('=') {
+        return f.parse::<f64>().map_err(|_| "#VALUE".into());
+    }
+    let expr = f[1..].trim();
+    if let Some(p) = expr.find('(') {
+        if expr.ends_with(')') {
+            let name = expr[..p].trim();
+            let vals: Vec<f64> = split_args(&expr[p + 1..expr.len() - 1])
+                .iter()
+                .flat_map(|a| get_vals(a, num))
+                .collect();
+            return match name {
+                "sum" => Ok(vals.iter().sum()),
+                "prod" => Ok(vals.iter().product()),
+                "add" => {
+                    if vals.len() >= 2 {
+                        Ok(vals[0] + vals[1])
+                    } else {
+                        Err("#ARG".into())
+                    }
+                }
+                "sub" => {
+                    if vals.len() >= 2 {
+                        Ok(vals[0] - vals[1])
+                    } else {
+                        Err("#ARG".into())
+                    }
+                }
+                "mul" => {
+                    if vals.len() >= 2 {
+                        Ok(vals[0] * vals[1])
+                    } else {
+                        Err("#ARG".into())
+                    }
+                }
+                "div" => {
+                    if vals.len() >= 2 {
+                        if vals[1] == 0.0 {
+                            Err("#DIV/0".into())
+                        } else {
+                            Ok(vals[0] / vals[1])
+                        }
+                    } else {
+                        Err("#ARG".into())
+                    }
+                }
+                "mod" => {
+                    if vals.len() >= 2 {
+                        if vals[1] == 0.0 {
+                            Err("#MOD/0".into())
+                        } else {
+                            Ok(vals[0] % vals[1])
+                        }
+                    } else {
+                        Err("#ARG".into())
+                    }
+                }
+                _ => Err("#NAME".into()),
+            };
+        }
+    }
+    if let Some(rc) = parse_cell_ref(expr) {
+        return Ok(*num.get(&rc).unwrap_or(&0.0));
+    }
+    expr.parse::<f64>().map_err(|_| "#VALUE".into())
+}
+
+fn recompute(
+    formulas: &HashMap<(usize, usize), String>,
+) -> (
+    HashMap<(usize, usize), String>,
+    HashMap<(usize, usize), f64>,
+) {
+    let mut disp: HashMap<(usize, usize), String> = HashMap::new();
+    let mut num: HashMap<(usize, usize), f64> = HashMap::new();
+    for (&cell, f) in formulas {
+        if !f.starts_with('=') {
+            if let Ok(n) = f.parse::<f64>() {
+                num.insert(cell, n);
+                disp.insert(cell, f.clone());
+            } else if !f.is_empty() {
+                disp.insert(cell, f.clone());
+            }
+        }
+    }
+    let formula_cells: Vec<(usize, usize)> = formulas
+        .keys()
+        .filter(|&&c| formulas[&c].starts_with('='))
+        .cloned()
+        .collect();
+    let mut in_deg: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut rdeps: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
+    for &cell in &formula_cells {
+        let d: Vec<_> = deps_of(&formulas[&cell])
+            .into_iter()
+            .filter(|&r| {
+                formulas
+                    .get(&r)
+                    .map(|s| s.starts_with('='))
+                    .unwrap_or(false)
+            })
+            .collect();
+        in_deg.insert(cell, d.len());
+        for dep in d {
+            rdeps.entry(dep).or_default().push(cell);
+        }
+    }
+    let mut queue: VecDeque<(usize, usize)> = in_deg
+        .iter()
+        .filter(|(_, &v)| v == 0)
+        .map(|(&c, _)| c)
+        .collect();
+    let mut sorted: Vec<(usize, usize)> = Vec::new();
+    while let Some(cell) = queue.pop_front() {
+        sorted.push(cell);
+        for &next in rdeps.get(&cell).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if let Some(d) = in_deg.get_mut(&next) {
+                *d -= 1;
+                if *d == 0 {
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    for &cell in &sorted {
+        match eval(&formulas[&cell], &num) {
+            Ok(f) => {
+                disp.insert(cell, fmt_num(f));
+                num.insert(cell, f);
+            }
+            Err(e) => {
+                disp.insert(cell, e);
+            }
+        }
+    }
+    let sorted_set: HashSet<_> = sorted.iter().cloned().collect();
+    for &cell in &formula_cells {
+        if !sorted_set.contains(&cell) {
+            disp.insert(cell, "#CYCLE".into());
+        }
+    }
+    (disp, num)
+}
+
+// ── Thread-local state ────────────────────────────────────────────────────────
+
+thread_local! {
+    static FORMULAS: RefCell<HashMap<(usize, usize), String>> = RefCell::new(HashMap::new());
+    static DISP:     RefCell<HashMap<(usize, usize), String>> = RefCell::new(HashMap::new());
+}
+
+// ── Grid helpers ──────────────────────────────────────────────────────────────
+
+fn get_cell_val(row: usize, col: usize) -> String {
+    DISP.with(|d| d.borrow().get(&(row, col)).cloned().unwrap_or_default())
+}
+
+// Save formula data, recompute display values, and bump update_counter.
+fn commit_cell(engine: &mut RmlEngine, row: usize, col: usize) {
+    let formula = engine.get_string_property_of_node("cell_editor", "text", String::new());
+    FORMULAS.with(|f| {
+        let mut f = f.borrow_mut();
+        if formula.is_empty() {
+            f.remove(&(row, col));
+        } else {
+            f.insert((row, col), formula);
+        }
+    });
+    let new_disp = FORMULAS.with(|f| recompute(&f.borrow()).0);
+    DISP.with(|d| *d.borrow_mut() = new_disp);
+    let c = engine.get_number_property_of_node("root", "update_counter", 0.0);
+    engine.set_property_of_node("root", "update_counter", AbstractValue::Number(c + 1.0));
+}
+
+// ── Window / main ─────────────────────────────────────────────────────────────
 
 fn window_conf() -> Conf {
     Conf {
         window_title: "7GUIs – 7. Cells".to_owned(),
-        window_width: 520,
-        window_height: 340,
-        window_resizable: false,
+        window_width: 900,
+        window_height: 550,
+        window_resizable: true,
         platform: miniquad::conf::Platform {
             linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
             ..Default::default()
         },
         ..Default::default()
-    }
-}
-
-const COLS: usize = 5;
-const ROWS: usize = 7;
-const CELL_W: f32 = 90.0;
-const CELL_H: f32 = 28.0;
-const ROW_HDR_W: f32 = 32.0;
-const COL_HDR_H: f32 = 24.0;
-const GRID_X: f32 = 10.0;
-const GRID_Y: f32 = 56.0;
-
-fn col_name(col: usize) -> &'static str {
-    &["A", "B", "C", "D", "E"][col]
-}
-
-fn cell_ref(row: usize, col: usize) -> String {
-    format!("{}{}", col_name(col), row)
-}
-
-fn eval_atom(s: &str, display: &[Vec<String>]) -> f64 {
-    let s = s.trim();
-    if s.is_empty() {
-        return 0.0;
-    }
-    if s.len() >= 2 {
-        let first = s.chars().next().unwrap();
-        if first.is_ascii_alphabetic() {
-            let col = (first.to_ascii_uppercase() as u8).saturating_sub(b'A') as usize;
-            if let Ok(row) = s[1..].parse::<usize>() {
-                if row < ROWS && col < COLS {
-                    return display[row][col].parse::<f64>().unwrap_or(0.0);
-                }
-            }
-        }
-    }
-    s.parse::<f64>().unwrap_or(0.0)
-}
-
-fn eval_formula(formula: &str, display: &[Vec<String>]) -> String {
-    if formula.is_empty() {
-        return String::new();
-    }
-    if !formula.starts_with('=') {
-        return formula.to_string();
-    }
-    let expr = formula[1..].trim();
-    // Find first binary operator (skip position 0 so cell refs like A0 aren't split)
-    for (i, ch) in expr.char_indices().skip(1) {
-        if matches!(ch, '+' | '-' | '*' | '/') {
-            let lhs = eval_atom(&expr[..i], display);
-            let rhs = eval_atom(&expr[i + ch.len_utf8()..], display);
-            let result = match ch {
-                '+' => lhs + rhs,
-                '-' => lhs - rhs,
-                '*' => lhs * rhs,
-                '/' => {
-                    if rhs == 0.0 {
-                        return "#DIV/0".to_string();
-                    }
-                    lhs / rhs
-                }
-                _ => unreachable!(),
-            };
-            return fmt_num(result);
-        }
-    }
-    let val = eval_atom(expr, display);
-    fmt_num(val)
-}
-
-fn fmt_num(v: f64) -> String {
-    if v.is_nan() || v.is_infinite() {
-        return "#ERR".to_string();
-    }
-    if v.fract() == 0.0 {
-        format!("{}", v as i64)
-    } else {
-        let s = format!("{:.4}", v);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
-}
-
-fn recompute(formulas: &[Vec<String>], display: &mut Vec<Vec<String>>) {
-    for _ in 0..2 {
-        for row in 0..ROWS {
-            for col in 0..COLS {
-                display[row][col] = eval_formula(&formulas[row][col], display);
-            }
-        }
-    }
-}
-
-fn screen_to_cell(mx: f32, my: f32) -> Option<(usize, usize)> {
-    let cx = GRID_X + ROW_HDR_W;
-    let cy = GRID_Y + COL_HDR_H;
-    if mx < cx || my < cy {
-        return None;
-    }
-    let col = ((mx - cx) / CELL_W) as usize;
-    let row = ((my - cy) / CELL_H) as usize;
-    if col < COLS && row < ROWS {
-        Some((row, col))
-    } else {
-        None
     }
 }
 
@@ -130,184 +364,375 @@ async fn main() {
         Node {
             id: root
             anchors: fill
+            color: rgba(242, 243, 248, 255)
 
-            string selected_ref: "A0"
-            bool pending_edit: false
+            number sel_row: 0
+            number sel_col: 0
+            number editing_row: 0
+            number editing_col: 0
+            number update_counter: 0
+            bool editing: false
 
-            Row {
-                id: formula_bar
-                number x: 10
-                number y: 10
-                spacing: 6
+            number last_click_time: -10
+            number last_click_row: -1
+            number last_click_col: -1
 
-                Rectangle {
-                    id: ref_box
-                    width: 42
-                    height: 32
-                    color: rgba(230, 230, 230, 255)
-                    border_width: 1
-                    border_color: rgba(190, 190, 190, 255)
-                    radius: 3
-                    Text {
-                        id: ref_text
-                        anchors: center
-                        font_size: 13
-                        text: { $.root.selected_ref.clone() }
-                        color: rgba(50, 50, 50, 255)
+            // Auto-scroll to keep the selection visible (cells start at 0,0 — no header offset)
+            on_sel_row_changed: {
+                let row      = $.root.sel_row;
+                let cell_top = row * 24.0;
+                let cell_bot = cell_top + 24.0;
+                let view_top = $.grid_flick.content_y;
+                let view_h   = $.grid_flick._view_h;
+                if cell_top < view_top {
+                    $.grid_flick.content_y = cell_top;
+                } else if cell_bot > view_top + view_h {
+                    $.grid_flick.content_y = (cell_bot - view_h).max(0.0);
+                }
+            }
+            on_sel_col_changed: {
+                let col        = $.root.sel_col;
+                let cell_left  = col * 90.0;
+                let cell_right = cell_left + 90.0;
+                let view_left  = $.grid_flick.content_x;
+                let view_w     = $.grid_flick._view_w;
+                if cell_left < view_left {
+                    $.grid_flick.content_x = cell_left;
+                } else if cell_right > view_left + view_w {
+                    $.grid_flick.content_x = (cell_right - view_w).max(0.0);
+                }
+            }
+
+            // ── Fixed corner ─────────────────────────────────────────────
+            Rectangle {
+                id: corner
+                x: 0
+                y: 0
+                width: 32
+                height: 24
+                color: rgba(218, 220, 230, 255)
+                border_width: 1
+                border_color: rgba(190, 192, 202, 255)
+            }
+
+            // ── Column headers — clip + sync x with content_x ────────────
+            Rectangle {
+                id: col_hdr_clip
+                x: 32
+                y: 0
+                width:  { $.grid_flick._view_w }
+                height: 24
+                clip: true
+                color: rgba(0, 0, 0, 0)
+
+                Node {
+                    id: col_hdr_content
+                    x: { -$.grid_flick.content_x }
+                    y: 0
+                    width:  { COLS as f32 * 90.0 }
+                    height: 24
+
+                    Repeater {
+                        id: col_hdr_rep
+                        item_count: 10
+
+                        Rectangle {
+                            id: col_hdr
+                            x: { $.this.index as f32 * 90.0 }
+                            y: 0
+                            width: 90
+                            height: 24
+                            border_width: 1
+                            border_color: rgba(190, 192, 202, 255)
+                            color: {
+                                if $.root.sel_col == $.this.index as f32 {
+                                    Color::from_rgba(170, 195, 240, 255)
+                                } else {
+                                    Color::from_rgba(218, 220, 230, 255)
+                                }
+                            }
+                            Text {
+                                anchors: center
+                                font_size: 13
+                                text: { col_char($.this.index as usize).to_string() }
+                                color: rgba(60, 62, 72, 255)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Row headers — clip + sync y with content_y ────────────────
+            Rectangle {
+                id: row_hdr_clip
+                x: 0
+                y: 24
+                width:  32
+                height: { $.grid_flick._view_h }
+                clip: true
+                color: rgba(0, 0, 0, 0)
+
+                Node {
+                    id: row_hdr_content
+                    x: 0
+                    y: { -$.grid_flick.content_y }
+                    width:  32
+                    height: { ROWS as f32 * 24.0 }
+
+                    Repeater {
+                        id: row_hdr_rep
+                        item_count: 10
+
+                        Rectangle {
+                            id: row_hdr
+                            x: 0
+                            y: { $.this.index as f32 * 24.0 }
+                            width: 32
+                            height: 24
+                            border_width: 1
+                            border_color: rgba(190, 192, 202, 255)
+                            color: {
+                                if $.root.sel_row == $.this.index as f32 {
+                                    Color::from_rgba(170, 195, 240, 255)
+                                } else {
+                                    Color::from_rgba(218, 220, 230, 255)
+                                }
+                            }
+                            Text {
+                                anchors: center
+                                font_size: 11
+                                text: { $.this.index.to_string() }
+                                color: rgba(60, 62, 72, 255)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Flickable — data cells only ───────────────────────────────
+            Flickable {
+                id: grid_flick
+                x: 32
+                y: 24
+                width:  { $.root.computed_width  - 32.0 }
+                height: { $.root.computed_height - 24.0 }
+                content_width:  900    // 10 * 90
+                content_height: 240    // 10 * 24
+                scroll_step_y: 24
+                scroll_step_x: 90
+
+                Node {
+                    id: grid_content
+                    x: { -$.grid_flick.content_x }
+                    y: { -$.grid_flick.content_y }
+                    width:  900
+                    height: 240
+
+                    // Data cells (10 × 10 = 100)
+                    Repeater {
+                        id: cell_rep
+                        item_count: 100
+
+                        Rectangle {
+                            id: cell
+                            x: { ($.this.index as u32 % COLS as u32) as f32 * 90.0 }
+                            y: { ($.this.index as u32 / COLS as u32) as f32 * 24.0 }
+                            width: 90
+                            height: 24
+                            number _row: { ($.this.index as u32 / COLS as u32) as f32 }
+                            number _col: { ($.this.index as u32 % COLS as u32) as f32 }
+                            string _val: {
+                                let _ = $.root.update_counter;
+                                get_cell_val($.cell._row as usize, $.cell._col as usize)
+                            }
+                            bool _h: false
+                            bool _sel: {
+                                $.root.sel_row == $.cell._row
+                                && $.root.sel_col == $.cell._col
+                            }
+                            bool _editing: {
+                                $.root.editing
+                                && $.root.editing_row == $.cell._row
+                                && $.root.editing_col == $.cell._col
+                            }
+                            color: {
+                                if $.cell._editing || $.cell._sel {
+                                    Color::from_rgba(190, 215, 255, 255)
+                                } else if $.cell._h {
+                                    Color::from_rgba(240, 245, 255, 255)
+                                } else {
+                                    Color::from_rgba(255, 255, 255, 255)
+                                }
+                            }
+                            border_color: {
+                                if $.cell._editing || $.cell._sel {
+                                    Color::from_rgba(66, 133, 244, 255)
+                                } else {
+                                    Color::from_rgba(190, 192, 202, 255)
+                                }
+                            }
+                            border_width: {
+                                if $.cell._editing || $.cell._sel { 2.0 } else { 1.0 }
+                            }
+                            Text {
+                                id: cell_lbl
+                                x: 4
+                                y: 6
+                                font_size: 12
+                                visible: { !$.cell._editing }
+                                text: { $.cell._val.clone() }
+                                color: {
+                                    let v = $.cell._val.clone();
+                                    if v.starts_with('#') {
+                                        Color::from_rgba(190, 40, 40, 255)
+                                    } else {
+                                        Color::from_rgba(28, 30, 36, 255)
+                                    }
+                                }
+                            }
+                            MouseArea {
+                                id: cell_ma
+                                anchors: fill
+                                on_mouse_enter: { $.cell._h = true; }
+                                on_mouse_leave: { $.cell._h = false; }
+                                on_click: {
+                                    let row = $.cell._row;
+                                    let col = $.cell._col;
+
+                                    // Click inside the already-editing cell → let the editor keep focus
+                                    if $.root.editing
+                                        && $.root.editing_row == row
+                                        && $.root.editing_col == col
+                                    {
+                                        return;
+                                    }
+
+                                    if $.root.editing {
+                                        let er = $.root.editing_row as usize;
+                                        let ec = $.root.editing_col as usize;
+                                        commit_cell(engine, er, ec);
+                                        $.root.editing = false;
+                                    }
+
+                                    $.root.sel_row = row;
+                                    $.root.sel_col = col;
+
+                                    let now = get_time() as f32;
+                                    let last_time = $.root.last_click_time;
+                                    let last_row  = $.root.last_click_row;
+                                    let last_col  = $.root.last_click_col;
+                                    let is_dbl = last_row == row
+                                        && last_col == col
+                                        && now - last_time < 0.5;
+
+                                    $.root.last_click_time = now;
+                                    $.root.last_click_row  = row;
+                                    $.root.last_click_col  = col;
+
+                                    if is_dbl {
+                                        let formula = FORMULAS.with(|f| {
+                                            f.borrow()
+                                                .get(&(row as usize, col as usize))
+                                                .cloned()
+                                                .unwrap_or_default()
+                                        });
+                                        $.cell_editor.text = formula;
+                                        $.root.editing_row = row;
+                                        $.root.editing_col = col;
+                                        $.root.editing = true;
+                                        $.cell_editor.focus();
+                                    } else {
+                                        engine.set_focused_node("nav_sink");
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Cell editor — position within grid_content (no header offset)
+                    TextField {
+                        id: cell_editor
+                        visible: { $.root.editing }
+                        x: { $.root.editing_col * 90.0 }
+                        y: { $.root.editing_row * 24.0 }
+                        width: 90
+                        height: 24
+                        font_size: 12
+                        on_submit: {
+                            let edit_row = $.root.editing_row as usize;
+                            let edit_col = $.root.editing_col as usize;
+                            commit_cell(engine, edit_row, edit_col);
+                            $.root.editing = false;
+                            engine.set_focused_node("nav_sink");
+                            let new_r = (edit_row + 1).min(ROWS - 1) as f32;
+                            $.root.sel_row = new_r;
+                            $.root.sel_col = $.root.editing_col;
+                        }
+                        on_cancel: {
+                            let edit_row = $.root.editing_row as usize;
+                            let edit_col = $.root.editing_col as usize;
+                            let orig = FORMULAS.with(|f| {
+                                f.borrow()
+                                    .get(&(edit_row, edit_col))
+                                    .cloned()
+                                    .unwrap_or_default()
+                            });
+                            engine.set_property_of_node(
+                                "cell_editor", "text",
+                                AbstractValue::String(orig),
+                            );
+                            $.root.editing = false;
+                            engine.set_focused_node("nav_sink");
+                        }
                     }
                 }
 
-                TextField {
-                    id: formula_input
-                    width: 440
-                    height: 32
-                    placeholder: "value or =formula"
-                    font_size: 14
-                    on_submit: {
-                        $.root.pending_edit = true;
+                // Keyboard sink — outside grid_content so it doesn't scroll
+                TextInput {
+                    id: nav_sink
+                    width: 0
+                    height: 0
+                    on_key_pressed: {
+                        if let Some(key) = get_key_event!(engine) {
+                            let sr = $.root.sel_row as isize;
+                            let sc = $.root.sel_col as isize;
+                            let (mut nr, mut nc) = (sr, sc);
+                            match key {
+                                KeyCode::Up    => nr -= 1,
+                                KeyCode::Down  => nr += 1,
+                                KeyCode::Left  => nc -= 1,
+                                KeyCode::Right => nc += 1,
+                                KeyCode::Tab   => nc += 1,
+                                _ => {}
+                            }
+                            let nr = nr.clamp(0, (ROWS - 1) as isize) as f32;
+                            let nc = nc.clamp(0, (COLS - 1) as isize) as f32;
+                            $.root.sel_row = nr;
+                            $.root.sel_col = nc;
+                        }
                     }
                 }
+            }
+
+            FpsCounter {
+                anchors: top | right
+                top_margin: 14
+                right_margin: 18
             }
         }
     );
 
-    let mut formulas: Vec<Vec<String>> = vec![vec!["".to_string(); COLS]; ROWS];
-    let mut display: Vec<Vec<String>> = vec![vec!["".to_string(); COLS]; ROWS];
-    let mut selected: Option<(usize, usize)> = Some((0, 0));
-
-    let header_bg = Color::from_rgba(220, 220, 230, 255);
-    let cell_bg = WHITE;
-    let sel_bg = Color::from_rgba(190, 215, 255, 255);
-    let border_col = Color::from_rgba(190, 190, 190, 255);
-    let text_col = Color::from_rgba(30, 30, 30, 255);
+    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+        .await
+        .unwrap();
+    engine.add_font("liberation".to_string(), font);
+    engine.set_default_font("liberation");
+    engine.set_focused_node("nav_sink");
 
     loop {
         engine.process_events();
-
-        // Left-click on grid
-        if is_mouse_button_pressed(MouseButton::Left) {
-            let (mx, my) = mouse_position();
-            if let Some((row, col)) = screen_to_cell(mx, my) {
-                selected = Some((row, col));
-                let r = cell_ref(row, col);
-                engine.set_property_of_node("root", "selected_ref", AbstractValue::String(r));
-                // Populate formula bar with current formula
-                let formula = formulas[row][col].clone();
-                engine.set_property_of_node(
-                    "formula_input",
-                    "text",
-                    AbstractValue::String(formula),
-                );
-            }
-        }
-
-        // Arrow key navigation (when formula bar not being edited)
-        if let Some((row, col)) = selected {
-            let mut nr = row as isize;
-            let mut nc = col as isize;
-            if is_key_pressed(KeyCode::Up) {
-                nr -= 1;
-            }
-            if is_key_pressed(KeyCode::Down) {
-                nr += 1;
-            }
-            if is_key_pressed(KeyCode::Left) {
-                nc -= 1;
-            }
-            if is_key_pressed(KeyCode::Right) {
-                nc += 1;
-            }
-            if is_key_pressed(KeyCode::Tab) {
-                nc += 1;
-            }
-            let nr = nr.clamp(0, (ROWS - 1) as isize) as usize;
-            let nc = nc.clamp(0, (COLS - 1) as isize) as usize;
-            if nr != row || nc != col {
-                selected = Some((nr, nc));
-                let r = cell_ref(nr, nc);
-                engine.set_property_of_node("root", "selected_ref", AbstractValue::String(r));
-                let formula = formulas[nr][nc].clone();
-                engine.set_property_of_node(
-                    "formula_input",
-                    "text",
-                    AbstractValue::String(formula),
-                );
-            }
-        }
-
-        // Handle pending edit (Enter pressed in formula bar)
-        if engine.get_bool_property_of_node("root", "pending_edit", false) {
-            engine.set_property_of_node("root", "pending_edit", AbstractValue::Bool(false));
-            if let Some((row, col)) = selected {
-                let formula =
-                    engine.get_string_property_of_node("formula_input", "text", String::new());
-                formulas[row][col] = formula;
-                recompute(&formulas, &mut display);
-                // Move selection down after Enter
-                if row + 1 < ROWS {
-                    let new_row = row + 1;
-                    selected = Some((new_row, col));
-                    let r = cell_ref(new_row, col);
-                    engine.set_property_of_node("root", "selected_ref", AbstractValue::String(r));
-                    let next_formula = formulas[new_row][col].clone();
-                    engine.set_property_of_node(
-                        "formula_input",
-                        "text",
-                        AbstractValue::String(next_formula),
-                    );
-                }
-            }
-        }
-
-        // Draw
-        clear_background(Color::from_rgba(248, 248, 248, 255));
-
-        // Column headers
-        for col in 0..COLS {
-            let x = GRID_X + ROW_HDR_W + col as f32 * CELL_W;
-            let y = GRID_Y;
-            draw_rectangle(x, y, CELL_W, COL_HDR_H, header_bg);
-            draw_rectangle_lines(x, y, CELL_W, COL_HDR_H, 1.0, border_col);
-            draw_text(
-                col_name(col),
-                x + CELL_W / 2.0 - 5.0,
-                y + 16.0,
-                14.0,
-                text_col,
-            );
-        }
-
-        // Row headers
-        for row in 0..ROWS {
-            let x = GRID_X;
-            let y = GRID_Y + COL_HDR_H + row as f32 * CELL_H;
-            draw_rectangle(x, y, ROW_HDR_W, CELL_H, header_bg);
-            draw_rectangle_lines(x, y, ROW_HDR_W, CELL_H, 1.0, border_col);
-            draw_text(&row.to_string(), x + 10.0, y + 19.0, 13.0, text_col);
-        }
-
-        // Cells
-        for row in 0..ROWS {
-            for col in 0..COLS {
-                let x = GRID_X + ROW_HDR_W + col as f32 * CELL_W;
-                let y = GRID_Y + COL_HDR_H + row as f32 * CELL_H;
-                let bg = if selected == Some((row, col)) {
-                    sel_bg
-                } else {
-                    cell_bg
-                };
-                draw_rectangle(x, y, CELL_W, CELL_H, bg);
-                draw_rectangle_lines(x, y, CELL_W, CELL_H, 1.0, border_col);
-                let val = &display[row][col];
-                if !val.is_empty() {
-                    draw_text(val, x + 4.0, y + 19.0, 13.0, text_col);
-                }
-            }
-        }
-
-        // RML formula bar on top
+        clear_background(Color::from_rgba(242, 243, 248, 255));
         rml_core::draw::draw_root(&mut engine);
-
         next_frame().await
     }
 }

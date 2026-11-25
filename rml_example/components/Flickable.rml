@@ -1,0 +1,73 @@
+
+Rectangle {
+    id: flickable_root
+    clip: true
+    color: rgba(0, 0, 0, 0)
+
+    number content_x: 0
+    number content_y: 0
+    number content_width: 0
+    number content_height: 0
+    bool show_vscroll: { $.flickable_root.content_height > $.flickable_root.computed_height }
+    bool show_hscroll: { $.flickable_root.content_width  > $.flickable_root.computed_width  }
+    number scroll_step_x: 60
+    number scroll_step_y: 60
+
+    number _vbar_w: { if $.flickable_root.show_vscroll { 12.0 } else { 0.0 } }
+    number _hbar_h: { if $.flickable_root.show_hscroll { 12.0 } else { 0.0 } }
+    number _view_w:  { $.flickable_root.computed_width  - $.flickable_root._vbar_w }
+    number _view_h:  { $.flickable_root.computed_height - $.flickable_root._hbar_h }
+
+    // Caller's children go here — before the scrollbars so they render underneath
+    Children { id: flickable_root_children }
+
+    // Vertical scrollbar
+    Scrollbar {
+        id: flickable_vscroll
+        horizontal: false
+        x: { $.flickable_root._view_w }
+        y: 0
+        width:  { $.flickable_root._vbar_w }
+        height: { $.flickable_root._view_h }
+        visible: { $.flickable_root.show_vscroll }
+        value:        { $.flickable_root.content_y }
+        page_size:    { $.flickable_root._view_h }
+        content_size: { $.flickable_root.content_height }
+        on_value_changed: { $.flickable_root.content_y = $.flickable_vscroll.value; }
+    }
+
+    // Horizontal scrollbar
+    Scrollbar {
+        id: flickable_hscroll
+        horizontal: true
+        x: 0
+        y: { $.flickable_root._view_h }
+        width:  { $.flickable_root._view_w }
+        height: { $.flickable_root._hbar_h }
+        visible: { $.flickable_root.show_hscroll }
+        value:        { $.flickable_root.content_x }
+        page_size:    { $.flickable_root._view_w }
+        content_size: { $.flickable_root.content_width }
+        on_value_changed: { $.flickable_root.content_x = $.flickable_hscroll.value; }
+    }
+
+    // Wheel area — defined last so it's topmost among the flickable's own nodes;
+    // consume_mouse_wheel prevents content children from handling the wheel too.
+    MouseArea {
+        id: flickable_wheel_area
+        anchors: fill
+        consume_mouse_wheel: true
+        on_mouse_wheel: {
+            let dy = get_mouse_wheel_delta_y!(engine);
+            let dx = get_mouse_wheel_delta_x!(engine);
+            if dy != 0.0 {
+                let max_y = ($.flickable_root.content_height - $.flickable_root._view_h).max(0.0);
+                $.flickable_root.content_y = ($.flickable_root.content_y - dy.signum() * $.flickable_root.scroll_step_y).clamp(0.0, max_y);
+            }
+            if dx != 0.0 {
+                let max_x = ($.flickable_root.content_width - $.flickable_root._view_w).max(0.0);
+                $.flickable_root.content_x = ($.flickable_root.content_x - dx.signum() * $.flickable_root.scroll_step_x).clamp(0.0, max_x);
+            }
+        }
+    }
+}

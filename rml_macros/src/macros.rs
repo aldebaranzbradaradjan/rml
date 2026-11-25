@@ -1311,7 +1311,8 @@ impl RmlNode {
         ancestor_is_repeater: bool
     ) -> NodeCode {
         // Read and parse the component file
-        let file_content = fs::read_to_string(&component_def.path).unwrap();
+        let raw_file_content = fs::read_to_string(&component_def.path).unwrap();
+        let (children_slot_id_raw, file_content) = extract_children_slot(&raw_file_content);
 
         // we need to perform the id diversification in advance
         // to be able to find it in the properties_mapping
@@ -1347,6 +1348,13 @@ impl RmlNode {
             file_content
         };
 
+        // Compute slot id after the main id replacement (e.g. flickable_root_children → grid_flick_children)
+        let children_slot_id = if !children_slot_id_raw.is_empty() && !original_id.is_empty() {
+            children_slot_id_raw.replace(original_id, &n_id)
+        } else {
+            children_slot_id_raw
+        };
+
         let raw_tokens: proc_macro::TokenStream = file_content.parse().unwrap();
         let raw_ts2: proc_macro2::TokenStream = raw_tokens.into();
         let transformed_ts = transform_dollar_tokens(raw_ts2, &n_id, parent_id, properties_mapping, node_hierarchy);
@@ -1380,8 +1388,14 @@ impl RmlNode {
             }
         }
 
-        // Add children from this instance to the component
-        component_node.children.extend(self.children.clone());
+        // Add children from this instance to the component (into the Children slot if present)
+        if !children_slot_id.is_empty() && !self.children.is_empty() {
+            if !find_and_insert_into_slot(&mut component_node, &children_slot_id, self.children.clone()) {
+                component_node.children.extend(self.children.clone());
+            }
+        } else {
+            component_node.children.extend(self.children.clone());
+        }
         components.extend(parent_components.clone());
 
         // Generate the component with the applied properties
@@ -1572,7 +1586,8 @@ impl RmlNode {
         (HashMap<String, AbstractValue>, Vec<(String, Vec<String>)>)
     {
         // Read and parse the component file
-        let file_content = fs::read_to_string(&component_def.path).unwrap();
+        let raw_file_content = fs::read_to_string(&component_def.path).unwrap();
+        let (children_slot_id_raw, file_content) = extract_children_slot(&raw_file_content);
 
         // Determine the new id for this component instance (same logic as generate)
         let re = Regex::new(r#"id:\s*(\w+)"#).unwrap();
@@ -1594,6 +1609,12 @@ impl RmlNode {
             file_content.replace(&original_id, &n_id)
         } else {
             file_content
+        };
+
+        let children_slot_id = if !children_slot_id_raw.is_empty() && !original_id.is_empty() {
+            children_slot_id_raw.replace(&original_id, &n_id)
+        } else {
+            children_slot_id_raw
         };
 
         let tokens: proc_macro::TokenStream = file_content.parse().unwrap();
@@ -1631,8 +1652,14 @@ impl RmlNode {
             }
         }
         
-        // Add children from this instance to the component
-        component_node.children.extend(self.children.clone());
+        // Add children from this instance to the component (into the Children slot if present)
+        if !children_slot_id.is_empty() && !self.children.is_empty() {
+            if !find_and_insert_into_slot(&mut component_node, &children_slot_id, self.children.clone()) {
+                component_node.children.extend(self.children.clone());
+            }
+        } else {
+            component_node.children.extend(self.children.clone());
+        }
 
         // Generate the component with the applied properties
         let (mut properties, node_hierarchy) = component_node.pre_generate_with_components_and_counter(&components, id_counter);
@@ -1648,6 +1675,37 @@ impl RmlNode {
 
         (properties, node_hierarchy)
     }
+}
+
+/// Extract the `Children { id: X }` slot id from a component file and replace
+/// `Children {` with `Node {`.  Returns (slot_id, modified_content).
+/// If no `Children` node is found the slot_id is empty and the content is unchanged.
+fn extract_children_slot(file_content: &str) -> (String, String) {
+    let re = Regex::new(r"(?s)Children\s*\{[^}]*?id\s*:\s*(\w+)").unwrap();
+    let slot_id = re.captures(file_content)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_default();
+    let new_content = file_content.replace("Children {", "Node {");
+    (slot_id, new_content)
+}
+
+/// Recursively find the node with the given `slot_id` and append `children` to it.
+/// Returns true if the slot was found.
+fn find_and_insert_into_slot(node: &mut RmlNode, slot_id: &str, children: Vec<RmlNode>) -> bool {
+    let node_id = node.properties.iter().find_map(|(_, k, v)| {
+        if k.to_string() == "id" { Some(v.to_string()) } else { None }
+    }).unwrap_or_default();
+    if node_id == slot_id {
+        node.children.extend(children);
+        return true;
+    }
+    for child in &mut node.children {
+        if find_and_insert_into_slot(child, slot_id, children.clone()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Returns true if a function defined in an RML block needs `engine: &mut RmlEngine`

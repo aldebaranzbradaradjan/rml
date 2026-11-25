@@ -1457,21 +1457,37 @@ impl RmlEngine {
 
     fn is_point_inside_node(&self, node_id: NodeId, x: f32, y: f32) -> bool {
         // Use pre-computed absolute geometry from draw phase
-        if let Some(node) = self.arena.get_node(node_id) {
-            let computed_abs_x = self.get_number_property_of_node(&node.id, "computed_x", 0.0);
-            let computed_abs_y = self.get_number_property_of_node(&node.id, "computed_y", 0.0);
-            let computed_width = self.get_number_property_of_node(&node.id, "computed_width", 0.0);
-            let computed_height =
-                self.get_number_property_of_node(&node.id, "computed_height", 0.0);
-
-            // Now we can directly compare with mouse coordinates (both in window coordinates)
-            x >= computed_abs_x
-                && x <= computed_abs_x + computed_width
-                && y >= computed_abs_y
-                && y <= computed_abs_y + computed_height
-        } else {
-            false
+        let node = match self.arena.get_node(node_id) {
+            Some(n) => n,
+            None => return false,
+        };
+        let cx = self.get_number_property_of_node(&node.id, "computed_x", 0.0);
+        let cy = self.get_number_property_of_node(&node.id, "computed_y", 0.0);
+        let cw = self.get_number_property_of_node(&node.id, "computed_width", 0.0);
+        let ch = self.get_number_property_of_node(&node.id, "computed_height", 0.0);
+        if !(x >= cx && x <= cx + cw && y >= cy && y <= cy + ch) {
+            return false;
         }
+        // Also clip against every ancestor with clip: true
+        let mut parent_id = node.parent;
+        while let Some(pid) = parent_id {
+            if let Some(parent) = self.arena.get_node(pid) {
+                let clip = self.get_bool_property_of_node(&parent.id, "clip", false);
+                if clip {
+                    let px = self.get_number_property_of_node(&parent.id, "computed_x", 0.0);
+                    let py = self.get_number_property_of_node(&parent.id, "computed_y", 0.0);
+                    let pw = self.get_number_property_of_node(&parent.id, "computed_width", 0.0);
+                    let ph = self.get_number_property_of_node(&parent.id, "computed_height", 0.0);
+                    if !(x >= px && x <= px + pw && y >= py && y <= py + ph) {
+                        return false;
+                    }
+                }
+                parent_id = parent.parent;
+            } else {
+                break;
+            }
+        }
+        true
     }
 
     pub fn get_mouse_position(&self) -> (f32, f32) {

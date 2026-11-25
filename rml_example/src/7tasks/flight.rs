@@ -7,7 +7,7 @@ fn window_conf() -> Conf {
     Conf {
         window_title: "7GUIs – 3. Flight Booker".to_owned(),
         window_width: 400,
-        window_height: 400,
+        window_height: 760,
         window_resizable: false,
         platform: miniquad::conf::Platform {
             linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
@@ -32,16 +32,6 @@ async fn main() {
             bool is_return: false
             string status_msg: ""
 
-            fn is_valid_date(s: String) -> bool {
-                if s.len() != 10 { return false; }
-                let b = s.as_bytes();
-                if b[2] != b'.' || b[5] != b'.' { return false; }
-                let d_ok = s[0..2].parse::<u32>().map_or(false, |x| x >= 1 && x <= 31);
-                let m_ok = s[3..5].parse::<u32>().map_or(false, |x| x >= 1 && x <= 12);
-                let y_ok = s[6..10].parse::<u32>().map_or(false, |y| y >= 2000 && y <= 2099);
-                d_ok && m_ok && y_ok
-            }
-
             Text {
                 id: title_text
                 text: "Flight Booker"
@@ -54,7 +44,7 @@ async fn main() {
             Row {
                 id: toggle_row
                 anchors: horizontal_center | top
-                top_margin: 60
+                top_margin: 55
                 spacing: 0
 
                 Rectangle {
@@ -98,82 +88,39 @@ async fn main() {
 
             Text {
                 id: t1_lbl
-                text: "Departure date (DD.MM.YYYY):"
+                text: "Date de départ :"
                 number x: 60
-                number y: 118
+                number y: 103
                 font_size: 14
                 color: rgba(60, 60, 60, 255)
             }
 
-            TextField {
+            DatePicker {
                 id: t1_input
                 number x: 60
-                number y: 138
-                width: 280
-                height: 36
-                placeholder: "DD.MM.YYYY"
-                font_size: 15
-            }
-
-            Text {
-                id: t1_error
-                number x: 60
-                number y: 180
-                font_size: 12
-                color: rgba(200, 50, 50, 255)
-                text: {
-                    let t = $.t1_input.text.clone();
-                    if !t.is_empty() && t.len() != 10 {
-                        "Format attendu: DD.MM.YYYY".to_string()
-                    } else {
-                        "".to_string()
-                    }
-                }
+                number y: 123
             }
 
             Text {
                 id: t2_lbl
-                text: "Return date (DD.MM.YYYY):"
+                text: "Date de retour :"
                 number x: 60
-                number y: 202
+                number y: 405
                 font_size: 14
                 color: { if $.root.is_return { Color::from_rgba(60, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
             }
 
-            TextField {
+            DatePicker {
                 id: t2_input
                 number x: 60
-                number y: 222
-                width: 280
-                height: 36
-                placeholder: "DD.MM.YYYY"
-                font_size: 15
-            }
-
-            Text {
-                id: t2_error
-                number x: 60
-                number y: 264
-                font_size: 12
-                color: rgba(200, 50, 50, 255)
-                text: {
-                    if !$.root.is_return {
-                        "".to_string()
-                    } else {
-                        let t = $.t2_input.text.clone();
-                        if !t.is_empty() && t.len() != 10 {
-                            "Format attendu: DD.MM.YYYY".to_string()
-                        } else {
-                            "".to_string()
-                        }
-                    }
-                }
+                number y: 425
+                enabled: { $.root.is_return }
             }
 
             Button {
                 id: book_btn
                 anchors: horizontal_center | top
-                top_margin: 292
+                top_margin: 705
                 radius: 6
 
                 text: "Book"
@@ -181,22 +128,24 @@ async fn main() {
                     let t1 = $.t1_input.text;
                     let t2 = $.t2_input.text;
                     let is_ret = $.root.is_return;
-                    'check: {
-                        if !$.root.is_valid_date(t1.clone()) { break 'check false; }
-                        if is_ret {
-                            if !$.root.is_valid_date(t2.clone()) { break 'check false; }
+                    if t1.is_empty() {
+                        false
+                    } else if is_ret {
+                        if t2.is_empty() {
+                            false
+                        } else {
                             let t1s = format!("{}-{}-{}", &t1[6..], &t1[3..5], &t1[0..2]);
                             let t2s = format!("{}-{}-{}", &t2[6..], &t2[3..5], &t2[0..2]);
                             t2s >= t1s
-                        } else {
-                            true
                         }
+                    } else {
+                        true
                     }
                 }
                 on_click: {
                     $.root.status_msg = match $.root.is_return {
-                        true  => format!("Booked return: {} → {}", $.t1_input.text, $.t2_input.text),
-                        false => format!("Booked one-way on {}", $.t1_input.text),
+                        true  => format!("Réservé aller-retour : {} → {}", $.t1_input.text, $.t2_input.text),
+                        false => format!("Réservé aller simple le {}", $.t1_input.text),
                     };
                 }
             }
@@ -204,7 +153,7 @@ async fn main() {
             Text {
                 id: status_lbl
                 anchors: horizontal_center | top
-                top_margin: 352
+                top_margin: 755
                 font_size: 14
                 color: rgba(60, 160, 60, 255)
                 text: { $.root.status_msg.clone() }

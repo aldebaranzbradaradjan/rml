@@ -1,0 +1,344 @@
+
+Rectangle {
+    id: dp_root
+    width: 280
+    height: 266
+    color: { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
+    radius: { $.palette_number("radius_sm", 4.0) }
+    border_width: 1
+    border_color: {
+        if $.dp_root.enabled {
+            $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
+        } else {
+            $.palette_color("border", Color::from_rgba(225, 225, 232, 255))
+        }
+    }
+
+    string text: ""
+    bool enabled: true
+    number _year: 2026
+    number _month: 11
+    number _day: 0
+    number _sel_month: 0
+    number _sel_year: 0
+
+    // Days in current month
+    number _dim: {
+        let y = $.dp_root._year as u32;
+        let m = $.dp_root._month as u32;
+        (match m {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31u32,
+            4 | 6 | 9 | 11 => 30u32,
+            2 => if y % 400 == 0 || (y % 4 == 0 && y % 100 != 0) { 29u32 } else { 28u32 },
+            _ => 30u32,
+        }) as f32
+    }
+
+    // First weekday of month: 0=Monday … 6=Sunday
+    number _fwd: {
+        let y = $.dp_root._year as u32;
+        let m = $.dp_root._month as u32;
+        let t: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+        let ya = if m < 3 { y - 1 } else { y };
+        let dow_sun = (ya + ya / 4 - ya / 100 + ya / 400 + t[(m as usize) - 1] + 1) % 7;
+        ((dow_sun + 6) % 7) as f32
+    }
+
+    // Month/year label text
+    string _mlbl: {
+        let m = $.dp_root._month as u32;
+        let y = $.dp_root._year as u32;
+        let mn = match m {
+            1  => "Janvier",   2  => "Fevrier",   3  => "Mars",
+            4  => "Avril",     5  => "Mai",        6  => "Juin",
+            7  => "Juillet",   8  => "Aout",       9  => "Septembre",
+            10 => "Octobre",   11 => "Novembre",   12 => "Decembre",
+            _  => "?",
+        };
+        format!("{} {}", mn, y)
+    }
+
+    // ── Header ──────────────────────────────────────────────────────────────
+    Rectangle {
+        id: dp_root_header
+        anchors: horizontal_center | top
+        top_margin: 8
+        width: 272
+        height: 30
+        color: { Color::from_rgba(0, 0, 0, 0) }
+
+        Rectangle {
+            id: dp_root_prev
+            anchors: left | vertical_center
+            width: 26
+            height: 26
+            radius: 4
+            bool _h: false
+            color: {
+                if $.dp_root_prev._h && $.dp_root.enabled {
+                    $.palette_color("surface_hover", Color::from_rgba(234, 238, 245, 255))
+                } else {
+                    Color::from_rgba(0, 0, 0, 0)
+                }
+            }
+            Text {
+                anchors: center
+                text: "‹"
+                font_size: 16
+                color: {
+                    if $.dp_root.enabled {
+                        $.palette_color("text", Color::from_rgba(50, 50, 50, 255))
+                    } else {
+                        $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255))
+                    }
+                }
+            }
+            MouseArea {
+                id: dp_root_prev_ma
+                anchors: fill
+                on_mouse_enter: { $.dp_root_prev._h = true; }
+                on_mouse_leave: { $.dp_root_prev._h = false; }
+                on_click: {
+                    if $.dp_root.enabled {
+                        if $.dp_root._month as u32 == 1 {
+                            $.dp_root._month = 12.0;
+                            $.dp_root._year -= 1.0;
+                        } else {
+                            $.dp_root._month -= 1.0;
+                        }
+                    }
+                }
+            }
+        }
+
+        Text {
+            id: dp_root_mlbl_node
+            anchors: center
+            font_size: 13
+            color: {
+                if $.dp_root.enabled {
+                    $.palette_color("text", Color::from_rgba(40, 40, 40, 255))
+                } else {
+                    $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255))
+                }
+            }
+            text: { $.dp_root._mlbl.clone() }
+        }
+
+        Rectangle {
+            id: dp_root_next
+            anchors: right | vertical_center
+            width: 26
+            height: 26
+            radius: 4
+            bool _h: false
+            color: {
+                if $.dp_root_next._h && $.dp_root.enabled {
+                    $.palette_color("surface_hover", Color::from_rgba(234, 238, 245, 255))
+                } else {
+                    Color::from_rgba(0, 0, 0, 0)
+                }
+            }
+            Text {
+                anchors: center
+                text: "›"
+                font_size: 16
+                color: {
+                    if $.dp_root.enabled {
+                        $.palette_color("text", Color::from_rgba(50, 50, 50, 255))
+                    } else {
+                        $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255))
+                    }
+                }
+            }
+            MouseArea {
+                id: dp_root_next_ma
+                anchors: fill
+                on_mouse_enter: { $.dp_root_next._h = true; }
+                on_mouse_leave: { $.dp_root_next._h = false; }
+                on_click: {
+                    if $.dp_root.enabled {
+                        if $.dp_root._month as u32 == 12 {
+                            $.dp_root._month = 1.0;
+                            $.dp_root._year += 1.0;
+                        } else {
+                            $.dp_root._month += 1.0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Weekday header row ───────────────────────────────────────────────────
+    Row {
+        id: dp_root_wd_row
+        anchors: horizontal_center | top
+        top_margin: 46
+        spacing: 0
+
+        Rectangle {
+            width: 40
+            height: 18
+            color: { Color::from_rgba(0, 0, 0, 0) }
+            Text {
+                anchors: center
+                text: "Lu"
+                font_size: 11
+                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+            }
+        }
+        Rectangle {
+            width: 40
+            height: 18
+            color: { Color::from_rgba(0, 0, 0, 0) }
+            Text {
+                anchors: center
+                text: "Ma"
+                font_size: 11
+                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+            }
+        }
+        Rectangle {
+            width: 40
+            height: 18
+            color: { Color::from_rgba(0, 0, 0, 0) }
+            Text {
+                anchors: center
+                text: "Me"
+                font_size: 11
+                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+            }
+        }
+        Rectangle {
+            width: 40
+            height: 18
+            color: { Color::from_rgba(0, 0, 0, 0) }
+            Text {
+                anchors: center
+                text: "Je"
+                font_size: 11
+                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+            }
+        }
+        Rectangle {
+            width: 40
+            height: 18
+            color: { Color::from_rgba(0, 0, 0, 0) }
+            Text {
+                anchors: center
+                text: "Ve"
+                font_size: 11
+                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+            }
+        }
+        Rectangle {
+            width: 40
+            height: 18
+            color: { Color::from_rgba(0, 0, 0, 0) }
+            Text {
+                anchors: center
+                text: "Sa"
+                font_size: 11
+                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+            }
+        }
+        Rectangle {
+            width: 40
+            height: 18
+            color: { Color::from_rgba(0, 0, 0, 0) }
+            Text {
+                anchors: center
+                text: "Di"
+                font_size: 11
+                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+            }
+        }
+    }
+
+    // ── Calendar grid (6 rows × 7 cols = 42 cells) ──────────────────────────
+    Node {
+        id: dp_root_grid
+        anchors: horizontal_center | top
+        top_margin: 68
+        width: 280
+        height: 192
+
+        Repeater {
+            id: dp_root_cells
+            item_count: 42
+
+            Rectangle {
+                id: dp_root_cell
+                width: 36
+                height: 28
+                x: { ($.this.index as u32 % 7) as f32 * 40.0 }
+                y: { ($.this.index as u32 / 7) as f32 * 32.0 }
+                radius: 4
+
+                number _d: {
+                    let first = $.dp_root._fwd as u32;
+                    let dim   = $.dp_root._dim as u32;
+                    let d = $.this.index as i32 - first as i32 + 1;
+                    if d >= 1 && d <= dim as i32 { d as f32 } else { 0.0 }
+                }
+
+                visible: { $.dp_root_cell._d > 0.0 }
+
+                bool _sel: {
+                    $.dp_root_cell._d > 0.0
+                    && $.dp_root_cell._d == $.dp_root._day
+                    && $.dp_root._month == $.dp_root._sel_month
+                    && $.dp_root._year  == $.dp_root._sel_year
+                }
+
+                bool _h: false
+
+                color: {
+                    if $.dp_root_cell._sel {
+                        $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
+                    } else if $.dp_root_cell._h && $.dp_root.enabled {
+                        $.palette_color("surface_hover", Color::from_rgba(230, 238, 252, 255))
+                    } else {
+                        Color::from_rgba(0, 0, 0, 0)
+                    }
+                }
+
+                Text {
+                    id: dp_root_cell_lbl
+                    anchors: center
+                    font_size: 12
+                    text: { format!("{}", $.dp_root_cell._d as u32) }
+                    color: {
+                        if $.dp_root_cell._sel {
+                            WHITE
+                        } else if $.dp_root.enabled {
+                            $.palette_color("text", Color::from_rgba(40, 40, 40, 255))
+                        } else {
+                            $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255))
+                        }
+                    }
+                }
+
+                MouseArea {
+                    id: dp_root_cell_ma
+                    anchors: fill
+                    enabled: { $.dp_root_cell._d > 0.0 }
+                    on_mouse_enter: { $.dp_root_cell._h = true; }
+                    on_mouse_leave: { $.dp_root_cell._h = false; }
+                    on_click: {
+                        if $.dp_root.enabled {
+                            $.dp_root._day       = $.dp_root_cell._d;
+                            $.dp_root._sel_month = $.dp_root._month;
+                            $.dp_root._sel_year  = $.dp_root._year;
+                            let d = $.dp_root._day as u32;
+                            let m = $.dp_root._month as u32;
+                            let y = $.dp_root._year as u32;
+                            $.dp_root.text = format!("{:02}.{:02}.{:04}", d, m, y);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
