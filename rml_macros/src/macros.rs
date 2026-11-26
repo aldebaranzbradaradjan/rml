@@ -670,7 +670,8 @@ fn insert_default_props(properties: &mut HashMap<String, AbstractValue>, id: &st
     let mut n = |prop: &str, v: AbstractValue| {
         properties.entry(format!("{}.{}", id, prop)).or_insert(v);
     };
-    n("node_name", AbstractValue::String(String::new())); // empty at compile time; runtime uses the actual type str
+    n("node_name", AbstractValue::String(String::new()));
+    n("node_id",   AbstractValue::String(id.to_string()));
     for (prop, value) in node_common_props() {
         n(prop, value);
     }
@@ -803,14 +804,6 @@ impl RmlNode {
     ) -> NodeCode {
         let node_type_str = self._ident.to_string();
 
-        // ListView is a macro-level keyword (virtual pool implementation); no ListView.rml component exists
-        if node_type_str == "ListView" {
-            return self.generate_list_view_with_counter(
-                components, id_counter, properties_mapping, node_hierarchy,
-                parent_id, parent_is_repeater, ancestor_is_repeater,
-            );
-        }
-
         // Check if this is a custom component
         if let Some(component_def) = components.get(&node_type_str) {
             return self.generate_custom_component_with_counter(
@@ -839,7 +832,7 @@ impl RmlNode {
             _ => {
                 let span = self._span;
                 let msg = format!(
-                    "Unknown RML node type '{}'. Valid built-in types: Node, Rectangle, Text, MouseArea, Texture, Repeater, Column, Row, TextInput, Timer, ListView",
+                    "Unknown RML node type '{}'. Valid built-in types: Node, Rectangle, Text, MouseArea, Texture, Repeater, Column, Row, TextInput, Timer",
                     node_type_str
                 );
                 return NodeCode {
@@ -1303,8 +1296,8 @@ impl RmlNode {
                 HashMap::new(),
             ).unwrap();
 
-            // node_name uses the actual type string — emitted separately
             engine.create_property(#temp_node, "node_name".to_string(), AbstractValue::String(#node_type_str.to_string()));
+            engine.create_property(#temp_node, "node_id".to_string(),   AbstractValue::String(#id.to_string()));
             // common default properties (from node_common_props)
             #(#common_props_code)*
             // type-specific default properties (from node_type_specific_props)
@@ -1321,535 +1314,6 @@ impl RmlNode {
         NodeCode { id, node: node_code, fns: functions_code, init: initializer_code }
     }
 
-    /// Generate a ListView node with virtual scrolling (pool-based rendering).
-    ///
-    /// Syntax inside `ListView { }`:
-    ///   model: <model_name>          — the user's data model
-    ///   model.<role>: <type>         — declared roles (string | number | bool | color)
-    ///   item_height: <number>        — height of each row (default 40)
-    ///   pool_size: <number>          — pool depth (default 30)
-    ///   <delegate children>          — exactly one child (the item template)
-    fn generate_list_view_with_counter(
-        &mut self,
-        components: &HashMap<String, ComponentDefinition>,
-        id_counter: &mut u32,
-        properties_mapping: &HashMap<String, AbstractValue>,
-        node_hierarchy: &Vec<(String, Vec<String>)>,
-        parent_id: &str,
-        parent_is_repeater: bool,
-        ancestor_is_repeater: bool,
-    ) -> NodeCode {
-        let id = self.properties.iter().find_map(|(_, k, v)| {
-            if k.to_string() == "id" { Some(v.to_string()) } else { None }
-        }).unwrap_or_else(|| {
-            let n = format!("generated_id_{}", id_counter);
-            *id_counter += 1;
-            n
-        });
-
-        let temp_node = format_ident!("temp_node_{}", id);
-
-        // Extract ListView-specific properties
-        let actual_model: String = self.properties.iter().find_map(|(_, k, v)| {
-            if k.to_string() == "model" {
-                match v {
-                    Value::Lit(syn::Lit::Str(s)) => Some(s.value()),
-                    Value::Ident(i)              => Some(i.to_string()),
-                    _ => None,
-                }
-            } else { None }
-        }).unwrap_or_else(|| format!("{}_model", id));
-
-        let item_height: f32 = self.properties.iter().find_map(|(_, k, v)| {
-            if k.to_string() == "item_height" {
-                match v {
-                    Value::Lit(syn::Lit::Float(f)) => f.base10_parse().ok(),
-                    Value::Lit(syn::Lit::Int(i))   => i.base10_parse::<f32>().ok(),
-                    _ => None,
-                }
-            } else { None }
-        }).unwrap_or(40.0);
-
-        // pool_size: either a literal (static) or a { expr } block (dynamic).
-        // For the dynamic case the initial pool is small; resize_virtual_pool grows it
-        // reactively when the bound property (e.g. computed_height) changes.
-        let pool_size_block: Option<proc_macro2::TokenStream> = self.properties.iter().find_map(|(_, k, v)| {
-            if k.to_string() == "pool_size" {
-                if let Value::Block(ts) = v { Some(ts.clone()) } else { None }
-            } else { None }
-        });
-        let pool_size: u32 = self.properties.iter().find_map(|(_, k, v)| {
-            if k.to_string() == "pool_size" {
-                match v {
-                    Value::Lit(syn::Lit::Int(i))   => i.base10_parse().ok(),
-                    Value::Lit(syn::Lit::Float(f)) => f.base10_parse::<f32>().ok().map(|f| f as u32),
-                    _ => None,
-                }
-            } else { None }
-        // Dynamic expression: seed with a small pool; binding will resize on first frame
-        }).unwrap_or(if pool_size_block.is_some() { 5 } else { 30 });
-
-        // Collect declared model.X roles
-        let role_names: Vec<String> = self.properties.iter().filter_map(|(_, k, _)| {
-            if let PropertyKey::Composed { base, field } = k {
-                if base.to_string() == "model" { return Some(field.to_string()); }
-            }
-            None
-        }).collect();
-        let role_name_strs: Vec<proc_macro2::TokenStream> = role_names.iter()
-            .map(|s| quote! { #s })
-            .collect();
-
-        // Delegate child (the pool item template) — must be exactly one
-        if self.children.is_empty() {
-            panic!("ListView '{}' must have exactly one child (the item delegate)", id);
-        }
-        let delegate = &mut self.children[0];
-
-        // Build the create/delete functions using gen_repeater_functions-style logic
-        let delegate_code = delegate.generate_with_components_and_counter(
-            components, id_counter, properties_mapping, node_hierarchy,
-            &id,
-            true,  // parent_is_repeater=true so $.{id}.model.X works
-            ancestor_is_repeater || true,
-        );
-        let delegate_root_id = delegate_code.id.clone();
-        let delegate_temp_var = format_ident!("temp_node_{}", delegate_root_id);
-        let delegate_child_fns = delegate_code.fns.clone();
-
-        // Pool model name: "{id}_lv_pool"
-        let pool_model = format!("{}_lv_pool", id);
-
-        // ── gen_repeater-style create/delete for the pool ──────────────────────
-        let mut pm = properties_mapping.clone();
-        pm.insert(format!("{}.index", delegate_root_id), AbstractValue::Number(0.0));
-        // Also add "row" as a known property so $.{delegate_root}.row works
-        pm.insert(format!("{}.row", delegate_root_id), AbstractValue::Number(0.0));
-
-        let r_child_code = transform_dollar_tokens(
-            delegate_code.node.clone(), &delegate_root_id, &id, &pm, node_hierarchy,
-        );
-        let r_child_init = transform_dollar_tokens(
-            delegate_code.init.clone(), &delegate_root_id, &id, &pm, node_hierarchy,
-        );
-
-        // Diversify ids (same logic as gen_repeater_functions)
-        let mut replacement_map = Vec::new();
-        collect_children(node_hierarchy, &id, &mut replacement_map);
-
-        let mut r_child_code_string = r_child_code.to_string();
-        let mut r_child_init_string = r_child_init.to_string();
-        for child_id in &replacement_map {
-            let fmt_expr = format!("format!(\"{child_id}_{{}}\", &*new_id)");
-            let pat_sp = format!("\"{}\" . to_string ()", child_id);
-            let pat_ns = format!("\"{}\".to_string()", child_id);
-            let ref_pat = format!("\"{}\"", child_id);
-            let ref_rep = format!("(&{})", fmt_expr);
-            for s in [&mut r_child_code_string, &mut r_child_init_string] {
-                *s = s.replace(&pat_sp,  &fmt_expr);
-                *s = s.replace(&pat_ns,  &fmt_expr);
-                *s = s.replace(&ref_pat, &ref_rep);
-            }
-        }
-        let r_child_code: proc_macro2::TokenStream = r_child_code_string.parse().unwrap();
-        let r_child_init: proc_macro2::TokenStream = r_child_init_string.parse().unwrap();
-
-        // Model-role props on the delegate root
-        let model_field_props_code: proc_macro2::TokenStream = {
-            let dv = format_ident!("temp_node_{}", delegate_root_id);
-            let creators: Vec<proc_macro2::TokenStream> = self.properties.iter().filter_map(|(_, k, v)| {
-                if let PropertyKey::Composed { base, field } = k {
-                    if base.to_string() == "model" {
-                        let field_str = field.to_string();
-                        let default_av = match v.to_string().as_str() {
-                            "string" => quote! { AbstractValue::String(String::new()) },
-                            "bool"   => quote! { AbstractValue::Bool(false) },
-                            "number" => quote! { AbstractValue::Number(0.0) },
-                            "color"  => quote! { AbstractValue::Color(::macroquad::color::WHITE) },
-                            _ => return None,
-                        };
-                        return Some(quote! {
-                            engine.create_property(#dv, #field_str.to_string(), #default_av);
-                        });
-                    }
-                }
-                None
-            }).collect();
-            quote! { #(#creators)* }
-        };
-
-        let create_fn_name = format_ident!("{}_create_item", id);
-        let delete_fn_name = format_ident!("{}_delete_item", id);
-
-        let create_fn = quote! {
-            fn #create_fn_name(engine: &mut RmlEngine, index: u32) -> u32 {
-                let s = format!("{}", index);
-                let new_id: ::std::sync::Arc<str> = ::std::sync::Arc::from(s);
-                let lv_node = engine.get_node_id(#id).unwrap();
-                #delegate_child_fns
-                #r_child_code;
-                engine.add_child(lv_node, #delegate_temp_var);
-                // Built-in row/index props
-                engine.create_property(#delegate_temp_var, "row".to_string(), AbstractValue::Number(index as f32));
-                engine.create_property(#delegate_temp_var, "index".to_string(), AbstractValue::Number(index as f32));
-                // Model role props
-                #model_field_props_code
-                #r_child_init
-                0
-            }
-        };
-
-        let delete_fn = quote! {
-            fn #delete_fn_name(engine: &mut RmlEngine, index: u32) {
-                let item_id = format!("{}_{}", #delegate_root_id, index);
-                if let Some(node_id) = engine.get_node_id(&item_id) {
-                    engine.remove_node(node_id);
-                }
-            }
-        };
-
-        // ── Extra user properties (non-ListView-specific) ──────────────────────
-        let user_props_code: Vec<proc_macro2::TokenStream> = self.properties.iter()
-            .filter_map(|(_, k, v)| {
-                let ks = k.to_string();
-                if ks == "id" || ks == "model" || ks.starts_with("model.")
-                    || ks == "item_height" || ks == "pool_size" { return None; }
-                // Static value properties
-                if !ks.starts_with("on_") {
-                    if let Value::Lit(_) | Value::Ident(_) = v {
-                        let ki = k.to_ident();
-                        let val = value_to_abstract_value(v);
-                        return Some(quote! {
-                            let prop_id = engine.add_property(Property::new(#val));
-                            engine.add_property_to_node(#temp_node, stringify!(#ki).to_string(), prop_id);
-                        });
-                    }
-                }
-                None
-            })
-            .collect();
-
-        // ── Binding initializers (Block-valued props) ─────────────────────────
-        let user_bindings_code: Vec<proc_macro2::TokenStream> = self.properties.iter()
-            .filter_map(|(_, k, v)| {
-                let ks = k.to_string();
-                if ks == "id" || ks == "model" || ks.starts_with("model.")
-                    || ks == "item_height" || ks == "pool_size" || ks.starts_with("on_") { return None; }
-                if let Value::Block(oblock) = v {
-                    let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
-                    let related = find_related_property_for_binding(id.clone(), ks.clone(), block_ts.to_string());
-                    let binding_calls: Vec<proc_macro2::TokenStream> = related.iter().map(|(node, prop)| {
-                        quote! { engine.bind_node_property_to_callback(#node, #prop, cb_id); }
-                    }).collect();
-                    let ki = k.to_ident();
-                    let tn = temp_node.clone();
-                    Some(quote! {
-                        {
-                            let value: AbstractValue = { #block_ts }.into();
-                            let node_name = engine.get_node(#tn).map(|n| n.id.clone()).unwrap_or_default();
-                            engine.set_property_of_node(&node_name, stringify!(#ki), value);
-                            let captured: String = node_name.clone();
-                            let cb_id = engine.add_callback(move |engine| {
-                                let value: AbstractValue = { #block_ts }.into();
-                                engine.set_property_of_node(&captured, stringify!(#ki), value);
-                            });
-                            #(#binding_calls)*
-                        }
-                    })
-                } else { None }
-            })
-            .collect();
-
-        // ── MouseArea for wheel scrolling ─────────────────────────────────────
-        let ma_id = format!("{}_lv_ma", id);
-        let temp_ma = format_ident!("temp_node_{}_lv_ma", id);
-        let id_str = id.as_str();
-        let item_height_f = item_height;
-
-        let wheel_ma_code = quote! {
-            let #temp_ma = engine.add_node(
-                #ma_id.to_string(), ItemTypeEnum::MouseArea, HashMap::new(),
-            ).unwrap();
-            engine.create_property(#temp_ma, "node_name".to_string(), AbstractValue::String("MouseArea".to_string()));
-            engine.create_property(#temp_ma, "x".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_ma, "y".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_ma, "z".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_ma, "width".to_string(),           AbstractValue::Number(0.0));
-            engine.create_property(#temp_ma, "height".to_string(),          AbstractValue::Number(0.0));
-            engine.create_property(#temp_ma, "computed_x".to_string(),      AbstractValue::Number(0.0));
-            engine.create_property(#temp_ma, "computed_y".to_string(),      AbstractValue::Number(0.0));
-            engine.create_property(#temp_ma, "computed_width".to_string(),  AbstractValue::Number(0.0));
-            engine.create_property(#temp_ma, "computed_height".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_ma, "visible".to_string(),         AbstractValue::Bool(true));
-            engine.create_property(#temp_ma, "consume_mouse_wheel".to_string(), AbstractValue::Bool(true));
-            engine.create_property(#temp_ma, "anchors".to_string(),         AbstractValue::String("fill".to_string()));
-        };
-        let wheel_ma_init = quote! {
-            {
-                let cb_id = engine.add_callback(move |engine| {
-                    let (_, dy) = macroquad::input::mouse_wheel();
-                    if dy != 0.0 {
-                        let total = engine.get_number_property_of_node(#id_str, "_total_rows", 0.0);
-                        let view_h = engine.get_number_property_of_node(#id_str, "computed_height", 0.0);
-                        let max_y = (total * #item_height_f - view_h).max(0.0);
-                        let old_y = engine.get_number_property_of_node(#id_str, "content_y", 0.0);
-                        let new_y = (old_y - dy.signum() * #item_height_f).clamp(0.0, max_y);
-                        engine.set_property_of_node(#id_str, "content_y", AbstractValue::Number(new_y));
-                        engine.virtual_list_scroll(#id_str, new_y);
-                    }
-                });
-                engine.add_event_handler(EventType::MouseWheel, &#ma_id, cb_id);
-            }
-        };
-
-        // ── Scrollbar: track + thumb + MA (drag & click) ─────────────────────
-        let vsb_track_id  = format!("{}_lv_vsb_track", id);
-        let vsb_thumb_id  = format!("{}_lv_vsb_thumb", id);
-        let vsb_ma_id     = format!("{}_lv_vsb_ma", id);
-        let temp_vsb_track = format_ident!("temp_node_{}_lv_vsb_track", id);
-        let temp_vsb_thumb = format_ident!("temp_node_{}_lv_vsb_thumb", id);
-        let temp_vsb_ma    = format_ident!("temp_node_{}_lv_vsb_ma", id);
-
-        let scrollbar_code = quote! {
-            let #temp_vsb_track = engine.add_node(
-                #vsb_track_id.to_string(), ItemTypeEnum::Rectangle, HashMap::new(),
-            ).unwrap();
-            engine.create_property(#temp_vsb_track, "node_name".to_string(), AbstractValue::String("Rectangle".to_string()));
-            engine.create_property(#temp_vsb_track, "x".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_track, "y".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_track, "z".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_track, "width".to_string(),           AbstractValue::Number(10.0));
-            engine.create_property(#temp_vsb_track, "height".to_string(),          AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_track, "computed_x".to_string(),      AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_track, "computed_y".to_string(),      AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_track, "computed_width".to_string(),  AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_track, "computed_height".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_track, "visible".to_string(),         AbstractValue::Bool(false));
-            engine.create_property(#temp_vsb_track, "color".to_string(),           AbstractValue::Color(::macroquad::color::Color::new(0.85, 0.85, 0.85, 1.0)));
-            engine.create_property(#temp_vsb_track, "radius".to_string(),          AbstractValue::Number(4.0));
-            // Drag-state properties (written by callbacks, never bound)
-            engine.create_property(#temp_vsb_track, "_drag_active".to_string(),         AbstractValue::Bool(false));
-            engine.create_property(#temp_vsb_track, "_drag_start_mouse_y".to_string(),  AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_track, "_drag_start_content_y".to_string(), AbstractValue::Number(0.0));
-
-            let #temp_vsb_thumb = engine.add_node(
-                #vsb_thumb_id.to_string(), ItemTypeEnum::Rectangle, HashMap::new(),
-            ).unwrap();
-            engine.create_property(#temp_vsb_thumb, "node_name".to_string(), AbstractValue::String("Rectangle".to_string()));
-            engine.create_property(#temp_vsb_thumb, "x".to_string(),               AbstractValue::Number(1.0));
-            engine.create_property(#temp_vsb_thumb, "y".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_thumb, "z".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_thumb, "width".to_string(),           AbstractValue::Number(8.0));
-            engine.create_property(#temp_vsb_thumb, "height".to_string(),          AbstractValue::Number(20.0));
-            engine.create_property(#temp_vsb_thumb, "computed_x".to_string(),      AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_thumb, "computed_y".to_string(),      AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_thumb, "computed_width".to_string(),  AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_thumb, "computed_height".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_thumb, "visible".to_string(),         AbstractValue::Bool(true));
-            engine.create_property(#temp_vsb_thumb, "color".to_string(),           AbstractValue::Color(::macroquad::color::Color::new(0.6, 0.6, 0.6, 1.0)));
-            engine.create_property(#temp_vsb_thumb, "radius".to_string(),          AbstractValue::Number(4.0));
-            engine.add_child(#temp_vsb_track, #temp_vsb_thumb);
-
-            // MA covers the whole track (above thumb) — handles drag & click
-            let #temp_vsb_ma = engine.add_node(
-                #vsb_ma_id.to_string(), ItemTypeEnum::MouseArea, HashMap::new(),
-            ).unwrap();
-            engine.create_property(#temp_vsb_ma, "x".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_ma, "y".to_string(),               AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_ma, "z".to_string(),               AbstractValue::Number(1.0));
-            engine.create_property(#temp_vsb_ma, "anchors".to_string(),         AbstractValue::String("fill".to_string()));
-            engine.create_property(#temp_vsb_ma, "width".to_string(),           AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_ma, "height".to_string(),          AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_ma, "computed_x".to_string(),      AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_ma, "computed_y".to_string(),      AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_ma, "computed_width".to_string(),  AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_ma, "computed_height".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_vsb_ma, "visible".to_string(),         AbstractValue::Bool(true));
-            engine.create_property(#temp_vsb_ma, "is_dragging".to_string(),     AbstractValue::Bool(false));
-            engine.add_child(#temp_vsb_track, #temp_vsb_ma);
-        };
-
-        let scrollbar_init = quote! {
-            // Track geometry + thumb position (reactive on scroll / resize)
-            {
-                let cb_id = engine.add_callback(move |engine| {
-                    let view_w = engine.get_number_property_of_node(#id_str, "computed_width", 0.0);
-                    let view_h = engine.get_number_property_of_node(#id_str, "computed_height", 0.0);
-                    let total  = engine.get_number_property_of_node(#id_str, "_total_rows", 0.0);
-                    let content_h = total * #item_height_f;
-                    let scrollable = content_h > view_h;
-                    engine.set_property_of_node(&#vsb_track_id, "x", AbstractValue::Number(view_w - 10.0));
-                    engine.set_property_of_node(&#vsb_track_id, "height", AbstractValue::Number(view_h));
-                    engine.set_property_of_node(&#vsb_track_id, "visible", AbstractValue::Bool(scrollable));
-                    if scrollable && content_h > 0.0 {
-                        let ratio = view_h / content_h;
-                        let thumb_h = (ratio * view_h).max(20.0).min(view_h);
-                        let cy = engine.get_number_property_of_node(#id_str, "content_y", 0.0);
-                        let thumb_y = (cy / content_h) * view_h;
-                        engine.set_property_of_node(&#vsb_thumb_id, "height", AbstractValue::Number(thumb_h));
-                        engine.set_property_of_node(&#vsb_thumb_id, "y", AbstractValue::Number(thumb_y));
-                    }
-                    engine.virtual_list_refresh(#id_str);
-                });
-                engine.bind_node_property_to_callback(#id_str, "_total_rows", cb_id);
-                engine.bind_node_property_to_callback(#id_str, "content_y", cb_id);
-                engine.bind_node_property_to_callback(#id_str, "computed_width", cb_id);
-                engine.bind_node_property_to_callback(#id_str, "computed_height", cb_id);
-            }
-            // Scrollbar MA — MouseDown: start drag OR jump to position
-            {
-                let cb_id = engine.add_callback(move |engine| {
-                    let (_, mouse_y) = ::macroquad::input::mouse_position();
-                    let track_abs_y = engine.get_number_property_of_node(&#vsb_track_id, "computed_y", 0.0);
-                    let rel_y = mouse_y - track_abs_y;
-                    let thumb_y = engine.get_number_property_of_node(&#vsb_thumb_id, "y", 0.0);
-                    let thumb_h = engine.get_number_property_of_node(&#vsb_thumb_id, "height", 20.0);
-                    if rel_y >= thumb_y && rel_y <= thumb_y + thumb_h {
-                        // Click on thumb: start drag
-                        let cy = engine.get_number_property_of_node(#id_str, "content_y", 0.0);
-                        engine.set_property_of_node(&#vsb_track_id, "_drag_start_mouse_y",   AbstractValue::Number(mouse_y));
-                        engine.set_property_of_node(&#vsb_track_id, "_drag_start_content_y", AbstractValue::Number(cy));
-                        engine.set_property_of_node(&#vsb_track_id, "_drag_active",          AbstractValue::Bool(true));
-                    } else {
-                        // Click on track background: jump to position
-                        let view_h    = engine.get_number_property_of_node(#id_str, "computed_height", 0.0);
-                        let total     = engine.get_number_property_of_node(#id_str, "_total_rows", 0.0);
-                        let content_h = total * #item_height_f;
-                        let max_y     = (content_h - view_h).max(0.0);
-                        let new_y     = (rel_y / view_h * content_h).clamp(0.0, max_y);
-                        engine.set_property_of_node(#id_str, "content_y", AbstractValue::Number(new_y));
-                        engine.virtual_list_scroll(#id_str, new_y);
-                    }
-                });
-                engine.add_event_handler(EventType::MouseDown, &#vsb_ma_id, cb_id);
-            }
-            // MouseMove: drag thumb (fires for all MAs, guard with _drag_active)
-            {
-                let cb_id = engine.add_callback(move |engine| {
-                    if !::macroquad::input::is_mouse_button_down(::macroquad::input::MouseButton::Left) {
-                        engine.set_property_of_node(&#vsb_track_id, "_drag_active", AbstractValue::Bool(false));
-                        return;
-                    }
-                    if !engine.get_bool_property_of_node(&#vsb_track_id, "_drag_active", false) { return; }
-                    let (_, mouse_y)    = ::macroquad::input::mouse_position();
-                    let start_mouse_y   = engine.get_number_property_of_node(&#vsb_track_id, "_drag_start_mouse_y",   0.0);
-                    let start_content_y = engine.get_number_property_of_node(&#vsb_track_id, "_drag_start_content_y", 0.0);
-                    let view_h    = engine.get_number_property_of_node(#id_str, "computed_height", 0.0);
-                    let total     = engine.get_number_property_of_node(#id_str, "_total_rows", 0.0);
-                    let content_h = total * #item_height_f;
-                    let max_y     = (content_h - view_h).max(0.0);
-                    let delta     = mouse_y - start_mouse_y;
-                    // thumb moves delta px → content moves proportionally
-                    let new_y = (start_content_y + delta / view_h * content_h).clamp(0.0, max_y);
-                    engine.set_property_of_node(#id_str, "content_y", AbstractValue::Number(new_y));
-                    engine.virtual_list_scroll(#id_str, new_y);
-                });
-                engine.add_event_handler(EventType::MouseMove, &#vsb_ma_id, cb_id);
-            }
-            // Click (MouseUp): clear drag state
-            {
-                let cb_id = engine.add_callback(move |engine| {
-                    engine.set_property_of_node(&#vsb_track_id, "_drag_active", AbstractValue::Bool(false));
-                });
-                engine.add_event_handler(EventType::Click, &#vsb_ma_id, cb_id);
-            }
-        };
-
-        // ── Container node ────────────────────────────────────────────────────
-        let node_code = quote! {
-            let #temp_node = engine.add_node(
-                #id.to_string(), ItemTypeEnum::Rectangle, HashMap::new(),
-            ).unwrap();
-            engine.create_property(#temp_node, "node_name".to_string(), AbstractValue::String("ListView".to_string()));
-            engine.create_property(#temp_node, "x".to_string(),              AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "y".to_string(),              AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "z".to_string(),              AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "width".to_string(),          AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "height".to_string(),         AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "computed_x".to_string(),     AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "computed_y".to_string(),     AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "computed_width".to_string(),  AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "computed_height".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "clip".to_string(),           AbstractValue::Bool(true));
-            engine.create_property(#temp_node, "color".to_string(),          AbstractValue::Color(::macroquad::color::Color::new(0.0, 0.0, 0.0, 0.0)));
-            engine.create_property(#temp_node, "visible".to_string(),        AbstractValue::Bool(true));
-            engine.create_property(#temp_node, "radius".to_string(),         AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "border_width".to_string(),   AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "border_color".to_string(),   AbstractValue::Color(::macroquad::color::BLACK));
-            engine.create_property(#temp_node, "item_height".to_string(), AbstractValue::Number(#item_height));
-            engine.create_property(#temp_node, "pool_size".to_string(), AbstractValue::Number(#pool_size as f32));
-            engine.create_property(#temp_node, "content_y".to_string(), AbstractValue::Number(0.0));
-            engine.create_property(#temp_node, "_total_rows".to_string(), AbstractValue::Number(0.0));
-            #(#user_props_code)*
-            // MouseArea (topmost — after pool items)
-            #wheel_ma_code
-            engine.add_child(#temp_node, #temp_ma);
-            // Scrollbar track/thumb
-            #scrollbar_code
-            engine.add_child(#temp_node, #temp_vsb_track);
-        };
-
-        // ── Init code ─────────────────────────────────────────────────────────
-        let pool_model_str = pool_model.as_str();
-        let actual_model_str = actual_model.as_str();
-        let delegate_root_str = delegate_root_id.as_str();
-
-        // If pool_size is a { expr } block, generate a reactive binding that
-        // calls resize_virtual_pool whenever the referenced property changes.
-        let pool_size_binding_code: proc_macro2::TokenStream = match pool_size_block {
-            Some(raw_ts) => {
-                let transformed = crate::format::transform_dollar_tokens(
-                    raw_ts, &id, parent_id, properties_mapping, node_hierarchy,
-                );
-                let block_string = transformed.to_string();
-                let related = crate::format::find_related_property_for_binding(
-                    id.clone(), "pool_size".to_string(), block_string,
-                );
-                let binding_calls: Vec<proc_macro2::TokenStream> = related.iter().map(|(node, prop)| {
-                    quote! { engine.bind_node_property_to_callback(#node, #prop, cb_id); }
-                }).collect();
-                let transformed2 = transformed.clone();
-                quote! {
-                    // Evaluate once immediately so the pool reaches its target size right away
-                    {
-                        let _initial_size = (({ #transformed } as f32).ceil() as usize).max(5);
-                        engine.resize_virtual_pool(#id_str, _initial_size);
-                    }
-                    // Reactive: resize whenever the bound property changes
-                    {
-                        let cb_id = engine.add_callback(move |engine| {
-                            let _new_size = (({ #transformed2 } as f32).ceil() as usize).max(5);
-                            engine.resize_virtual_pool(#id_str, _new_size);
-                        });
-                        #(#binding_calls)*
-                    }
-                }
-            }
-            None => quote! {},
-        };
-
-        let init_code = quote! {
-            #(#user_bindings_code)*
-            #wheel_ma_init
-            #scrollbar_init
-            {
-                let _roles: &[&str] = &[ #(#role_name_strs),* ];
-                engine.model_attach(#pool_model_str, #delegate_root_str, #create_fn_name, #delete_fn_name, _roles);
-                engine.register_virtual_list(#id_str, #actual_model_str, #pool_model_str, #delegate_root_str, #pool_size as usize, #item_height, _roles);
-                engine.create_virtual_pool(#pool_model_str, #pool_size as usize);
-            }
-            #pool_size_binding_code
-        };
-
-        // ── Functions ─────────────────────────────────────────────────────────
-        let fns_code = quote! {
-            #create_fn
-            #delete_fn
-        };
-
-        NodeCode { id: id.clone(), node: node_code, fns: fns_code, init: init_code }
-    }
-
     fn generate_custom_component_with_counter(
         &mut self,
         parent_components: &HashMap<String, ComponentDefinition>,
@@ -1863,7 +1327,7 @@ impl RmlNode {
     ) -> NodeCode {
         // Read and parse the component file
         let raw_file_content = fs::read_to_string(&component_def.path).unwrap();
-        let (children_slot_id_raw, file_content) = extract_children_slot(&raw_file_content);
+        let (children_slot_id_raw, file_content, children_slot_replace) = extract_children_slot(&raw_file_content);
 
         // we need to perform the id diversification in advance
         // to be able to find it in the properties_mapping
@@ -1939,14 +1403,25 @@ impl RmlNode {
             }
         }
 
-        // Add children from this instance to the component (into the Children slot if present)
+        // Add children from this instance to the component (into the Children slot if present).
+        // With replace mode, the slot placeholder node is removed and user children take its place directly.
         if !children_slot_id.is_empty() && !self.children.is_empty() {
-            if !find_and_insert_into_slot(&mut component_node, &children_slot_id, self.children.clone()) {
+            let inserted = if children_slot_replace {
+                replace_slot_node_with_children(&mut component_node, &children_slot_id, self.children.clone())
+            } else {
+                find_and_insert_into_slot(&mut component_node, &children_slot_id, self.children.clone())
+            };
+            if !inserted {
                 component_node.children.extend(self.children.clone());
             }
         } else {
             component_node.children.extend(self.children.clone());
         }
+
+        // Forward model.* role declarations from the caller to the internal Repeater,
+        // so that auto_repeater_init registers the right roles and $.id.model.role transforms work.
+        forward_model_props_to_first_repeater(&mut component_node, &self.properties);
+
         components.extend(parent_components.clone());
 
         // Generate the component with the applied properties
@@ -1996,18 +1471,10 @@ impl RmlNode {
         
         let node_type_str = self._ident.to_string();
 
-        // ListView is handled as a virtual engine type (not as a component file),
-        // so it must be dispatched before the custom-component check below.
-        // Fall through to the regular pre-generate path which builds the correct
-        // node_hierarchy with the user's delegate as the first child.
-        if node_type_str != "ListView" {
-            // Check if this is a custom component
-            if let Some(component_def) = components.get(&node_type_str) {
-                // For custom components, we expand them by generating the component's node
-                // and applying the properties passed to the component
-                let cmp = self.pre_generate_custom_component_with_counter(components, component_def, id_counter);
-                return cmp;
-            }
+        // Check if this is a custom component
+        if let Some(component_def) = components.get(&node_type_str) {
+            let cmp = self.pre_generate_custom_component_with_counter(components, component_def, id_counter);
+            return cmp;
         }
 
         // search for the id property and generate a uuid if not found
@@ -2113,10 +1580,10 @@ impl RmlNode {
 
         properties.extend(merged_child_results);
 
-        // For Repeater / ListView: inject model field types under the template root id so that
-        // `$.todos.model.done` / `$.todo_list.model.done` can resolve the type via pm["todo_row.done"].
+        // For Repeater: inject model field types under the template root id so that
+        // `$.todos.model.done` can resolve the type via pm["todo_row.done"].
         // Also inject `index` / `row` so that `$.todo_row.index` / `$.todo_row.row` can be resolved globally.
-        if (node_type_str == "Repeater" || node_type_str == "ListView") && !first_child_id.is_empty() {
+        if node_type_str == "Repeater" && !first_child_id.is_empty() {
             properties.entry(format!("{}.index", first_child_id)).or_insert(AbstractValue::Number(0.0));
             properties.entry(format!("{}.row", first_child_id)).or_insert(AbstractValue::Number(0.0));
             for (_, k, v) in &self.properties {
@@ -2145,7 +1612,7 @@ impl RmlNode {
     {
         // Read and parse the component file
         let raw_file_content = fs::read_to_string(&component_def.path).unwrap();
-        let (children_slot_id_raw, file_content) = extract_children_slot(&raw_file_content);
+        let (children_slot_id_raw, file_content, children_slot_replace) = extract_children_slot(&raw_file_content);
 
         // Determine the new id for this component instance (same logic as generate)
         let re = Regex::new(r#"id:\s*(\w+)"#).unwrap();
@@ -2210,17 +1677,25 @@ impl RmlNode {
             }
         }
         
-        // Add children from this instance to the component (into the Children slot if present)
+        // Add children from this instance to the component (into the Children slot if present).
         if !children_slot_id.is_empty() && !self.children.is_empty() {
-            if !find_and_insert_into_slot(&mut component_node, &children_slot_id, self.children.clone()) {
+            let inserted = if children_slot_replace {
+                replace_slot_node_with_children(&mut component_node, &children_slot_id, self.children.clone())
+            } else {
+                find_and_insert_into_slot(&mut component_node, &children_slot_id, self.children.clone())
+            };
+            if !inserted {
                 component_node.children.extend(self.children.clone());
             }
         } else {
             component_node.children.extend(self.children.clone());
         }
 
+        // Forward model.* role declarations to internal Repeater (pre_generate side).
+        forward_model_props_to_first_repeater(&mut component_node, &self.properties);
+
         // Generate the component with the applied properties
-        let (mut properties, node_hierarchy) = component_node.pre_generate_with_components_and_counter(&components, id_counter);
+        let (mut properties, mut node_hierarchy) = component_node.pre_generate_with_components_and_counter(&components, id_counter);
 
         // Remove global fn-registry entries that came from this component's functions.
         // Component functions are auto-prefixed with the instance id in
@@ -2231,21 +1706,89 @@ impl RmlNode {
             properties.remove(&format!("__fn.{}", fn_name));
         }
 
+        // Fix C: if this component usage has model.* properties and user children,
+        // inject role type info + add outer id as virtual Repeater alias so that
+        // $.outer_id.model.role transforms work in the delegate.
+        let has_model_props = self.properties.iter().any(|(_, k, _)| {
+            if let PropertyKey::Composed { base, .. } = k { base.to_string() == "model" } else { false }
+        });
+        if has_model_props && !self.children.is_empty() {
+            if let Some(delegate_root_id) = self.children[0].properties.iter().find_map(|(_, k, v)| {
+                if k.to_string() == "id" { Some(v.to_string()) } else { None }
+            }) {
+                for (_, k, v) in &self.properties {
+                    if let PropertyKey::Composed { base, field } = k {
+                        if base.to_string() == "model" {
+                            let type_av = match v.to_string().as_str() {
+                                "string" => AbstractValue::String(String::new()),
+                                "bool"   => AbstractValue::Bool(false),
+                                "number" => AbstractValue::Number(0.0),
+                                "color"  => AbstractValue::Color(RED),
+                                _ => continue,
+                            };
+                            properties.insert(format!("{}.{}", delegate_root_id, field), type_av);
+                        }
+                    }
+                }
+                properties.entry(format!("{}.index", delegate_root_id)).or_insert(AbstractValue::Number(0.0));
+                properties.entry(format!("{}.row",   delegate_root_id)).or_insert(AbstractValue::Number(0.0));
+                // Ensure the transform finds delegate_root_id as children[0] for $.n_id.model.role.
+                // Update (not push) so the existing entry — built by the component's pre_generate — has
+                // the delegate root prepended, making `children[0]` point to `todo_row` not `todo_list_pool_rep`.
+                if let Some(entry) = node_hierarchy.iter_mut().find(|(id, _)| id == &n_id) {
+                    if !entry.1.contains(&delegate_root_id) {
+                        entry.1.insert(0, delegate_root_id);
+                    }
+                } else {
+                    node_hierarchy.push((n_id.clone(), vec![delegate_root_id]));
+                }
+            }
+        }
+
         (properties, node_hierarchy)
     }
+}
+
+/// Recursively find the first Repeater node and push `model.*` properties to it.
+/// This lets components that act as delegate containers (like ListView) forward
+/// the caller's role type declarations to the internal Repeater so that
+/// `auto_repeater_init` registers the right roles and `$.id.model.role` transforms work.
+fn forward_model_props_to_first_repeater(node: &mut RmlNode, props: &[(PropertyType, PropertyKey, Value)]) -> bool {
+    if node._ident == "Repeater" {
+        for (pt, pk, pv) in props {
+            if let PropertyKey::Composed { base, .. } = pk {
+                if base.to_string() == "model" {
+                    node.properties.push((pt.clone(), pk.clone(), pv.clone()));
+                }
+            }
+        }
+        return true;
+    }
+    for child in &mut node.children {
+        if forward_model_props_to_first_repeater(child, props) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Extract the `Children { id: X }` slot id from a component file and replace
 /// `Children {` with `Node {`.  Returns (slot_id, modified_content).
 /// If no `Children` node is found the slot_id is empty and the content is unchanged.
-fn extract_children_slot(file_content: &str) -> (String, String) {
+/// If the `Children` block has `replace: true`, the slot node will be replaced by the
+/// caller's children instead of having them inserted inside it.  Returns (slot_id, content, replace_mode).
+fn extract_children_slot(file_content: &str) -> (String, String, bool) {
     let re = Regex::new(r"(?s)Children\s*\{[^}]*?id\s*:\s*(\w+)").unwrap();
     let slot_id = re.captures(file_content)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
         .unwrap_or_default();
-    let new_content = file_content.replace("Children {", "Node {");
-    (slot_id, new_content)
+    let re_replace = Regex::new(r"(?s)Children\s*\{[^}]*?replace\s*:\s*true").unwrap();
+    let replace_mode = re_replace.is_match(file_content);
+    let new_content = file_content
+        .replace("ChildrenReplace {", "Node {")
+        .replace("Children {", "Node {");
+    (slot_id, new_content, replace_mode)
 }
 
 /// Recursively find the node with the given `slot_id` and append `children` to it.
@@ -2260,6 +1803,25 @@ fn find_and_insert_into_slot(node: &mut RmlNode, slot_id: &str, children: Vec<Rm
     }
     for child in &mut node.children {
         if find_and_insert_into_slot(child, slot_id, children.clone()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Recursively find the node with the given `slot_id` and REPLACE it with the caller's children.
+/// Used when `Children { id: X, replace: true }` is declared — the slot node is a placeholder
+/// that gets removed and the user's children take its place directly.
+fn replace_slot_node_with_children(node: &mut RmlNode, slot_id: &str, children: Vec<RmlNode>) -> bool {
+    for i in 0..node.children.len() {
+        let child_id = node.children[i].properties.iter().find_map(|(_, k, v)| {
+            if k.to_string() == "id" { Some(v.to_string()) } else { None }
+        }).unwrap_or_default();
+        if child_id == slot_id {
+            node.children.splice(i..=i, children);
+            return true;
+        }
+        if replace_slot_node_with_children(&mut node.children[i], slot_id, children.clone()) {
             return true;
         }
     }

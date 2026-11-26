@@ -843,24 +843,27 @@ impl RmlEngine {
     // ── Virtual list (ListView) ───────────────────────────────────────────────
 
     /// Register a virtual list view: links `actual_model` data → `pool_model` slots.
-    /// Called by the macro-generated `ListView` init code.
+    /// `template_root` and `roles` are derived from the pool model's already-registered view
+    /// (set by `model_attach` when the pool Repeater was created).
     pub fn register_virtual_list(
         &mut self,
         view_name: &str,
         actual_model: &str,
         pool_model: &str,
-        template_root: &str,
         pool_size: usize,
         item_height: f32,
-        roles: &[&str],
     ) {
+        let (roles, template_root) = self.models.get(pool_model)
+            .and_then(|m| m.views.first())
+            .map(|v| (v.roles.clone(), v.template_id.clone()))
+            .unwrap_or_else(|| (vec![], String::new()));
         self.virtual_views.insert(view_name.to_string(), VirtualView {
             actual_model: actual_model.to_string(),
             pool_model: pool_model.to_string(),
-            template_root: template_root.to_string(),
+            template_root,
             pool_size,
             item_height,
-            roles: roles.iter().map(|s| s.to_string()).collect(),
+            roles,
             first_row: 0,
         });
     }

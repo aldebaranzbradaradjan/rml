@@ -1,0 +1,85 @@
+
+Node {
+    id: root
+    clip: true
+    color: rgba(0, 0, 0, 0)
+
+    // ── Public properties ─────────────────────────────────────────────────────
+    string model: ""       // name of the actual data model
+    number item_height: 40
+    number pool_size: 30
+    number content_y: 0
+    number _total_rows: 0
+
+    // ── Pool Repeater ─────────────────────────────────────────────────────────
+    // model is renamed root_lv_pool → {id}_lv_pool at instantiation.
+    // The caller's Children become the per-slot delegate template.
+    Repeater {
+        id: root_pool_rep
+        model: root_lv_pool
+        Children { id: root_slot, replace: true }
+    }
+
+    // ── Wheel scroll MouseArea (topmost z so it captures before children) ─────
+    MouseArea {
+        id: root_wheel_ma
+        anchors: fill
+        z_index: 10
+        on_wheel: {
+            use ::macroquad::input::KeyCode;
+            let (_, dy) = ::macroquad::input::mouse_wheel();
+            if dy == 0.0 { return; }
+            let view_h    = $.root.computed_height;
+            let content_h = $.root._total_rows * $.root.item_height;
+            let max_y     = (content_h - view_h).max(0.0);
+            if max_y <= 0.0 { return; }
+            let step = if ::macroquad::input::is_key_down(KeyCode::LeftShift)
+                       || ::macroquad::input::is_key_down(KeyCode::RightShift)
+                       { view_h * 0.5 } else { $.root.item_height };
+            let new_y = ($.root.content_y - dy.signum() * step).clamp(0.0, max_y);
+            $.root.content_y = new_y;
+            engine.virtual_list_scroll(&$.root.node_id, new_y);
+        }
+    }
+
+    // ── Vertical scrollbar ────────────────────────────────────────────────────
+    Scrollbar {
+        id: root_vsb
+        x: { $.root.computed_width - 12.0 }
+        y: 0
+        width: 12
+        height: { $.root.computed_height }
+        visible: { $.root_vsb.content_size > $.root_vsb.page_size }
+        value: { $.root.content_y }
+        page_size: { $.root.computed_height }
+        content_size: { $.root._total_rows * $.root.item_height }
+        on_value_changed: {
+            $.root.content_y = $.root_vsb.value;
+            engine.virtual_list_scroll(&$.root.node_id, $.root.content_y);
+        }
+    }
+
+    // ── Initialisation ────────────────────────────────────────────────────────
+    on_ready: {
+        let list_id    = $.root.node_id.clone();
+        let pool_model = format!("{}_lv_pool", list_id);
+        let actual_model = $.root.model.clone();
+        let pool_sz    = ($.root.pool_size as usize).max(5);
+        let item_h     = $.root.item_height;
+
+        // Seed the fixed pool model; this triggers create_fn for each slot.
+        engine.create_virtual_pool(&pool_model, pool_sz);
+        // Link actual model data → pool slots for virtual scrolling.
+        engine.register_virtual_list(&list_id, &actual_model, &pool_model, pool_sz, item_h);
+
+        // React to pool_size changes so dynamic pool_size: { expr } works.
+        {
+            let lid = list_id.clone();
+            let cb = engine.add_callback(move |engine| {
+                let new_sz = (engine.get_number_property_of_node(&lid, "pool_size", 30.0) as usize).max(5);
+                engine.resize_virtual_pool(&lid, new_sz);
+            });
+            engine.bind_node_property_to_callback(&list_id, "pool_size", cb);
+        }
+    }
+}
