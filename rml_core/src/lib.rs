@@ -932,6 +932,13 @@ impl RmlEngine {
         }
     }
 
+    pub fn model_row_count(&self, name: &str) -> usize {
+        match self.models.get(name) {
+            Some(StoredModel { kind: Some(m), .. }) => m.row_count(),
+            _ => 0,
+        }
+    }
+
     /// Re-push all current items. Structural count must not have changed.
     pub fn model_reset(&mut self, name: &str) {
         let keys: Vec<u32> = self

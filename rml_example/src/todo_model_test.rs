@@ -1,13 +1,12 @@
 use rml_core::prelude::*;
 use rml_macros::rml;
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 fn window_conf() -> Conf {
     Conf {
         window_title: "RML Model Comparison".to_owned(),
         window_width: 980,
-        window_height: 680,
+        window_height: 750,
         window_resizable: true,
         platform: miniquad::conf::Platform {
             linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
@@ -18,185 +17,245 @@ fn window_conf() -> Conf {
     }
 }
 
-// ── Vec model (10 000 items pre-allocated) ────────────────────────────────────
+// ── Vec model ─────────────────────────────────────────────────────────────────
 
-thread_local! {
-    static VEC_TODOS: RefCell<Vec<(String, bool)>> = RefCell::new(Vec::new());
+struct VecTodoModel {
+    todos: Vec<(String, bool)>,
 }
 
-struct VecTodoModel;
+impl VecTodoModel {
+    fn new(count: usize) -> Self {
+        Self {
+            todos: (0..count)
+                .map(|i| (format!("Todo #{:05}", i + 1), i % 3 == 0))
+                .collect(),
+        }
+    }
+}
 
 impl RmlTableModel for VecTodoModel {
-    fn row_count(&self) -> usize { VEC_TODOS.with(|t| t.borrow().len()) }
-    fn col_count(&self) -> usize { 1 }
+    fn row_count(&self) -> usize {
+        self.todos.len()
+    }
+    fn col_count(&self) -> usize {
+        1
+    }
 
     fn data(&self, row: usize, _: usize, role: &str) -> AbstractValue {
-        VEC_TODOS.with(|t| {
-            let t = t.borrow();
-            match role {
-                "text" => AbstractValue::String(t[row].0.clone()),
-                "done" => AbstractValue::Bool(t[row].1),
-                _ => AbstractValue::Null,
-            }
-        })
+        match role {
+            "text" => AbstractValue::String(self.todos[row].0.clone()),
+            "done" => AbstractValue::Bool(self.todos[row].1),
+            _ => AbstractValue::Null,
+        }
     }
 
     fn set_data(&mut self, row: usize, _: usize, role: &str, value: AbstractValue) -> bool {
-        VEC_TODOS.with(|t| {
-            let mut t = t.borrow_mut();
-            match (role, value) {
-                ("text", AbstractValue::String(s)) => { t[row].0 = s; true }
-                ("done", AbstractValue::Bool(b))   => { t[row].1 = b; true }
-                _ => false,
+        match (role, value) {
+            ("text", AbstractValue::String(s)) => {
+                self.todos[row].0 = s;
+                true
             }
-        })
+            ("done", AbstractValue::Bool(b)) => {
+                self.todos[row].1 = b;
+                true
+            }
+            _ => false,
+        }
     }
 
     fn insert_row(&mut self, at: usize, roles: &[(&str, AbstractValue)]) -> bool {
-        let text = roles.iter().find_map(|(r, v)| {
-            (*r == "text").then(|| if let AbstractValue::String(s) = v { s.clone() } else { String::new() })
-        }).unwrap_or_default();
-        let done = roles.iter().find_map(|(r, v)| {
-            (*r == "done").then(|| if let AbstractValue::Bool(b) = v { *b } else { false })
-        }).unwrap_or(false);
-        VEC_TODOS.with(|t| {
-            let mut t = t.borrow_mut();
-            let len = t.len();
-            t.insert(at.min(len), (text, done));
-        });
+        let text = roles
+            .iter()
+            .find_map(|(r, v)| {
+                (*r == "text").then(|| {
+                    if let AbstractValue::String(s) = v {
+                        s.clone()
+                    } else {
+                        String::new()
+                    }
+                })
+            })
+            .unwrap_or_default();
+        let done = roles
+            .iter()
+            .find_map(|(r, v)| {
+                (*r == "done").then(|| {
+                    if let AbstractValue::Bool(b) = v {
+                        *b
+                    } else {
+                        false
+                    }
+                })
+            })
+            .unwrap_or(false);
+        let len = self.todos.len();
+        self.todos.insert(at.min(len), (text, done));
         true
     }
 
     fn remove_row(&mut self, row: usize) -> bool {
-        VEC_TODOS.with(|t| {
-            let mut t = t.borrow_mut();
-            if row < t.len() { t.remove(row); true } else { false }
-        })
+        if row < self.todos.len() {
+            self.todos.remove(row);
+            true
+        } else {
+            false
+        }
     }
 }
 
-// ── Lazy model (1 000 000 items, zero allocation at startup) ──────────────────
+// ── Lazy model ────────────────────────────────────────────────────────────────
 //
-// Seed rows (0..SEED_COUNT) are generated lazily. Mutations are tracked via
-// separate maps without changing row positions:
-//   LAZY_TEXT    : text overrides for edited seed rows
-//   LAZY_DONE    : done overrides for toggled seed rows
-//   LAZY_DELETED : actual seed indices that have been deleted (sorted set)
-//   LAZY_INSERTS : rows appended via Add (after the seed block)
+// Seed rows (0..SEED_COUNT) are generated lazily — no allocation at startup.
+// Mutations are stored in fields without changing row positions:
+//   text     : text overrides for edited seed rows
+//   done     : done overrides for toggled seed rows
+//   deleted  : actual seed indices that have been deleted (sorted set)
+//   inserts  : rows appended after the seed block via Add
 
 const SEED_COUNT: usize = 1_000_000;
 
-thread_local! {
-    static LAZY_TEXT:    RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
-    static LAZY_DONE:    RefCell<HashMap<usize, bool>>   = RefCell::new(HashMap::new());
-    static LAZY_DELETED: RefCell<BTreeSet<usize>>        = RefCell::new(BTreeSet::new());
-    static LAZY_INSERTS: RefCell<Vec<(String, bool)>>    = RefCell::new(Vec::new());
+struct LazyTodoModel {
+    text: HashMap<usize, String>,
+    done: HashMap<usize, bool>,
+    deleted: BTreeSet<usize>,
+    inserts: Vec<(String, bool)>,
 }
 
-fn lazy_seed_len() -> usize {
-    SEED_COUNT - LAZY_DELETED.with(|d| d.borrow().len())
-}
+impl LazyTodoModel {
+    fn new() -> Self {
+        Self {
+            text: HashMap::new(),
+            done: HashMap::new(),
+            deleted: BTreeSet::new(),
+            inserts: Vec::new(),
+        }
+    }
 
-// Map a logical seed row (0..seed_len) to its actual index in the full seed range,
-// skipping deleted indices. BTreeSet is sorted so we can short-circuit.
-fn logical_to_actual(logical: usize) -> usize {
-    LAZY_DELETED.with(|d| {
-        let d = d.borrow();
+    fn seed_len(&self) -> usize {
+        SEED_COUNT - self.deleted.len()
+    }
+
+    // Map logical row (0..seed_len) to its actual index in the seed range,
+    // skipping over deleted indices. BTreeSet is sorted so we can short-circuit.
+    fn logical_to_actual(&self, logical: usize) -> usize {
         let mut actual = logical;
-        for &del in d.iter() {
-            if del <= actual { actual += 1; } else { break; }
+        for &del in &self.deleted {
+            if del <= actual {
+                actual += 1;
+            } else {
+                break;
+            }
         }
         actual
-    })
+    }
 }
-
-struct LazyTodoModel;
 
 impl RmlTableModel for LazyTodoModel {
     fn row_count(&self) -> usize {
-        lazy_seed_len() + LAZY_INSERTS.with(|i| i.borrow().len())
+        self.seed_len() + self.inserts.len()
     }
-    fn col_count(&self) -> usize { 1 }
+    fn col_count(&self) -> usize {
+        1
+    }
 
     fn data(&self, row: usize, _: usize, role: &str) -> AbstractValue {
-        let seed_len = lazy_seed_len();
-        if row < seed_len {
-            let actual = logical_to_actual(row);
+        if row < self.seed_len() {
+            let actual = self.logical_to_actual(row);
             match role {
-                "text" => {
-                    let default = format!("Todo #{:07}", actual + 1);
-                    AbstractValue::String(
-                        LAZY_TEXT.with(|t| t.borrow().get(&actual).cloned()).unwrap_or(default)
-                    )
-                }
+                "text" => AbstractValue::String(
+                    self.text
+                        .get(&actual)
+                        .cloned()
+                        .unwrap_or_else(|| format!("Todo #{:07}", actual + 1)),
+                ),
                 "done" => {
-                    let default = actual % 3 == 0;
-                    AbstractValue::Bool(
-                        LAZY_DONE.with(|d| *d.borrow().get(&actual).unwrap_or(&default))
-                    )
+                    AbstractValue::Bool(*self.done.get(&actual).unwrap_or(&(actual % 3 == 0)))
                 }
                 _ => AbstractValue::Null,
             }
         } else {
-            let ov = row - seed_len;
-            LAZY_INSERTS.with(|i| {
-                let i = i.borrow();
-                match role {
-                    "text" => AbstractValue::String(i[ov].0.clone()),
-                    "done" => AbstractValue::Bool(i[ov].1),
-                    _ => AbstractValue::Null,
-                }
-            })
+            let ov = row - self.seed_len();
+            match role {
+                "text" => AbstractValue::String(self.inserts[ov].0.clone()),
+                "done" => AbstractValue::Bool(self.inserts[ov].1),
+                _ => AbstractValue::Null,
+            }
         }
     }
 
     fn set_data(&mut self, row: usize, _: usize, role: &str, value: AbstractValue) -> bool {
-        let seed_len = lazy_seed_len();
-        if row < seed_len {
-            let actual = logical_to_actual(row);
+        if row < self.seed_len() {
+            let actual = self.logical_to_actual(row);
             match (role, value) {
-                ("text", AbstractValue::String(s)) => { LAZY_TEXT.with(|t| t.borrow_mut().insert(actual, s)); true }
-                ("done", AbstractValue::Bool(b))   => { LAZY_DONE.with(|d| d.borrow_mut().insert(actual, b)); true }
+                ("text", AbstractValue::String(s)) => {
+                    self.text.insert(actual, s);
+                    true
+                }
+                ("done", AbstractValue::Bool(b)) => {
+                    self.done.insert(actual, b);
+                    true
+                }
                 _ => false,
             }
         } else {
-            let ov = row - seed_len;
-            LAZY_INSERTS.with(|i| {
-                let mut i = i.borrow_mut();
-                match (role, value) {
-                    ("text", AbstractValue::String(s)) => { i[ov].0 = s; true }
-                    ("done", AbstractValue::Bool(b))   => { i[ov].1 = b; true }
-                    _ => false,
+            let ov = row - self.seed_len();
+            match (role, value) {
+                ("text", AbstractValue::String(s)) => {
+                    self.inserts[ov].0 = s;
+                    true
                 }
-            })
+                ("done", AbstractValue::Bool(b)) => {
+                    self.inserts[ov].1 = b;
+                    true
+                }
+                _ => false,
+            }
         }
     }
 
     fn insert_row(&mut self, at: usize, roles: &[(&str, AbstractValue)]) -> bool {
-        let text = roles.iter().find_map(|(r, v)| {
-            (*r == "text").then(|| if let AbstractValue::String(s) = v { s.clone() } else { String::new() })
-        }).unwrap_or_default();
-        let done = roles.iter().find_map(|(r, v)| {
-            (*r == "done").then(|| if let AbstractValue::Bool(b) = v { *b } else { false })
-        }).unwrap_or(false);
-        let inserts_len = LAZY_INSERTS.with(|i| i.borrow().len());
-        let ov_at = at.saturating_sub(lazy_seed_len()).min(inserts_len);
-        LAZY_INSERTS.with(|i| i.borrow_mut().insert(ov_at, (text, done)));
+        let text = roles
+            .iter()
+            .find_map(|(r, v)| {
+                (*r == "text").then(|| {
+                    if let AbstractValue::String(s) = v {
+                        s.clone()
+                    } else {
+                        String::new()
+                    }
+                })
+            })
+            .unwrap_or_default();
+        let done = roles
+            .iter()
+            .find_map(|(r, v)| {
+                (*r == "done").then(|| {
+                    if let AbstractValue::Bool(b) = v {
+                        *b
+                    } else {
+                        false
+                    }
+                })
+            })
+            .unwrap_or(false);
+        let ov_at = at.saturating_sub(self.seed_len()).min(self.inserts.len());
+        self.inserts.insert(ov_at, (text, done));
         true
     }
 
     fn remove_row(&mut self, row: usize) -> bool {
-        let seed_len = lazy_seed_len();
-        if row < seed_len {
-            let actual = logical_to_actual(row);
-            LAZY_DELETED.with(|d| d.borrow_mut().insert(actual));
+        if row < self.seed_len() {
+            let actual = self.logical_to_actual(row);
+            self.deleted.insert(actual);
             true
         } else {
-            let ov = row - seed_len;
-            LAZY_INSERTS.with(|i| {
-                let mut i = i.borrow_mut();
-                if ov < i.len() { i.remove(ov); true } else { false }
-            })
+            let ov = row - self.seed_len();
+            if ov < self.inserts.len() {
+                self.inserts.remove(ov);
+                true
+            } else {
+                false
+            }
         }
     }
 }
@@ -214,7 +273,7 @@ async fn main() {
             anchors: fill
             color: rgba(245, 245, 245, 255)
 
-            Palette { id: palette on_ready: { $.palette.preset_warm(); } }
+            Palette { id: palette on_ready: { $.palette.preset_alucard(); } }
 
             Text {
                 id: title
@@ -238,10 +297,10 @@ async fn main() {
                     interval: 0.5
                     running: true
                     on_tick: {
-                        let vec_total   = VEC_TODOS.with(|t| t.borrow().len());
-                        let lazy_total  = lazy_seed_len() + LAZY_INSERTS.with(|i| i.borrow().len());
-                        let vec_pool    = $.vec_list.pool_size as usize;
-                        let lazy_pool   = $.lazy_list.pool_size as usize;
+                        let vec_total  = engine.model_row_count("vec_model");
+                        let lazy_total = engine.model_row_count("lazy_model");
+                        let vec_pool   = $.vec_list.pool_size as usize;
+                        let lazy_pool  = $.lazy_list.pool_size as usize;
                         let vec_vis = (0..vec_pool)
                             .filter(|i| engine.get_bool_property_of_node(&format!("vec_row_{}", i), "visible", false))
                             .count();
@@ -539,20 +598,12 @@ async fn main() {
         }
     );
 
-    // Pre-populate Vec model with 10 000 items (fast: Vec push only)
-    VEC_TODOS.with(|t| {
-        let mut todos = t.borrow_mut();
-        todos.reserve(10_000);
-        for i in 0..10_000usize {
-            todos.push((format!("Todo #{:05}", i + 1), i % 3 == 0));
-        }
-    });
+    engine.attach_table_model("vec_model", Box::new(VecTodoModel::new(10_000)));
+    engine.attach_table_model("lazy_model", Box::new(LazyTodoModel::new()));
 
-    engine.attach_table_model("vec_model",  Box::new(VecTodoModel));
-    // Lazy model: row_count() = 1_000_000 but attach is O(N) bulk-extend, ~instant
-    engine.attach_table_model("lazy_model", Box::new(LazyTodoModel));
-
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
+    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+        .await
+        .unwrap();
     engine.add_font("liberation".to_string(), font);
     engine.set_default_font("liberation");
 
