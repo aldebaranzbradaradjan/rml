@@ -163,9 +163,8 @@ impl Geometry {
                 }
 
                 if min_x < f32::MAX && min_y < f32::MAX {
-                    // x/y stay 0 — absolute position comes from anchors + apply_margins, not children
-                    geometry.x = 0.0;
-                    geometry.y = 0.0;
+                    // Only update size; x/y come from the node's own x/y properties,
+                    // anchors, and margins — not from children's bounding box position.
                     geometry.width = max_x - min_x;
                     geometry.height = max_y - min_y;
                 }

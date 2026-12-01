@@ -1,0 +1,26 @@
+
+Rectangle {
+    id: table_view_root
+    clip: true
+    color: rgba(0, 0, 0, 0)
+
+    number content_width: 0
+    number content_height: 0
+
+    // Expose scroll offsets so external sticky headers can synchronize
+    number content_x: { $.table_view_root_flick.content_x }
+    number content_y: { $.table_view_root_flick.content_y }
+
+    // Expose scrollbar dimensions for header area sizing
+    number _vbar_w: { $.table_view_root_flick._vbar_w }
+    number _hbar_h: { $.table_view_root_flick._hbar_h }
+
+    Flickable {
+        id: table_view_root_flick
+        anchors: fill
+        content_width: { $.table_view_root.content_width }
+        content_height: { $.table_view_root.content_height }
+
+        Children { id: table_view_root_content }
+    }
+}

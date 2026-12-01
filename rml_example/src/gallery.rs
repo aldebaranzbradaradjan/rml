@@ -1,10 +1,20 @@
 use macroquad::prelude::*;
 use rml_core::prelude::*;
-use rml_macros::{rml, RmlModelItem};
+use rml_macros::rml;
 
-#[derive(RmlModelItem, Clone)]
-struct ComboItem {
-    label: String,
+struct ComboModel {
+    labels: Vec<String>,
+}
+
+impl RmlTableModel for ComboModel {
+    fn row_count(&self) -> usize { self.labels.len() }
+    fn col_count(&self) -> usize { 1 }
+    fn data(&self, row: usize, _col: usize, role: &str) -> AbstractValue {
+        match role {
+            "label" => AbstractValue::String(self.labels[row].clone()),
+            _       => AbstractValue::Null,
+        }
+    }
 }
 
 // ── Window ────────────────────────────────────────────────────────────────────
@@ -430,15 +440,9 @@ async fn main() {
         }
     );
 
-    engine.create_model("gallery_langs");
-    for label in ["Rust", "C++", "Go", "Python", "Zig"] {
-        engine.model_push(
-            "gallery_langs",
-            ComboItem {
-                label: label.to_string(),
-            },
-        );
-    }
+    engine.attach_table_model("gallery_langs", Box::new(ComboModel {
+        labels: ["Rust", "C++", "Go", "Python", "Zig"].iter().map(|s| s.to_string()).collect(),
+    }));
 
     let font = load_ttf_font("./LiberationSerif-Regular.ttf")
         .await

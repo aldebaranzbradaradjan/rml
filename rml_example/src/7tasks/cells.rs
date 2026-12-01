@@ -1,7 +1,6 @@
 use macroquad::prelude::*;
 use rml_core::prelude::*;
 use rml_macros::rml;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -310,34 +309,57 @@ fn recompute(
     (disp, num)
 }
 
-// ── Thread-local state ────────────────────────────────────────────────────────
+// ── Model item ────────────────────────────────────────────────────────────────
 
-thread_local! {
-    static FORMULAS: RefCell<HashMap<(usize, usize), String>> = RefCell::new(HashMap::new());
-    static DISP:     RefCell<HashMap<(usize, usize), String>> = RefCell::new(HashMap::new());
+// ── Spreadsheet model ─────────────────────────────────────────────────────────
+
+struct SpreadsheetModel {
+    formulas: HashMap<(usize, usize), String>,
+    values:   HashMap<(usize, usize), String>,
+}
+
+impl SpreadsheetModel {
+    fn new() -> Self {
+        Self { formulas: HashMap::new(), values: HashMap::new() }
+    }
+}
+
+impl RmlTableModel for SpreadsheetModel {
+    fn row_count(&self) -> usize { ROWS }
+    fn col_count(&self) -> usize { COLS }
+
+    fn data(&self, row: usize, col: usize, role: &str) -> AbstractValue {
+        match role {
+            "formula" => AbstractValue::String(
+                self.formulas.get(&(row, col)).cloned().unwrap_or_default()
+            ),
+            "value" => AbstractValue::String(
+                self.values.get(&(row, col)).cloned().unwrap_or_default()
+            ),
+            _ => AbstractValue::Null,
+        }
+    }
+
+    fn set_data(&mut self, row: usize, col: usize, role: &str, value: AbstractValue) -> bool {
+        if role == "formula" {
+            if let AbstractValue::String(s) = value {
+                if s.is_empty() { self.formulas.remove(&(row, col)); }
+                else            { self.formulas.insert((row, col), s); }
+                let (disp, _) = recompute(&self.formulas);
+                self.values = disp;
+                return true;
+            }
+        }
+        false
+    }
 }
 
 // ── Grid helpers ──────────────────────────────────────────────────────────────
 
-fn get_cell_val(row: usize, col: usize) -> String {
-    DISP.with(|d| d.borrow().get(&(row, col)).cloned().unwrap_or_default())
-}
-
-// Save formula data, recompute display values, and bump update_counter.
 fn commit_cell(engine: &mut RmlEngine, row: usize, col: usize) {
     let formula = engine.get_string_property_of_node("cell_editor", "text", String::new());
-    FORMULAS.with(|f| {
-        let mut f = f.borrow_mut();
-        if formula.is_empty() {
-            f.remove(&(row, col));
-        } else {
-            f.insert((row, col), formula);
-        }
-    });
-    let new_disp = FORMULAS.with(|f| recompute(&f.borrow()).0);
-    DISP.with(|d| *d.borrow_mut() = new_disp);
-    let c = engine.get_number_property_of_node("root", "update_counter", 0.0);
-    engine.set_property_of_node("root", "update_counter", AbstractValue::Number(c + 1.0));
+    engine.model_set_cell("cells_model", row, col, "formula", AbstractValue::String(formula));
+    engine.model_notify_range("cells_model", 0..(ROWS * COLS) as u32);
 }
 
 // ── Window / main ─────────────────────────────────────────────────────────────
@@ -370,7 +392,6 @@ async fn main() {
             number sel_col: 0
             number editing_row: 0
             number editing_col: 0
-            number update_counter: 0
             bool editing: false
 
             number last_click_time: -10
@@ -531,7 +552,9 @@ async fn main() {
                     // Data cells (10 × 10 = 100)
                     Repeater {
                         id: cell_rep
-                        item_count: 100
+                        model: cells_model
+                        model.formula: string
+                        model.value: string
 
                         Rectangle {
                             id: cell
@@ -541,10 +564,6 @@ async fn main() {
                             height: 24
                             number _row: { ($.this.index as u32 / COLS as u32) as f32 }
                             number _col: { ($.this.index as u32 % COLS as u32) as f32 }
-                            string _val: {
-                                let _ = $.root.update_counter;
-                                get_cell_val($.cell._row as usize, $.cell._col as usize)
-                            }
                             bool _h: false
                             bool _sel: {
                                 $.root.sel_row == $.cell._row
@@ -580,10 +599,9 @@ async fn main() {
                                 y: 6
                                 font_size: 12
                                 visible: { !$.cell._editing }
-                                text: { $.cell._val.clone() }
+                                text: { $.cell_rep.model.value.clone() }
                                 color: {
-                                    let v = $.cell._val.clone();
-                                    if v.starts_with('#') {
+                                    if $.cell_rep.model.value.starts_with('#') {
                                         Color::from_rgba(190, 40, 40, 255)
                                     } else {
                                         Color::from_rgba(28, 30, 36, 255)
@@ -630,12 +648,7 @@ async fn main() {
                                     $.root.last_click_col  = col;
 
                                     if is_dbl {
-                                        let formula = FORMULAS.with(|f| {
-                                            f.borrow()
-                                                .get(&(row as usize, col as usize))
-                                                .cloned()
-                                                .unwrap_or_default()
-                                        });
+                                        let formula = $.cell_rep.model.formula.clone();
                                         $.cell_editor.text = formula;
                                         $.root.editing_row = row;
                                         $.root.editing_col = col;
@@ -671,12 +684,8 @@ async fn main() {
                         on_cancel: {
                             let edit_row = $.root.editing_row as usize;
                             let edit_col = $.root.editing_col as usize;
-                            let orig = FORMULAS.with(|f| {
-                                f.borrow()
-                                    .get(&(edit_row, edit_col))
-                                    .cloned()
-                                    .unwrap_or_default()
-                            });
+                            let orig = engine.model_get_cell("cells_model", edit_row, edit_col, "formula");
+                            let orig = if let AbstractValue::String(s) = orig { s } else { String::new() };
                             engine.set_property_of_node(
                                 "cell_editor", "text",
                                 AbstractValue::String(orig),
@@ -721,6 +730,8 @@ async fn main() {
             }
         }
     );
+
+    engine.attach_table_model("cells_model", Box::new(SpreadsheetModel::new()));
 
     let font = load_ttf_font("./LiberationSerif-Regular.ttf")
         .await

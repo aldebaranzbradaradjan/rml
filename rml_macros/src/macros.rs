@@ -758,6 +758,11 @@ fn gen_repeater_functions(
             engine.add_child(repeater_node, #r_child_node);
             let prop = engine.add_property(Property::new(AbstractValue::Number(index as f32)));
             engine.add_property_to_node(#r_child_node, "index".to_string(), prop);
+            // `row` holds the actual data-model row currently displayed in this slot.
+            // virtual_list_scroll updates it via set_property_of_node, which requires the
+            // property to already exist on the node.
+            let prop_row = engine.add_property(Property::new(AbstractValue::Number(index as f32)));
+            engine.add_property_to_node(#r_child_node, "row".to_string(), prop_row);
             #model_field_props_code
 
             #r_child_initializer
@@ -1132,8 +1137,12 @@ impl RmlNode {
                 let k_string = k.to_string();
                 let k_ident = k.to_ident();
 
-                // Skip meta model declarations (model: name, model.field: type)
-                if k_string == "model" || k_string.starts_with("model.") {
+                // Skip meta model declarations (model: name, model.field: type) for
+                // Repeater-style annotations (PropertyType::Unknown). Do NOT skip typed
+                // property declarations like `string model: ""` on a component root.
+                if (k_string == "model" || k_string.starts_with("model."))
+                    && matches!(_t, PropertyType::Unknown)
+                {
                     return quote! {};
                 }
 
@@ -1436,31 +1445,14 @@ impl RmlNode {
         );
         let new_id = component_gen_res.id.clone();
 
-        // replace the original id present in the component (in callbacks) with the new id
-        let mut component_code = component_gen_res.node;
-        let mut functions_code = component_gen_res.fns;
-        let mut initializer_code = component_gen_res.init;
-        
-        // Only do replacement if we have an original_id to replace
-        if !original_id.is_empty() {
-            // Replace in component code
-            let component_str = component_code.to_string();
-            let new_component_str = component_str.replace(&original_id, &new_id);
-            //let new_component_str = transform_dollar_syntax(&new_component_str);
-            component_code = new_component_str.parse().unwrap_or(component_code);
-            
-            // Replace in functions code
-            let functions_str = functions_code.to_string();
-            let new_functions_str = functions_str.replace(&original_id, &new_id);
-            //let new_functions_str = transform_dollar_syntax(&new_functions_str);
-            functions_code = new_functions_str.parse().unwrap_or(functions_code);
-            
-            // Replace in initializer code
-            let initializer_str = initializer_code.to_string();
-            let new_initializer_str = initializer_str.replace(&original_id, &new_id);
-            //let new_initializer_str = transform_dollar_syntax(&new_initializer_str);
-            initializer_code = new_initializer_str.parse().unwrap_or(initializer_code);
-        }
+        // The component file was already text-replaced (original_id → n_id) before parsing,
+        // and transform_dollar_tokens was applied to the component tokens at that stage.
+        // Post-generation string replacement is NOT done here: it would mangle outer-node
+        // references in caller-supplied bindings (e.g. `height: { $.root.computed_height }`)
+        // causing circular dependencies when the outer root id happens to match original_id.
+        let component_code = component_gen_res.node;
+        let functions_code = component_gen_res.fns;
+        let initializer_code = component_gen_res.init;
 
         NodeCode { id: new_id, node: component_code, fns: functions_code, init: initializer_code }
     }

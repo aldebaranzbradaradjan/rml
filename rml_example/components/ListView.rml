@@ -25,7 +25,7 @@ Node {
         id: root_wheel_ma
         anchors: fill
         z_index: 10
-        on_wheel: {
+        on_mouse_wheel: {
             use ::macroquad::input::KeyCode;
             let (_, dy) = ::macroquad::input::mouse_wheel();
             if dy == 0.0 { return; }

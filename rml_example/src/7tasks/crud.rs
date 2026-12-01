@@ -1,6 +1,6 @@
 use macroquad::prelude::*;
 use rml_core::prelude::*;
-use rml_macros::{rml, RmlModelItem};
+use rml_macros::rml;
 use std::collections::HashMap;
 
 fn window_conf() -> Conf {
@@ -17,36 +17,32 @@ fn window_conf() -> Conf {
     }
 }
 
-#[derive(RmlModelItem, Clone)]
-struct CrudEntry {
-    name: String,
-    surname: String,
-    db_idx: f32,
+struct CrudModel {
+    entries: Vec<(String, String, f32)>, // (name, surname, db_idx)
 }
 
-fn rebuild_model(
-    engine: &mut RmlEngine,
-    db: &[(String, String)],
-    prefix: &str,
-    displayed_count: &mut usize,
-) {
-    for i in (0..*displayed_count).rev() {
-        engine.model_remove("crud_model", i as u32);
-    }
-    *displayed_count = 0;
-    for (db_idx, (name, surname)) in db.iter().enumerate() {
-        if prefix.is_empty() || surname.to_lowercase().starts_with(&prefix.to_lowercase()) {
-            engine.model_push(
-                "crud_model",
-                CrudEntry {
-                    name: name.clone(),
-                    surname: surname.clone(),
-                    db_idx: db_idx as f32,
-                },
-            );
-            *displayed_count += 1;
+impl RmlTableModel for CrudModel {
+    fn row_count(&self) -> usize { self.entries.len() }
+    fn col_count(&self) -> usize { 1 }
+    fn data(&self, row: usize, _col: usize, role: &str) -> AbstractValue {
+        let (name, surname, db_idx) = &self.entries[row];
+        match role {
+            "name"    => AbstractValue::String(name.clone()),
+            "surname" => AbstractValue::String(surname.clone()),
+            "db_idx"  => AbstractValue::Number(*db_idx),
+            _         => AbstractValue::Null,
         }
     }
+}
+
+fn rebuild_model(engine: &mut RmlEngine, db: &[(String, String)], prefix: &str) {
+    let mut model = CrudModel { entries: Vec::new() };
+    for (db_idx, (name, surname)) in db.iter().enumerate() {
+        if prefix.is_empty() || surname.to_lowercase().starts_with(&prefix.to_lowercase()) {
+            model.entries.push((name.clone(), surname.clone(), db_idx as f32));
+        }
+    }
+    engine.attach_table_model("crud_model", Box::new(model));
 }
 
 #[macroquad::main(window_conf)]
@@ -244,17 +240,14 @@ async fn main() {
     engine.add_font("liberation".to_string(), font);
     engine.set_default_font("liberation");
 
-    engine.create_model("crud_model");
-
     let mut db: Vec<(String, String)> = vec![
         ("Emil".to_string(), "Hans".to_string()),
         ("Mustermann".to_string(), "Max".to_string()),
         ("Tisch".to_string(), "Roman".to_string()),
     ];
-    let mut displayed_count = 0usize;
     let mut last_prefix = String::new();
 
-    rebuild_model(&mut engine, &db, "", &mut displayed_count);
+    rebuild_model(&mut engine, &db, "");
 
     loop {
         engine.process_events();
@@ -263,7 +256,7 @@ async fn main() {
         let prefix = engine.get_string_property_of_node("prefix_input", "text", String::new());
         if prefix != last_prefix {
             last_prefix = prefix.clone();
-            rebuild_model(&mut engine, &db, &prefix, &mut displayed_count);
+            rebuild_model(&mut engine, &db, &prefix);
             engine.set_property_of_node("root", "has_selection", AbstractValue::Bool(false));
         }
 
@@ -273,18 +266,16 @@ async fn main() {
             engine.set_property_of_node("root", "pending_action", AbstractValue::Number(0.0));
             match action {
                 1 => {
-                    // Create
                     let name =
                         engine.get_string_property_of_node("name_input", "text", String::new());
                     let surname =
                         engine.get_string_property_of_node("surname_input", "text", String::new());
                     if !surname.is_empty() {
                         db.push((name, surname));
-                        rebuild_model(&mut engine, &db, &last_prefix, &mut displayed_count);
+                        rebuild_model(&mut engine, &db, &last_prefix);
                     }
                 }
                 2 => {
-                    // Update
                     let db_idx =
                         engine.get_number_property_of_node("root", "selected_db_idx", -1.0) as i32;
                     let name =
@@ -293,21 +284,16 @@ async fn main() {
                         engine.get_string_property_of_node("surname_input", "text", String::new());
                     if db_idx >= 0 && (db_idx as usize) < db.len() && !surname.is_empty() {
                         db[db_idx as usize] = (name, surname);
-                        rebuild_model(&mut engine, &db, &last_prefix, &mut displayed_count);
+                        rebuild_model(&mut engine, &db, &last_prefix);
                     }
                 }
                 3 => {
-                    // Delete
                     let db_idx =
                         engine.get_number_property_of_node("root", "selected_db_idx", -1.0) as i32;
                     if db_idx >= 0 && (db_idx as usize) < db.len() {
                         db.remove(db_idx as usize);
-                        engine.set_property_of_node(
-                            "root",
-                            "has_selection",
-                            AbstractValue::Bool(false),
-                        );
-                        rebuild_model(&mut engine, &db, &last_prefix, &mut displayed_count);
+                        engine.set_property_of_node("root", "has_selection", AbstractValue::Bool(false));
+                        rebuild_model(&mut engine, &db, &last_prefix);
                     }
                 }
                 _ => {}

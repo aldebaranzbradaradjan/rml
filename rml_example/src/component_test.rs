@@ -3,12 +3,22 @@
 use macroquad::prelude::*;
 
 use rml_core::prelude::*;
-use rml_macros::{rml, RmlModelItem};
+use rml_macros::rml;
 use std::collections::HashMap;
 
-#[derive(RmlModelItem, Clone)]
-struct ComboItem {
-    label: String,
+struct ComboModel {
+    labels: Vec<String>,
+}
+
+impl RmlTableModel for ComboModel {
+    fn row_count(&self) -> usize { self.labels.len() }
+    fn col_count(&self) -> usize { 1 }
+    fn data(&self, row: usize, _col: usize, role: &str) -> AbstractValue {
+        match role {
+            "label" => AbstractValue::String(self.labels[row].clone()),
+            _       => AbstractValue::Null,
+        }
+    }
 }
 
 fn window_conf() -> Conf {
@@ -111,15 +121,9 @@ async fn main() {
         }
     );
 
-    engine.create_model("languages");
-    for label in ["Rust", "C++", "Go", "Zig"] {
-        engine.model_push(
-            "languages",
-            ComboItem {
-                label: label.to_string(),
-            },
-        );
-    }
+    engine.attach_table_model("languages", Box::new(ComboModel {
+        labels: ["Rust", "C++", "Go", "Zig"].iter().map(|s| s.to_string()).collect(),
+    }));
 
     println!("RML Component Test initialized");
     //println!("node from macro:\n {:#?}", engine.get_arena());

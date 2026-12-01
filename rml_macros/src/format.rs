@@ -95,22 +95,6 @@ fn try_dollar(
     is_punct(t.get(i + 3)?, '.')?;
     let prop = as_ident(t.get(i + 4)?)?;
 
-    // --- model method calls: $.model.append(item) / .remove(key) / .edit(key, item) ---
-    if matches!(prop.as_str(), "append" | "remove" | "edit") {
-        if let Some(TokenTree::Group(args)) = t.get(i + 5) {
-            if args.delimiter() == Delimiter::Parenthesis {
-                let args_ts = args.stream();
-                let ts = match prop.as_str() {
-                    "append" => quote! { engine.model_push(#node_id, #args_ts) },
-                    "remove" => quote! { engine.model_remove(#node_id, #args_ts) },
-                    "edit"   => quote! { engine.model_edit(#node_id, #args_ts) },
-                    _ => unreachable!(),
-                };
-                return Some((ts, 6));
-            }
-        }
-    }
-
     // --- 7-token model field: $.{repeater_id}.model.{field} ---
     if prop == "model" {
         let field_opt = (|| -> Option<String> {
