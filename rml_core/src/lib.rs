@@ -283,9 +283,9 @@ impl RmlEngine {
 
     // Returns true on first press and then repeatedly after repeat_delay, every repeat_rate seconds.
     pub fn is_key_active(&mut self, key: macroquad::prelude::KeyCode, now: f64) -> bool {
-        use macroquad::prelude::{is_key_pressed, is_key_down};
+        use macroquad::prelude::{is_key_down, is_key_pressed};
         const REPEAT_DELAY: f64 = 0.4;
-        const REPEAT_RATE:  f64 = 0.04;
+        const REPEAT_RATE: f64 = 0.04;
         let key_id = key as u32;
         if is_key_pressed(key) {
             self.key_repeat_state.insert(key_id, (now, now));
@@ -622,7 +622,8 @@ impl RmlEngine {
         delete_fn: fn(&mut RmlEngine, u32),
         roles: &[&str],
     ) {
-        let m = self.models
+        let m = self
+            .models
             .entry(model_name.to_string())
             .or_insert_with(StoredModel::new_pending);
         m.views.push(ModelView {
@@ -640,15 +641,21 @@ impl RmlEngine {
     /// Call after `rml!` so the Repeater view is wired.
     pub fn attach_table_model(&mut self, name: &str, model: Box<dyn RmlTableModel>) {
         // Delete any existing nodes from a prior attach.
-        let old_keys: Vec<u32> = self.models.get(name)
-            .map(|e| e.keys.clone()).unwrap_or_default();
+        let old_keys: Vec<u32> = self
+            .models
+            .get(name)
+            .map(|e| e.keys.clone())
+            .unwrap_or_default();
         if !old_keys.is_empty() {
             let views = self.models[name].views.clone();
             for key in &old_keys {
-                for view in &views { (view.delete_fn)(self, *key); }
+                for view in &views {
+                    (view.delete_fn)(self, *key);
+                }
             }
         }
-        let entry = self.models
+        let entry = self
+            .models
             .entry(name.to_string())
             .or_insert_with(StoredModel::new_pending);
         entry.kind = Some(model);
@@ -659,16 +666,29 @@ impl RmlEngine {
             Some(m) => m.row_count() * m.col_count(),
             None => 0,
         };
-        for key in 0..total as u32 {
-            let views = self.models[name].views.clone();
-            self.models.get_mut(name).unwrap().keys.push(key);
-            self.models.get_mut(name).unwrap().next_key = key + 1;
-            for view in &views { (view.create_fn)(self, key); }
-            self.model_notify(name, key);
+        // Fast path: no views means no UI nodes to create and model_notify is a no-op.
+        // Bulk-populate keys in one shot instead of looping with per-key HashMap lookups.
+        if self.models[name].views.is_empty() {
+            let entry = self.models.get_mut(name).unwrap();
+            entry.keys.reserve(total as usize);
+            entry.keys.extend(0..total as u32);
+            entry.next_key = total as u32;
+        } else {
+            for key in 0..total as u32 {
+                let views = self.models[name].views.clone();
+                self.models.get_mut(name).unwrap().keys.push(key);
+                self.models.get_mut(name).unwrap().next_key = key + 1;
+                for view in &views {
+                    (view.create_fn)(self, key);
+                }
+                self.model_notify(name, key);
+            }
         }
 
         // Auto-refresh any virtual lists whose actual model was just (re)attached.
-        let view_names: Vec<String> = self.virtual_views.iter()
+        let view_names: Vec<String> = self
+            .virtual_views
+            .iter()
             .filter(|(_, vv)| vv.actual_model == name)
             .map(|(n, _)| n.clone())
             .collect();
@@ -681,69 +701,101 @@ impl RmlEngine {
     /// Calls `model.insert_row`, creates the new UI node and notifies it.
     pub fn model_insert_row(&mut self, name: &str, roles: &[(&str, AbstractValue)]) {
         {
-            let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) else { return; };
+            let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) else {
+                return;
+            };
             let at = m.row_count();
             m.insert_row(at, roles);
         }
         let (new_key, views) = {
-            let Some(entry) = self.models.get_mut(name) else { return; };
+            let Some(entry) = self.models.get_mut(name) else {
+                return;
+            };
             let key = entry.next_key;
             entry.next_key += 1;
             entry.keys.push(key);
             (key, entry.views.clone())
         };
-        for view in &views { (view.create_fn)(self, new_key); }
+        for view in &views {
+            (view.create_fn)(self, new_key);
+        }
         self.model_notify(name, new_key);
 
         // Refresh virtual lists tracking this model
-        let view_names: Vec<String> = self.virtual_views.iter()
+        let view_names: Vec<String> = self
+            .virtual_views
+            .iter()
             .filter(|(_, vv)| vv.actual_model == name)
             .map(|(n, _)| n.clone())
             .collect();
-        for view_name in view_names { self.virtual_list_refresh(&view_name); }
+        for view_name in view_names {
+            self.virtual_list_refresh(&view_name);
+        }
     }
 
     /// Remove the row at `row` (position in the keys array) from a 1-D model.
     /// Calls `model.remove_row`, deletes the UI node, and re-notifies shifted rows.
     pub fn model_remove_row(&mut self, name: &str, row: usize) {
         {
-            let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) else { return; };
+            let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) else {
+                return;
+            };
             m.remove_row(row);
         }
         let (removed_key, views) = {
-            let Some(entry) = self.models.get_mut(name) else { return; };
-            if row >= entry.keys.len() { return; }
+            let Some(entry) = self.models.get_mut(name) else {
+                return;
+            };
+            if row >= entry.keys.len() {
+                return;
+            }
             let key = entry.keys.remove(row);
             (key, entry.views.clone())
         };
-        for view in &views { (view.delete_fn)(self, removed_key); }
+        for view in &views {
+            (view.delete_fn)(self, removed_key);
+        }
         // Re-notify rows that shifted (Vec indices changed after removal).
         let shifted: Vec<u32> = {
-            let Some(entry) = self.models.get(name) else { return; };
+            let Some(entry) = self.models.get(name) else {
+                return;
+            };
             entry.keys[row..].to_vec()
         };
-        for key in shifted { self.model_notify(name, key); }
+        for key in shifted {
+            self.model_notify(name, key);
+        }
 
         // Refresh virtual lists tracking this model
-        let view_names: Vec<String> = self.virtual_views.iter()
+        let view_names: Vec<String> = self
+            .virtual_views
+            .iter()
             .filter(|(_, vv)| vv.actual_model == name)
             .map(|(n, _)| n.clone())
             .collect();
-        for view_name in view_names { self.virtual_list_refresh(&view_name); }
+        for view_name in view_names {
+            self.virtual_list_refresh(&view_name);
+        }
     }
 
     /// Delete all UI nodes and recreate them from the model's current state.
     /// Use after structural changes to 2-D models, or for bulk 1-D rebuilds.
     pub fn model_reset_table(&mut self, name: &str) {
         let (views, old_keys) = {
-            let Some(entry) = self.models.get(name) else { return; };
+            let Some(entry) = self.models.get(name) else {
+                return;
+            };
             (entry.views.clone(), entry.keys.clone())
         };
         for key in &old_keys {
-            for view in &views { (view.delete_fn)(self, *key); }
+            for view in &views {
+                (view.delete_fn)(self, *key);
+            }
         }
         {
-            let Some(entry) = self.models.get_mut(name) else { return; };
+            let Some(entry) = self.models.get_mut(name) else {
+                return;
+            };
             entry.keys.clear();
             entry.next_key = 0;
         }
@@ -755,7 +807,9 @@ impl RmlEngine {
             let views = self.models[name].views.clone();
             self.models.get_mut(name).unwrap().keys.push(key);
             self.models.get_mut(name).unwrap().next_key = key + 1;
-            for view in &views { (view.create_fn)(self, key); }
+            for view in &views {
+                (view.create_fn)(self, key);
+            }
             self.model_notify(name, key);
         }
     }
@@ -764,25 +818,56 @@ impl RmlEngine {
 
     /// Push updated data for one item from the model to its UI nodes.
     pub fn model_notify(&mut self, name: &str, key: u32) {
-        let Some(m) = self.models.get(name) else { return; };
-        // Position in keys array → row/col in the model.
-        let Some(pos) = m.keys.iter().position(|&k| k == key) else { return; };
-        let Some(mdl) = &m.kind else { return; };
+        let Some(m) = self.models.get(name) else {
+            return;
+        };
+        // Fix 1: nothing to push when no view is registered (e.g. virtual-list actual models).
+        if m.views.is_empty() {
+            return;
+        }
+        // Fix 2: keys are assigned sequentially so key == index (O(1) fast path).
+        let pos = if m.keys.get(key as usize).copied() == Some(key) {
+            key as usize
+        } else {
+            match m.keys.iter().position(|&k| k == key) {
+                Some(p) => p,
+                None => return,
+            }
+        };
+        let Some(mdl) = &m.kind else {
+            return;
+        };
         let cols = mdl.col_count();
         let (row, col) = (pos / cols, pos % cols);
 
-        let updates: Vec<(String, String, AbstractValue)> = m.views.iter().flat_map(|v| {
-            let node_id = format!("{}_{}", v.template_id, key);
-            let values: Vec<_> = v.roles.iter().map(|role| {
-                let value = m.kind.as_ref().unwrap().data(row, col, role);
-                (node_id.clone(), role.clone(), value)
-            }).collect();
-            let builtins = vec![
-                (node_id.clone(), "row".to_string(), AbstractValue::Number(row as f32)),
-                (node_id.clone(), "col".to_string(), AbstractValue::Number(col as f32)),
-            ];
-            values.into_iter().chain(builtins)
-        }).collect();
+        let updates: Vec<(String, String, AbstractValue)> = m
+            .views
+            .iter()
+            .flat_map(|v| {
+                let node_id = format!("{}_{}", v.template_id, key);
+                let values: Vec<_> = v
+                    .roles
+                    .iter()
+                    .map(|role| {
+                        let value = m.kind.as_ref().unwrap().data(row, col, role);
+                        (node_id.clone(), role.clone(), value)
+                    })
+                    .collect();
+                let builtins = vec![
+                    (
+                        node_id.clone(),
+                        "row".to_string(),
+                        AbstractValue::Number(row as f32),
+                    ),
+                    (
+                        node_id.clone(),
+                        "col".to_string(),
+                        AbstractValue::Number(col as f32),
+                    ),
+                ];
+                values.into_iter().chain(builtins)
+            })
+            .collect();
 
         for (node_id, role, value) in updates {
             self.set_property_of_node(&node_id, &role, value);
@@ -792,7 +877,9 @@ impl RmlEngine {
     /// Push updated data for a range of keys.
     pub fn model_notify_range(&mut self, name: &str, range: std::ops::Range<u32>) {
         let keys: Vec<u32> = range.collect();
-        for key in keys { self.model_notify(name, key); }
+        for key in keys {
+            self.model_notify(name, key);
+        }
     }
 
     /// Push updated data for one cell (`row`, `col`) of a 2-D model.
@@ -810,15 +897,26 @@ impl RmlEngine {
         self.model_notify(name, key);
 
         // Refresh virtual lists tracking this model
-        let view_names: Vec<String> = self.virtual_views.iter()
+        let view_names: Vec<String> = self
+            .virtual_views
+            .iter()
             .filter(|(_, vv)| vv.actual_model == name)
             .map(|(n, _)| n.clone())
             .collect();
-        for view_name in view_names { self.virtual_list_refresh(&view_name); }
+        for view_name in view_names {
+            self.virtual_list_refresh(&view_name);
+        }
     }
 
     /// Call `set_data` on the model for one cell. Does NOT notify the UI.
-    pub fn model_set_cell(&mut self, name: &str, row: usize, col: usize, role: &str, value: AbstractValue) -> bool {
+    pub fn model_set_cell(
+        &mut self,
+        name: &str,
+        row: usize,
+        col: usize,
+        role: &str,
+        value: AbstractValue,
+    ) -> bool {
         if let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) {
             m.set_data(row, col, role, value)
         } else {
@@ -836,8 +934,14 @@ impl RmlEngine {
 
     /// Re-push all current items. Structural count must not have changed.
     pub fn model_reset(&mut self, name: &str) {
-        let keys: Vec<u32> = self.models.get(name).map(|m| m.keys.clone()).unwrap_or_default();
-        for key in keys { self.model_notify(name, key); }
+        let keys: Vec<u32> = self
+            .models
+            .get(name)
+            .map(|m| m.keys.clone())
+            .unwrap_or_default();
+        for key in keys {
+            self.model_notify(name, key);
+        }
     }
 
     // ── Virtual list (ListView) ───────────────────────────────────────────────
@@ -853,19 +957,25 @@ impl RmlEngine {
         pool_size: usize,
         item_height: f32,
     ) {
-        let (roles, template_root) = self.models.get(pool_model)
+        let (roles, template_root) = self
+            .models
+            .get(pool_model)
             .and_then(|m| m.views.first())
             .map(|v| (v.roles.clone(), v.template_id.clone()))
             .unwrap_or_else(|| (vec![], String::new()));
-        self.virtual_views.insert(view_name.to_string(), VirtualView {
-            actual_model: actual_model.to_string(),
-            pool_model: pool_model.to_string(),
-            template_root,
-            pool_size,
-            item_height,
-            roles,
-            first_row: 0,
-        });
+        //eprintln!("[LV] register_virtual_list: view={view_name} actual={actual_model} pool={pool_model} pool_size={pool_size} template_root={template_root:?} roles={roles:?}");
+        self.virtual_views.insert(
+            view_name.to_string(),
+            VirtualView {
+                actual_model: actual_model.to_string(),
+                pool_model: pool_model.to_string(),
+                template_root,
+                pool_size,
+                item_height,
+                roles,
+                first_row: 0,
+            },
+        );
     }
 
     /// Create the fixed pool model backing a virtual ListView.
@@ -892,27 +1002,42 @@ impl RmlEngine {
         };
         self.virtual_views.get_mut(view_name).unwrap().first_row = vv.first_row;
 
-        let total_rows = self.models.get(&vv.actual_model)
+        let total_rows = self
+            .models
+            .get(&vv.actual_model)
             .and_then(|m| m.kind.as_ref())
             .map(|k| k.row_count())
             .unwrap_or(0);
 
+        //eprintln!("[LV] virtual_list_scroll: view={view_name} offset={offset} total_rows={total_rows} template_root={} roles={:?} pool_size={}", vv.template_root, vv.roles, vv.pool_size);
         // Update total rows counter on the view node (for scrollbar binding)
-        self.set_property_of_node(view_name, "_total_rows", AbstractValue::Number(total_rows as f32));
+        self.set_property_of_node(
+            view_name,
+            "_total_rows",
+            AbstractValue::Number(total_rows as f32),
+        );
 
         // Pre-collect all data to avoid simultaneous mutable/immutable borrows
+        // frac_offset keeps y values small (< pool_size * item_height) regardless of scroll depth,
+        // avoiding the f32 precision loss that occurs when computing eff_row * item_height - offset
+        // with large row indices (e.g. 1M rows × 36px = 36M px exceeds f32's ~7 significant digits).
+        let frac_offset = offset % vv.item_height;
         let slot_updates: Vec<(usize, bool, f32, Vec<AbstractValue>)> = (0..vv.pool_size)
             .map(|slot| {
                 let eff_row = vv.first_row + slot;
                 let visible = eff_row < total_rows;
-                let y = eff_row as f32 * vv.item_height - offset;
+                let y = slot as f32 * vv.item_height - frac_offset;
                 let role_values = if visible {
-                    vv.roles.iter().map(|role| {
-                        self.models.get(&vv.actual_model)
-                            .and_then(|m| m.kind.as_ref())
-                            .map(|k| k.data(eff_row, 0, role))
-                            .unwrap_or(AbstractValue::Null)
-                    }).collect()
+                    vv.roles
+                        .iter()
+                        .map(|role| {
+                            self.models
+                                .get(&vv.actual_model)
+                                .and_then(|m| m.kind.as_ref())
+                                .map(|k| k.data(eff_row, 0, role))
+                                .unwrap_or(AbstractValue::Null)
+                        })
+                        .collect()
                 } else {
                     vv.roles.iter().map(|_| AbstractValue::Null).collect()
                 };
@@ -947,34 +1072,57 @@ impl RmlEngine {
             Some(v) => (v.pool_size, v.pool_model.clone()),
             None => return,
         };
-        if new_size == old_size { return; }
+        if new_size == old_size {
+            return;
+        }
 
         if new_size > old_size {
             // Keys always equal slot indices so node names stay {template_root}_{slot}.
             // After a shrink+regrow next_key would be ahead, so we set keys explicitly.
             for slot in old_size..new_size {
                 let key = slot as u32;
-                let views = self.models.get(&pool_model).map(|m| m.views.clone()).unwrap_or_default();
+                let views = self
+                    .models
+                    .get(&pool_model)
+                    .map(|m| m.views.clone())
+                    .unwrap_or_default();
                 if let Some(entry) = self.models.get_mut(&pool_model) {
                     entry.keys.push(key);
                     entry.next_key = (key + 1).max(entry.next_key);
                 }
-                for view in &views { (view.create_fn)(self, key); }
+                for view in &views {
+                    (view.create_fn)(self, key);
+                }
             }
         } else {
             // Remove slots from the end: (new_size..old_size).rev()
             for slot in (new_size..old_size).rev() {
-                let key_opt = self.models.get(&pool_model).and_then(|m| m.keys.get(slot).copied());
+                let key_opt = self
+                    .models
+                    .get(&pool_model)
+                    .and_then(|m| m.keys.get(slot).copied());
                 if let Some(key) = key_opt {
-                    let views = self.models.get(&pool_model).map(|m| m.views.clone()).unwrap_or_default();
-                    for view in &views { (view.delete_fn)(self, key); }
-                    if let Some(entry) = self.models.get_mut(&pool_model) { entry.keys.remove(slot); }
+                    let views = self
+                        .models
+                        .get(&pool_model)
+                        .map(|m| m.views.clone())
+                        .unwrap_or_default();
+                    for view in &views {
+                        (view.delete_fn)(self, key);
+                    }
+                    if let Some(entry) = self.models.get_mut(&pool_model) {
+                        entry.keys.remove(slot);
+                    }
                 }
             }
         }
 
         self.virtual_views.get_mut(view_name).unwrap().pool_size = new_size;
-        self.set_property_of_node(view_name, "pool_size", AbstractValue::Number(new_size as f32));
+        self.set_property_of_node(
+            view_name,
+            "pool_size",
+            AbstractValue::Number(new_size as f32),
+        );
         self.virtual_list_refresh(view_name);
     }
 
@@ -1241,7 +1389,10 @@ impl RmlEngine {
 
     pub fn set_focused_node(&mut self, node_id_str: &str) {
         // Unfocus all other TextInputs so at most one is focused at a time
-        let others: Vec<String> = self.arena.nodes.iter()
+        let others: Vec<String> = self
+            .arena
+            .nodes
+            .iter()
             .filter(|n| n.node_type == ItemTypeEnum::TextInput && n.id != node_id_str)
             .map(|n| n.id.clone())
             .collect();
@@ -1334,7 +1485,10 @@ impl RmlEngine {
                     // Exception: if a MouseArea is currently dragging (user released mouse
                     // outside the field), keep the focused TextInput focused so the selection
                     // is preserved. set_focused_node() will unfocus it if a new field is focused.
-                    let any_dragging = self.arena.nodes.iter()
+                    let any_dragging = self
+                        .arena
+                        .nodes
+                        .iter()
                         .filter(|n| n.node_type == ItemTypeEnum::MouseArea)
                         .any(|n| self.get_bool_property_of_node(&n.id, "is_dragging", false));
 
@@ -1351,7 +1505,10 @@ impl RmlEngine {
                         .map(|n| n.id.clone());
 
                     for str_id in &all_text_input_ids {
-                        let is_focused = focused_str_id.as_ref().map(|id| id == str_id).unwrap_or(false);
+                        let is_focused = focused_str_id
+                            .as_ref()
+                            .map(|id| id == str_id)
+                            .unwrap_or(false);
                         if is_focused && any_dragging {
                             continue; // preserve focus during drag release outside
                         }
@@ -1374,7 +1531,8 @@ impl RmlEngine {
                             if let Some(consume) =
                                 self.get_property_by_name(*node, "consume_mouse_click")
                             {
-                                self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
+                                self.current_event_consumed =
+                                    consume.get().to_bool().unwrap_or(false);
                                 if self.current_event_consumed {
                                     break;
                                 }
@@ -1384,13 +1542,20 @@ impl RmlEngine {
 
                     // After all click handlers: clear is_dragging on all MouseAreas so that
                     // the drag-preserve-focus logic above doesn't persist indefinitely.
-                    let mouse_area_ids: Vec<String> = self.arena.nodes.iter()
+                    let mouse_area_ids: Vec<String> = self
+                        .arena
+                        .nodes
+                        .iter()
                         .filter(|n| n.node_type == ItemTypeEnum::MouseArea)
                         .map(|n| n.id.clone())
                         .collect();
                     for str_id in mouse_area_ids {
                         if self.get_bool_property_of_node(&str_id, "is_dragging", false) {
-                            self.set_property_of_node(&str_id, "is_dragging", AbstractValue::Bool(false));
+                            self.set_property_of_node(
+                                &str_id,
+                                "is_dragging",
+                                AbstractValue::Bool(false),
+                            );
                         }
                     }
                 }
@@ -1528,9 +1693,14 @@ impl RmlEngine {
                 }
                 for (is_submit, ch) in chars_to_fire {
                     if is_submit {
-                        self.handle_system_event(&SystemEvent::Submit { node_id: focused_id });
+                        self.handle_system_event(&SystemEvent::Submit {
+                            node_id: focused_id,
+                        });
                     } else {
-                        self.handle_system_event(&SystemEvent::CharInput { node_id: focused_id, ch });
+                        self.handle_system_event(&SystemEvent::CharInput {
+                            node_id: focused_id,
+                            ch,
+                        });
                     }
                 }
             }
@@ -1564,12 +1734,16 @@ impl RmlEngine {
         let now = macroquad::prelude::get_time();
         let tick_cbs: Vec<(NodeId, CallbackId)> = self.tick_callbacks.clone();
         for (node_id, cb_id) in tick_cbs {
-            let running = self.get_property_by_name(node_id, "running")
+            let running = self
+                .get_property_by_name(node_id, "running")
                 .map(|p| p.get().to_bool().unwrap_or(true))
                 .unwrap_or(true);
-            if !running { continue; }
+            if !running {
+                continue;
+            }
 
-            let interval = self.get_property_by_name(node_id, "interval")
+            let interval = self
+                .get_property_by_name(node_id, "interval")
                 .map(|p| p.get().to_number().unwrap_or(0.0))
                 .unwrap_or(0.0);
 
