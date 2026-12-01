@@ -10,6 +10,11 @@ pub(crate) struct VirtualView {
     pub item_height: f32,
     pub roles: Vec<String>,
     pub first_row: usize,
+    // Grid extension — zero-initialised for 1-D lists
+    pub item_width: f32,
+    pub pool_cols: usize,
+    pub last_x: f32,
+    pub last_y: f32,
 }
 
 /// Fixed-count stub model backing a virtual pool.

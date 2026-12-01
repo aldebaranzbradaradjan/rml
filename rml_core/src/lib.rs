@@ -981,6 +981,10 @@ impl RmlEngine {
                 item_height,
                 roles,
                 first_row: 0,
+                item_width: 0.0,
+                pool_cols: 0,
+                last_x: 0.0,
+                last_y: 0.0,
             },
         );
     }
@@ -1004,6 +1008,10 @@ impl RmlEngine {
                 item_height: v.item_height,
                 roles: v.roles.clone(),
                 first_row: (offset / v.item_height) as usize,
+                item_width: v.item_width,
+                pool_cols: v.pool_cols,
+                last_x: v.last_x,
+                last_y: offset,
             },
             None => return,
         };
@@ -1070,6 +1078,135 @@ impl RmlEngine {
     pub fn virtual_list_refresh(&mut self, view_name: &str) {
         let offset = self.get_number_property_of_node(view_name, "content_y", 0.0);
         self.virtual_list_scroll(view_name, offset);
+    }
+
+    // ── Virtual grid (2-D) ────────────────────────────────────────────────────
+
+    /// Register a 2-D virtual grid backed by `actual_model` and rendered via
+    /// a pool of `pool_rows × pool_cols` slots from `pool_model`.
+    /// Must be called in `on_ready` after `create_virtual_pool`.
+    pub fn register_virtual_grid(
+        &mut self,
+        view_name: &str,
+        actual_model: &str,
+        pool_model: &str,
+        pool_rows: usize,
+        pool_cols: usize,
+        item_width: f32,
+        item_height: f32,
+    ) {
+        let (roles, template_root) = self
+            .models
+            .get(pool_model)
+            .and_then(|m| m.views.first())
+            .map(|v| (v.roles.clone(), v.template_id.clone()))
+            .unwrap_or_else(|| (vec![], String::new()));
+        self.virtual_views.insert(
+            view_name.to_string(),
+            VirtualView {
+                actual_model: actual_model.to_string(),
+                pool_model: pool_model.to_string(),
+                template_root,
+                pool_size: pool_rows * pool_cols,
+                item_height,
+                roles,
+                first_row: 0,
+                item_width,
+                pool_cols,
+                last_x: 0.0,
+                last_y: 0.0,
+            },
+        );
+    }
+
+    /// Push updated positions and model data to all pool slots.
+    /// Call on every scroll event and after in-place data changes.
+    pub fn virtual_grid_scroll(&mut self, view_name: &str, x_offset: f32, y_offset: f32) {
+        let vv = match self.virtual_views.get(view_name) {
+            Some(v) => VirtualView {
+                actual_model:  v.actual_model.clone(),
+                pool_model:    v.pool_model.clone(),
+                template_root: v.template_root.clone(),
+                pool_size:     v.pool_size,
+                item_height:   v.item_height,
+                roles:         v.roles.clone(),
+                first_row:     (y_offset / v.item_height) as usize,
+                item_width:    v.item_width,
+                pool_cols:     v.pool_cols,
+                last_x:        x_offset,
+                last_y:        y_offset,
+            },
+            None => return,
+        };
+        {
+            let v = self.virtual_views.get_mut(view_name).unwrap();
+            v.first_row = vv.first_row;
+            v.last_x    = x_offset;
+            v.last_y    = y_offset;
+        }
+
+        let pool_rows = if vv.pool_cols > 0 { vv.pool_size / vv.pool_cols } else { return };
+        let first_col = (x_offset / vv.item_width) as usize;
+        let y_frac    = y_offset % vv.item_height;
+        let x_frac    = x_offset % vv.item_width;
+
+        let (total_rows, total_cols) = {
+            let m = self.models.get(&vv.actual_model).and_then(|m| m.kind.as_ref());
+            (m.map(|k| k.row_count()).unwrap_or(0),
+             m.map(|k| k.col_count()).unwrap_or(0))
+        };
+
+        self.set_property_of_node(view_name, "_total_rows", AbstractValue::Number(total_rows as f32));
+        self.set_property_of_node(view_name, "_total_cols", AbstractValue::Number(total_cols as f32));
+
+        // Pre-collect to avoid borrow conflicts
+        let slot_updates: Vec<(usize, usize, usize, f32, f32, bool, Vec<AbstractValue>)> = {
+            let m = self.models.get(&vv.actual_model).and_then(|m| m.kind.as_ref());
+            let mut updates = Vec::with_capacity(vv.pool_size);
+            for row_slot in 0..pool_rows {
+                for col_slot in 0..vv.pool_cols {
+                    let data_row  = vv.first_row + row_slot;
+                    let data_col  = first_col + col_slot;
+                    let visible   = data_row < total_rows && data_col < total_cols;
+                    let x         = col_slot as f32 * vv.item_width  - x_frac;
+                    let y         = row_slot as f32 * vv.item_height - y_frac;
+                    let flat_slot = row_slot * vv.pool_cols + col_slot;
+                    let role_values: Vec<AbstractValue> = if visible {
+                        vv.roles.iter().map(|role| {
+                            m.map(|k| k.data(data_row, data_col, role))
+                              .unwrap_or(AbstractValue::Null)
+                        }).collect()
+                    } else {
+                        vv.roles.iter().map(|_| AbstractValue::Null).collect()
+                    };
+                    updates.push((flat_slot, data_row, data_col, x, y, visible, role_values));
+                }
+            }
+            updates
+        };
+
+        for (flat_slot, data_row, data_col, x, y, visible, role_values) in slot_updates {
+            let node_id = format!("{}_{}", vv.template_root, flat_slot);
+            self.set_property_of_node(&node_id, "x",       AbstractValue::Number(x));
+            self.set_property_of_node(&node_id, "y",       AbstractValue::Number(y));
+            self.set_property_of_node(&node_id, "row",     AbstractValue::Number(data_row as f32));
+            self.set_property_of_node(&node_id, "col",     AbstractValue::Number(data_col as f32));
+            self.set_property_of_node(&node_id, "visible", AbstractValue::Bool(visible));
+            if visible {
+                for (role, value) in vv.roles.iter().zip(role_values.into_iter()) {
+                    self.set_property_of_node(&node_id, role, value);
+                }
+            }
+        }
+    }
+
+    /// Re-push all visible grid slots using the last stored scroll position.
+    pub fn virtual_grid_refresh(&mut self, view_name: &str) {
+        let (x, y) = match self.virtual_views.get(view_name) {
+            Some(v) => (v.last_x, v.last_y),
+            None => return,
+        };
+        self.virtual_grid_scroll(view_name, x, y);
     }
 
     /// Grow or shrink the pool to `new_size` slots, then refresh.
