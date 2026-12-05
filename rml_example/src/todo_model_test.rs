@@ -9,7 +9,7 @@ fn window_conf() -> Conf {
         window_height: 750,
         window_resizable: true,
         platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
+            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
             ..Default::default()
         },
         high_dpi: true,
@@ -79,7 +79,7 @@ impl RmlTableModel for VecTodoModel {
         let done = roles
             .iter()
             .find_map(|(r, v)| {
-                (*r == "done").then(|| {
+                (*r == "done").then_some({
                     if let AbstractValue::Bool(b) = v {
                         *b
                     } else {
@@ -169,7 +169,7 @@ impl RmlTableModel for LazyTodoModel {
                         .unwrap_or_else(|| format!("Todo #{:07}", actual + 1)),
                 ),
                 "done" => {
-                    AbstractValue::Bool(*self.done.get(&actual).unwrap_or(&(actual % 3 == 0)))
+                    AbstractValue::Bool(*self.done.get(&actual).unwrap_or(&actual.is_multiple_of(3)))
                 }
                 _ => AbstractValue::Null,
             }
@@ -229,7 +229,7 @@ impl RmlTableModel for LazyTodoModel {
         let done = roles
             .iter()
             .find_map(|(r, v)| {
-                (*r == "done").then(|| {
+                (*r == "done").then_some({
                     if let AbstractValue::Bool(b) = v {
                         *b
                     } else {

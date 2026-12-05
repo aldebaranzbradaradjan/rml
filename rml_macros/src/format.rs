@@ -37,7 +37,7 @@ fn transform_slice(
 
     while i < tokens.len() {
         if let Some((ts, consumed)) = try_dollar(tokens, i, this_id, parent_id, pm, nh) {
-            result.extend(ts.into_iter());
+            result.extend(ts);
             i += consumed;
             continue;
         }
@@ -617,7 +617,7 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
         // then process the body (brace group) with mutable=false so that calls to
         // other RML functions inside the body use `engine` (re-borrow) not `&mut engine`.
         if let TokenTree::Ident(kw) = &tokens[i] {
-            if kw.to_string() == "fn" {
+            if kw == "fn" {
                 result.push(tokens[i].clone()); // fn
                 i += 1;
                 if i < tokens.len() {
@@ -654,7 +654,7 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
 
         // Detect `move |param|` → body runs in callback context (mutable = false).
         if let TokenTree::Ident(kw) = &tokens[i] {
-            if kw.to_string() == "move" {
+            if kw == "move" {
                 if let (
                     Some(TokenTree::Punct(p1)),
                     Some(TokenTree::Ident(_param)),
@@ -725,7 +725,7 @@ fn inject_in_slice(tokens: &[TokenTree], functions: &[String], mutable: bool) ->
                                 let block_ts: TokenStream = quote! {
                                     { #preamble #fn_tok(#engine_arg, #(#tmp_names),*) }
                                 };
-                                result.extend(block_ts.into_iter());
+                                result.extend(block_ts);
                             }
                         }
 
@@ -774,10 +774,10 @@ fn split_comma_args(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
 fn first_arg_is_engine(tokens: &[TokenTree]) -> bool {
     let mut iter = tokens.iter();
     match iter.next() {
-        Some(TokenTree::Ident(i)) if i.to_string() == "engine" => true,
+        Some(TokenTree::Ident(i)) if i == "engine" => true,
         Some(TokenTree::Punct(p)) if p.as_char() == '&' => {
-            matches!(iter.next(), Some(TokenTree::Ident(i)) if i.to_string() == "mut")
-                && matches!(iter.next(), Some(TokenTree::Ident(i)) if i.to_string() == "engine")
+            matches!(iter.next(), Some(TokenTree::Ident(i)) if i == "mut")
+                && matches!(iter.next(), Some(TokenTree::Ident(i)) if i == "engine")
         }
         _ => false,
     }
@@ -831,7 +831,7 @@ pub fn inject_engine_in_block(mut block: syn::Block, initializer: bool) -> syn::
 // ---------------------------------------------------------------------------
 
 pub fn format_code_for_binding_extraction(code: &str) -> String {
-    let mut code = code.replace('\n', "").replace('\r', "");
+    let mut code = code.replace(['\n', '\r'], "");
     let macros = [
         "get_value!",
         "get_number!",

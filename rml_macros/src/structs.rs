@@ -31,7 +31,12 @@ pub enum PropertyKey {
 pub struct ImportStatement {
     pub path: String,
     pub alias: Option<String>,
+    pub span: proc_macro2::Span,
 }
+
+/// Result of the pre-generation pass: `"node.prop"` → value type, and the node hierarchy
+/// as (node id, children ids) pairs.
+pub type PreGenerated = (HashMap<String, AbstractValue>, Vec<(String, Vec<String>)>);
 
 #[derive(Clone, Debug)]
 pub struct ComponentDefinition {
@@ -39,14 +44,17 @@ pub struct ComponentDefinition {
     pub path: String,
 }
 
-impl PropertyKey {
-    pub fn to_string(&self) -> String {
+impl std::fmt::Display for PropertyKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PropertyKey::Simple(ident) => ident.to_string(),
-            PropertyKey::Composed { base, field } => format!("{}_{}", base, field),
-            PropertyKey::Signal(ident) => ident.to_string(),
+            PropertyKey::Simple(ident) => write!(f, "{}", ident),
+            PropertyKey::Composed { base, field } => write!(f, "{}_{}", base, field),
+            PropertyKey::Signal(ident) => write!(f, "{}", ident),
         }
     }
+}
+
+impl PropertyKey {
     
     pub fn to_ident(&self) -> Ident {
         format_ident!("{}", self.to_string())
@@ -119,12 +127,12 @@ pub fn value_to_abstract_value(value: &Value) -> AbstractValue {
     }
 }
 
-impl ToString for Value {
-    fn to_string(&self) -> String {
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Value::Lit(literal) => lit_to_string(literal).unwrap_or_default(),
-            Value::Ident(ident) => ident.to_string(),
-            Value::Block(ts) => ts.to_string(),
+            Value::Lit(literal) => write!(f, "{}", lit_to_string(literal).unwrap_or_default()),
+            Value::Ident(ident) => write!(f, "{}", ident),
+            Value::Block(ts) => write!(f, "{}", ts),
         }
     }
 }

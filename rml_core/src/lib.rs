@@ -188,6 +188,12 @@ pub struct RmlEngine {
     pub t_draw_pass2:  u64,
 }
 
+impl Default for RmlEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RmlEngine {
     pub fn new() -> Self {
         Self {
@@ -416,7 +422,7 @@ impl RmlEngine {
 
     pub fn get_children_count_by_id(&self, node_id_str: &str) -> usize {
         if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
-            return self.arena.get_childrens_ids(*node_id).len();
+            self.arena.get_childrens_ids(*node_id).len()
         } else {
             0
         }
@@ -432,7 +438,7 @@ impl RmlEngine {
 
     pub fn get_childrens_ids(&self, node_id_str: &str) -> Vec<NodeId> {
         if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
-            return self.arena.get_childrens_ids(*node_id);
+            self.arena.get_childrens_ids(*node_id)
         } else {
             Vec::new()
         }
@@ -443,11 +449,7 @@ impl RmlEngine {
     }
 
     pub fn get_children_str_ids_by_id(&self, node_id_str: &str) -> Option<Vec<ArenaNodeId>> {
-        if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
-            Some(self.arena.get_childrens_ids_str(*node_id))
-        } else {
-            None
-        }
+        self.arena.id_to_node_id.get(node_id_str).map(|node_id| self.arena.get_childrens_ids_str(*node_id))
     }
 
     pub fn get_nth_child_str_id(&self, node_id_str: &str, n: usize) -> String {
@@ -489,11 +491,7 @@ impl RmlEngine {
     }
 
     pub fn get_childrens_id(&self, node_id_str: &str) -> Option<Vec<NodeId>> {
-        if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
-            Some(self.arena.get_childrens_ids(*node_id))
-        } else {
-            None
-        }
+        self.arena.id_to_node_id.get(node_id_str).map(|node_id| self.arena.get_childrens_ids(*node_id))
     }
 
     pub fn get_parent_by_id(&self, node_id_str: &str) -> Option<&ArenaNode> {
@@ -580,8 +578,6 @@ impl RmlEngine {
         self.arena.id_to_node_id.get(id).copied()
     }
 
-    /// Attach a Repeater view to a named model — call AFTER `rml!()`.
-    ///
     // ── Model wiring (called by macro-generated code) ─────────────────────────
 
     /// Wire a Repeater view to a named model. `roles` are the `model.X` fields
@@ -643,7 +639,7 @@ impl RmlEngine {
         // Bulk-populate keys in one shot instead of looping with per-key HashMap lookups.
         if self.models[name].views.is_empty() {
             let entry = self.models.get_mut(name).unwrap();
-            entry.keys.reserve(total as usize);
+            entry.keys.reserve(total);
             entry.keys.extend(0..total as u32);
             entry.next_key = total as u32;
         } else {
@@ -1051,7 +1047,7 @@ impl RmlEngine {
             self.set_property_of_node(&node_id, "row", AbstractValue::Number(eff_row as f32));
             self.set_property_of_node(&node_id, "index", AbstractValue::Number(slot as f32));
             if visible {
-                for (role, value) in vv.roles.iter().zip(role_values.into_iter()) {
+                for (role, value) in vv.roles.iter().zip(role_values) {
                     self.set_property_of_node(&node_id, role, value);
                 }
             }
@@ -1069,6 +1065,7 @@ impl RmlEngine {
     /// Register a 2-D virtual grid backed by `actual_model` and rendered via
     /// a pool of `pool_rows × pool_cols` slots from `pool_model`.
     /// Must be called in `on_ready` after `create_virtual_pool`.
+    #[allow(clippy::too_many_arguments)]
     pub fn register_virtual_grid(
         &mut self,
         view_name: &str,
@@ -1129,9 +1126,7 @@ impl RmlEngine {
             v.last_y = y_offset;
         }
 
-        let pool_rows = if vv.pool_cols > 0 {
-            vv.pool_size / vv.pool_cols
-        } else {
+        let Some(pool_rows) = vv.pool_size.checked_div(vv.pool_cols) else {
             return;
         };
         let first_col = (x_offset / vv.item_width) as usize;
@@ -1161,7 +1156,9 @@ impl RmlEngine {
         );
 
         // Pre-collect to avoid borrow conflicts
-        let slot_updates: Vec<(usize, usize, usize, f32, f32, bool, Vec<AbstractValue>)> = {
+        // (slot, row, col, x, y, visible, role values)
+        type SlotUpdate = (usize, usize, usize, f32, f32, bool, Vec<AbstractValue>);
+        let slot_updates: Vec<SlotUpdate> = {
             let m = self
                 .models
                 .get(&vv.actual_model)
@@ -1200,7 +1197,7 @@ impl RmlEngine {
             self.set_property_of_node(&node_id, "col", AbstractValue::Number(data_col as f32));
             self.set_property_of_node(&node_id, "visible", AbstractValue::Bool(visible));
             if visible {
-                for (role, value) in vv.roles.iter().zip(role_values.into_iter()) {
+                for (role, value) in vv.roles.iter().zip(role_values) {
                     self.set_property_of_node(&node_id, role, value);
                 }
             }
@@ -1419,7 +1416,7 @@ impl RmlEngine {
 
     #[inline]
     pub fn get_number_prop_nid(&self, nid: NodeId, prop: &str, default: f32) -> f32 {
-        self.get_prop_nid(nid, prop, default, |v| v.to_number().map(|n| n as f32))
+        self.get_prop_nid(nid, prop, default, |v| v.to_number())
     }
     #[inline]
     pub fn get_string_prop_nid(&self, nid: NodeId, prop: &str, default: String) -> String {
@@ -1470,7 +1467,7 @@ impl RmlEngine {
         default_value: f32,
     ) -> f32 {
         self.get_property_of_node(node_name, property_name, default_value, |v| {
-            v.to_number().map(|n| n as f32)
+            v.to_number()
         })
     }
 
@@ -1784,7 +1781,7 @@ impl RmlEngine {
                 SystemEvent::KeyUp { node_id: _, key } => {
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyUp {
-                            node_id: node_id,
+                            node_id,
                             key: *key,
                         });
                     }
@@ -1792,7 +1789,7 @@ impl RmlEngine {
                 SystemEvent::KeyDown { node_id: _, key } => {
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyDown {
-                            node_id: node_id,
+                            node_id,
                             key: *key,
                         });
                     }
@@ -1800,7 +1797,7 @@ impl RmlEngine {
                 SystemEvent::KeyPressed { node_id: _, key } => {
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyPressed {
-                            node_id: node_id,
+                            node_id,
                             key: *key,
                         });
                     }

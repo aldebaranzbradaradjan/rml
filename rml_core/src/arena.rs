@@ -123,6 +123,12 @@ impl ToTokens for AbstractValue {
     }
 }
 
+impl Default for ArenaTree {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ArenaTree {
     /// Create a new, empty tree
     pub fn new() -> Self {
@@ -244,11 +250,7 @@ impl ArenaTree {
     }
 
     pub fn get_children_by_id(&self, node_id_str: &str) -> Option<Vec<&ArenaNode>> {
-        if let Some(node_id) = self.id_to_node_id.get(node_id_str) {
-            Some(self.get_children(*node_id))
-        } else {
-            None
-        }
+        self.id_to_node_id.get(node_id_str).map(|node_id| self.get_children(*node_id))
     }
     
     /// Remove a node by NodeId

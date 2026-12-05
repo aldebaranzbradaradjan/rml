@@ -1,7 +1,6 @@
 // This example demonstrates how to use the RML library to create a simple 2D GUI
 use rml_core::prelude::*;
 use rml_macros::rml;
-use std::sync::Arc;
 
 fn window_conf() -> Conf {
     Conf {
@@ -11,7 +10,7 @@ fn window_conf() -> Conf {
         window_resizable: true,
         fullscreen: false,
         platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
+            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
             ..Default::default()
         },
         high_dpi: true,

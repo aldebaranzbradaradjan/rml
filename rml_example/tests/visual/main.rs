@@ -8,8 +8,9 @@
 // then either saves the PNG as the golden reference or pixel-diffs it against
 // the stored reference and reports pass / fail.
 //
-// Golden PNGs live in tests/snapshots/ and are committed to git so that any
-// visual regression is caught by CI even without a display.
+// Golden PNGs live in tests/snapshots/. They are generated locally (`--update-golden`)
+// and NOT committed (see .gitignore): rendering differs between GPUs/drivers, so
+// references are only comparable on the machine that produced them.
 
 use macroquad::prelude::*;
 use rml_core::draw::draw_childs;
@@ -39,7 +40,7 @@ fn conf() -> Conf {
         window_height: H as i32,
         window_resizable: false,
         platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
+            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
             ..Default::default()
         },
         ..Default::default()

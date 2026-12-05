@@ -12,6 +12,10 @@ path = "tests/rml_macro_tests.rs"
 name = "compile_error_tests"
 path = "tests/compile_error_tests.rs"
 
+[[test]]
+name = "regression_tests"
+path = "tests/regression_tests.rs"
+
 [[bin]]
 name = "main"
 path = "src/main.rs"

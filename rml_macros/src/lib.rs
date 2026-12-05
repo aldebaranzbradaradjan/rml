@@ -1,7 +1,10 @@
+// The code generation functions thread a lot of context through their arguments;
+// they are meant to take a context struct once the pipeline is reworked (see docs/AUDIT_2026-12.md, phase 5).
+#![allow(clippy::too_many_arguments)]
+
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse::ParseStream;
-use syn::{parse_macro_input, DeriveInput, Data, Fields};
 
 mod structs;
 use structs::*;
@@ -12,14 +15,13 @@ use format::*;
 #[cfg(not(rust_analyzer))]
 #[proc_macro]
 pub fn rml(input: TokenStream) -> TokenStream {
+    macros::reset_tracked_files();
+
     // First parse
     let mut res = RmlParser::empty();
     match syn::parse::Parser::parse(
         |input: ParseStream| {
-            match RmlParser::parse_with_path(input, "".to_string(), true) {
-                Ok(r) => { res = r; }
-                Err(_) => {}
-            }
+            if let Ok(r) = RmlParser::parse_with_path(input, "".to_string(), true) { res = r; }
             Ok(RmlParser::empty())
         },
         input.clone(),
@@ -110,8 +112,15 @@ pub fn rml(input: TokenStream) -> TokenStream {
     let generated_node =
         inject_engine_calls_ts(generated_node, &functions_name, false);
 
+    // Make cargo rebuild this crate when one of the component files changes.
+    let tracked_files: Vec<String> = macros::take_tracked_files()
+        .into_iter()
+        .filter_map(|p| p.to_str().map(str::to_string))
+        .collect();
+
     let result = quote! {
         {
+            #( const _: &[u8] = include_bytes!(#tracked_files); )*
             let mut engine = RmlEngine::new();
             #generated_node;
             #generated_functions

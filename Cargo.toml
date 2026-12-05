@@ -1,0 +1,3 @@
+[workspace]
+members = ["rml_core", "rml_macros", "rml_example"]
+resolver = "2"

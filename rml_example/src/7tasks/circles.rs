@@ -10,7 +10,7 @@ fn window_conf() -> Conf {
         window_height: 500,
         window_resizable: false,
         platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
+            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
             ..Default::default()
         },
         ..Default::default()
@@ -162,7 +162,7 @@ async fn main() {
                             let (mx, _) = macroquad::input::mouse_position();
                             let tx = $.adj_track.computed_x;
                             let tw = $.adj_track.computed_width;
-                            let rel = ((mx - tx) / tw).max(0.01_f32).min(1.0_f32);
+                            let rel = ((mx - tx) / tw).clamp(0.01_f32, 1.0_f32);
                             $.root.adj_radius = rel * 100.0;
                         }
                     }
@@ -228,7 +228,7 @@ async fn main() {
             let (mx, my) = mouse_position();
             let lx = mx - CANVAS_X;
             let ly = my - CANVAS_Y;
-            if lx >= 0.0 && lx < CANVAS_W && ly >= 0.0 && ly < CANVAS_H {
+            if (0.0..CANVAS_W).contains(&lx) && (0.0..CANVAS_H).contains(&ly) {
                 let hit = circles
                     .iter()
                     .enumerate()

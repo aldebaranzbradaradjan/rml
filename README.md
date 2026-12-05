@@ -30,7 +30,7 @@ fn window_conf() -> Conf {
         window_resizable: true,
         fullscreen: false,
         platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
+            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
             ..Default::default()
         },
         ..Default::default()

@@ -263,17 +263,6 @@ fn parse_anchors(anchor_string: &str) -> Vec<Anchor> {
         .collect()
 }
 
-fn get_parent_size(engine: &RmlEngine, node_id: &str) -> (f32, f32) {
-    match engine.get_parent_by_id(node_id) {
-        Some(parent) => {
-            let width = engine.get_number_property_of_node(&parent.id, "computed_width", 0.0);
-            let height = engine.get_number_property_of_node(&parent.id, "computed_height", 0.0);
-            (width, height)
-        }
-        None => (0.0, 0.0),
-    }
-}
-
 // ── NodeId-based geometry helpers (hot path — no id_to_node_id string lookup) ─
 
 impl Geometry {
@@ -372,25 +361,6 @@ fn compute_root_geometry(
     let mut margins = Margins::new(engine, node_id);
     margins.apply_anchor_constraints(&anchors);
     geometry.apply_margins(&margins, &anchors, (0.0, 0.0));
-
-    (geometry.x, geometry.y, geometry.width, geometry.height)
-}
-
-fn compute_geometry(
-    engine: &RmlEngine,
-    parent_pos: (f32, f32),
-    node_id: &str,
-) -> (f32, f32, f32, f32) {
-    let mut geometry = Geometry::new(engine, node_id);
-    let parent_size = get_parent_size(engine, node_id);
-
-    let anchor_string = engine.get_string_property_of_node(node_id, "anchors", String::new());
-    let anchors = parse_anchors(&anchor_string);
-    geometry.apply_anchors(&anchors, parent_size);
-
-    let mut margins = Margins::new(engine, node_id);
-    margins.apply_anchor_constraints(&anchors);
-    geometry.apply_margins(&margins, &anchors, parent_pos);
 
     (geometry.x, geometry.y, geometry.width, geometry.height)
 }

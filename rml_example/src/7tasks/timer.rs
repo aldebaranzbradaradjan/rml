@@ -10,7 +10,7 @@ fn window_conf() -> Conf {
         window_height: 280,
         window_resizable: false,
         platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
+            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
             ..Default::default()
         },
         ..Default::default()
@@ -69,7 +69,7 @@ async fn main() {
                     height: 24
                     width: {
                         let ratio = $.root.elapsed / $.root.duration.max(0.001);
-                        (ratio.min(1.0) * 400.0)
+                        ratio.min(1.0) * 400.0
                     }
                     color: rgba(70, 180, 100, 255)
                 }

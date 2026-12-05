@@ -237,12 +237,10 @@ fn eval(formula: &str, num: &HashMap<(usize, usize), f64>) -> Result<f64, String
     expr.parse::<f64>().map_err(|_| "#VALUE".into())
 }
 
-fn recompute(
-    formulas: &HashMap<(usize, usize), String>,
-) -> (
-    HashMap<(usize, usize), String>,
-    HashMap<(usize, usize), f64>,
-) {
+/// (displayed text, numeric value) per cell.
+type Evaluated = (HashMap<(usize, usize), String>, HashMap<(usize, usize), f64>);
+
+fn recompute(formulas: &HashMap<(usize, usize), String>) -> Evaluated {
     let mut disp: HashMap<(usize, usize), String> = HashMap::new();
     let mut num: HashMap<(usize, usize), f64> = HashMap::new();
     for (&cell, f) in formulas {
@@ -390,7 +388,7 @@ fn window_conf() -> Conf {
         window_height: 600,
         window_resizable: true,
         platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
+            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
             ..Default::default()
         },
         ..Default::default()
@@ -787,7 +785,7 @@ async fn main() {
         acc_ev += t1.duration_since(t0).as_micros();
         acc_draw += t2.duration_since(t1).as_micros();
         frame += 1;
-        if frame % 60 == 0 {
+        if frame.is_multiple_of(60) {
             let (inp, ent, evt, cb, p1, p2) = engine.take_timing();
             let f = 60_000.0_f64;
             eprintln!(

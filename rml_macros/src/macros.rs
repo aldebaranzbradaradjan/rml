@@ -7,11 +7,62 @@ use syn::{Ident, Lit, Token, Expr, ExprPath, Member, LitStr};
 use rml_core::{AbstractValue, ItemTypeEnum};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use regex::Regex;
 
 use crate::structs::*;
 use crate::format::*;
+
+thread_local! {
+    /// Component files read during the current `rml!` expansion. The macro emits one
+    /// `include_bytes!` per file so that cargo rebuilds the crate when a `.rml` changes
+    /// (a proc macro reading files with `std::fs` is invisible to cargo's change tracking).
+    static TRACKED_FILES: RefCell<BTreeSet<PathBuf>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// Forget the files tracked by a previous `rml!` expansion.
+pub fn reset_tracked_files() {
+    TRACKED_FILES.with(|f| f.borrow_mut().clear());
+}
+
+/// Record a file the expansion depends on (stored as an absolute path).
+pub fn track_file(path: &Path) {
+    if let Ok(abs) = path.canonicalize() {
+        TRACKED_FILES.with(|f| {
+            f.borrow_mut().insert(abs);
+        });
+    }
+}
+
+/// Files recorded since the last `reset_tracked_files`, sorted.
+pub fn take_tracked_files() -> Vec<PathBuf> {
+    TRACKED_FILES.with(|f| std::mem::take(&mut *f.borrow_mut()).into_iter().collect())
+}
+
+/// Resolve an `import "dir"` path.
+/// - absolute paths are kept;
+/// - inside a component file, relative paths are resolved from that file's directory;
+/// - in the root `rml!`, relative paths are resolved from the crate root (CARGO_MANIFEST_DIR)
+///   and not from rustc's working directory, which is the workspace root in a workspace.
+///   The working directory is still tried as a fallback for compatibility.
+pub fn resolve_import_path(import_path: &str, parent_path: &str) -> PathBuf {
+    let p = Path::new(import_path);
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    if !parent_path.is_empty() {
+        return Path::new(parent_path).parent().unwrap_or(Path::new("")).join(p);
+    }
+    if let Ok(dir) = std::env::var("CARGO_MANIFEST_DIR") {
+        let candidate = Path::new(&dir).join(p);
+        if candidate.is_dir() {
+            return candidate;
+        }
+    }
+    p.to_path_buf()
+}
 
 pub fn load_components_from_path(path: &str) -> Result<Vec<ComponentDefinition>, Box<dyn std::error::Error>> {
     let mut components = Vec::new();
@@ -29,6 +80,7 @@ pub fn load_components_from_path(path: &str) -> Result<Vec<ComponentDefinition>,
         let file_path = entry.path();
         
         if file_path.extension().and_then(|s| s.to_str()) == Some("rml") {
+            track_file(&file_path);
             let component_name = file_path
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -239,24 +291,19 @@ impl RmlParser {
                     let import: ImportStatement = input.parse()?;
                     
                     // Load components from the import path
-                    // Resolve the path: if relative and we have a parent, combine them
-                    let resolved_path = if Path::new(&import.path).is_absolute() {
-                        // path is absolute
-                        import.path.to_string()
-                    } else {
-                        //get the dir part of the parent path
-                        Path::new(&parent_path).parent().unwrap_or(Path::new("")).join(&import.path).to_string_lossy().to_string()
-                    };
-
-                    if let Ok(loaded_components) = load_components_from_path(&resolved_path) {
-                        for component in loaded_components {
-                            let component_name = if let Some(alias) = &import.alias {
-                                format!("{}::{}", alias, component.name)
-                            } else {
-                                component.name.clone()
-                            };
-                            components.insert(component_name, component);
-                        }
+                    let resolved_path = resolve_import_path(&import.path, &parent_path);
+                    let loaded_components = load_components_from_path(&resolved_path.to_string_lossy())
+                        .map_err(|e| syn::Error::new(
+                            import.span,
+                            format!("import \"{}\": {} (resolved to '{}')", import.path, e, resolved_path.display()),
+                        ))?;
+                    for component in loaded_components {
+                        let component_name = if let Some(alias) = &import.alias {
+                            format!("{}::{}", alias, component.name)
+                        } else {
+                            component.name.clone()
+                        };
+                        components.insert(component_name, component);
                     }
                     continue;
                 }
@@ -300,7 +347,7 @@ impl Parse for ImportStatement {
             None
         };
         
-        Ok(ImportStatement { path, alias })
+        Ok(ImportStatement { path, alias, span: path_str.span() })
     }
 }
 
@@ -367,7 +414,7 @@ impl RmlNode {
         if input.peek(Token![::]) {
             input.parse::<Token![::]>()?;
             let second_ident: Ident = input.parse()?;
-            _ident = format!("{}::{}", _ident, second_ident.to_string());
+            _ident = format!("{}::{}", _ident, second_ident);
         }
 
         let content;
@@ -727,7 +774,7 @@ fn gen_repeater_functions(
         let r_child_node_var = format_ident!("temp_node_{}", r_child_node_id);
         let creators: Vec<proc_macro2::TokenStream> = properties.iter().filter_map(|(_, k, v)| {
             if let PropertyKey::Composed { base, field } = k {
-                if base.to_string() == "model" {
+                if base == "model" {
                     let field_str = field.to_string();
                     let default_av = match v.to_string().as_str() {
                         "string" => quote! { AbstractValue::String(String::new()) },
@@ -940,7 +987,7 @@ impl RmlNode {
                 if !k_string.starts_with("on_") && !k_string.ends_with("_changed") {
                     let value = match v {
                         Value::Block(oblock) => {
-                            let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                            let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
 
                             let ctx = format!("property '{}' in node '{}'", k_string, id);
                             if let Some(err) = check_block_syntax(&block_ts, &ctx) {
@@ -1011,7 +1058,7 @@ impl RmlNode {
                 }
                 match v {
                     Value::Block(oblock) => {
-                        let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                        let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
                         let ctx = format!("on_ready in node '{}'", id);
                         if let Some(err) = check_block_syntax(&block_ts, &ctx) {
                             return Some(err);
@@ -1052,7 +1099,7 @@ impl RmlNode {
             // Collect model.X role names declared in this Repeater.
             let role_names: Vec<proc_macro2::TokenStream> = self.properties.iter().filter_map(|(_, k, _)| {
                 if let PropertyKey::Composed { base, field } = k {
-                    if base.to_string() == "model" {
+                    if base == "model" {
                         let s = field.to_string();
                         return Some(quote! { #s });
                     }
@@ -1100,7 +1147,8 @@ impl RmlNode {
                 let f_output = f.sig.output.clone();
                 let f_body = inject_engine_in_block((*f.block).clone(), false);
 
-                let res = if fn_needs_engine(f) {
+                
+                if fn_needs_engine(f) {
                     match f_output {
                         syn::ReturnType::Default => {
                             quote! { fn #f_name(engine: &mut RmlEngine, #f_inputs) #f_body }
@@ -1117,8 +1165,7 @@ impl RmlNode {
                         syn::ReturnType::Default => quote! { fn #f_name(#f_inputs) #f_body },
                         _ => quote! { fn #f_name(#f_inputs) #f_output #f_body },
                     }
-                };
-                res
+                }
             })
             .collect();
 
@@ -1156,7 +1203,7 @@ impl RmlNode {
                 } else if k_string.starts_with("on_") && k_string.ends_with("_changed") {
                     let observed = k_string.trim_start_matches("on_").trim_end_matches("_changed");
                     if let Value::Block(oblock) = v {
-                        let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                        let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
                         let binding = quote! { engine.bind_node_property_to_callback(#id, #observed, cb_id); };
                         let ctx = format!("on_{}_changed in node '{}'", observed, id);
                         gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx)
@@ -1173,7 +1220,7 @@ impl RmlNode {
                     
                     if is_custom_signal {
                         if let Value::Block(oblock) = v {
-                            let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                            let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
                             let binding = quote! { engine.bind_node_property_to_callback(#id, #event_name, cb_id); };
                             let ctx = format!("on_{} in node '{}'", event_name, id);
                             gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx)
@@ -1194,7 +1241,7 @@ impl RmlNode {
                                 panic!("on_tick can only be used in Timer nodes (node '{}' is a {})", id, node_type_str);
                             }
                             if let Value::Block(oblock) = v {
-                                let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                                let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
                                 let temp_node_copy = temp_node.clone();
                                 let binding = quote! { engine.register_tick_callback(#temp_node_copy, cb_id); };
                                 let ctx = format!("on_tick in node '{}'", id);
@@ -1232,7 +1279,7 @@ impl RmlNode {
                         };
                         
                         if let Value::Block(oblock) = v {
-                            let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, &parent_id, properties_mapping, node_hierarchy);
+                            let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
                             let binding = quote! { engine.add_event_handler(#event_type, #id, cb_id); };
                             let ctx = format!("on_{} in node '{}'", event_name, id);
                             gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx)
@@ -1241,7 +1288,8 @@ impl RmlNode {
                         }
                     }
                 } else {
-                    let value = match v {
+                    
+                    match v {
                         Value::Block(_block) => {
                             quote! {
                                 let prop_id = engine.add_property(Property::new( AbstractValue::Null ));
@@ -1256,8 +1304,7 @@ impl RmlNode {
                                 engine.add_property_to_node(#temp_node, stringify!(#k_ident).to_string() , prop_id);
                             }   
                         }
-                    };
-                    value
+                    }
                 }
             }).collect();
 
@@ -1458,7 +1505,7 @@ impl RmlNode {
     }
 
     pub fn pre_generate_with_components_and_counter(&mut self, components: &HashMap<String, ComponentDefinition>, id_counter: &mut u32) ->
-        (HashMap<String, AbstractValue>, Vec<(String, Vec<String>)>)
+        PreGenerated
     {
         
         let node_type_str = self._ident.to_string();
@@ -1534,12 +1581,9 @@ impl RmlNode {
                 let k_string = k.to_string();
                 
                 // Handle signal declarations
-                if k.is_signal() {
-                    (format!("{}.{}", id, k.to_string()), AbstractValue::Null)
-                } else if k_string.starts_with("on_") && k_string.ends_with("_changed") {
-                    (format!("{}.{}", id, k.to_string()), AbstractValue::Null)
-                } else if k_string.starts_with("on_") {
-                    (format!("{}.{}", id, k.to_string()), AbstractValue::Null)
+                // Signals, `on_<prop>_changed` watchers and `on_<event>` handlers.
+                if k.is_signal() || k_string.starts_with("on_") {
+                    (format!("{}.{}", id, k_string), AbstractValue::Null)
                 } else {
                     let value_type= match t {
                         PropertyType::Number => AbstractValue::Number(0.0),
@@ -1549,7 +1593,7 @@ impl RmlNode {
                         _ => AbstractValue::Null,
                     };
 
-                    (format!("{}.{}", id, k.to_string()), value_type)
+                    (format!("{}.{}", id, k), value_type)
                 }
             })
             // Don't insert Null entries for Unknown-typed (block) properties —
@@ -1580,7 +1624,7 @@ impl RmlNode {
             properties.entry(format!("{}.row", first_child_id)).or_insert(AbstractValue::Number(0.0));
             for (_, k, v) in &self.properties {
                 if let PropertyKey::Composed { base, field } = k {
-                    if base.to_string() == "model" {
+                    if base == "model" {
                         let type_av = match v.to_string().as_str() {
                             "string" => AbstractValue::String(String::new()),
                             "bool"   => AbstractValue::Bool(false),
@@ -1600,7 +1644,7 @@ impl RmlNode {
     }
     
     fn pre_generate_custom_component_with_counter(&self, parent_components: &HashMap<String, ComponentDefinition>, component_def: &ComponentDefinition, id_counter: &mut u32) ->
-        (HashMap<String, AbstractValue>, Vec<(String, Vec<String>)>)
+        PreGenerated
     {
         // Read and parse the component file
         let raw_file_content = fs::read_to_string(&component_def.path).unwrap();
@@ -1650,7 +1694,7 @@ impl RmlNode {
         let (mut component_node, mut components) = (res.root_node, res.components);
 
         // remove id property if exist
-        component_node.properties.retain(|(_, k, _)| k.to_string() != "id".to_string());
+        component_node.properties.retain(|(_, k, _)| k.to_string() != "id");
 
         components.extend(parent_components.clone());
 
@@ -1702,7 +1746,7 @@ impl RmlNode {
         // inject role type info + add outer id as virtual Repeater alias so that
         // $.outer_id.model.role transforms work in the delegate.
         let has_model_props = self.properties.iter().any(|(_, k, _)| {
-            if let PropertyKey::Composed { base, .. } = k { base.to_string() == "model" } else { false }
+            if let PropertyKey::Composed { base, .. } = k { base == "model" } else { false }
         });
         if has_model_props && !self.children.is_empty() {
             if let Some(delegate_root_id) = self.children[0].properties.iter().find_map(|(_, k, v)| {
@@ -1710,7 +1754,7 @@ impl RmlNode {
             }) {
                 for (_, k, v) in &self.properties {
                     if let PropertyKey::Composed { base, field } = k {
-                        if base.to_string() == "model" {
+                        if base == "model" {
                             let type_av = match v.to_string().as_str() {
                                 "string" => AbstractValue::String(String::new()),
                                 "bool"   => AbstractValue::Bool(false),
@@ -1749,7 +1793,7 @@ fn forward_model_props_to_first_repeater(node: &mut RmlNode, props: &[(PropertyT
     if node._ident == "Repeater" {
         for (pt, pk, pv) in props {
             if let PropertyKey::Composed { base, .. } = pk {
-                if base.to_string() == "model" {
+                if base == "model" {
                     node.properties.push((pt.clone(), pk.clone(), pv.clone()));
                 }
             }

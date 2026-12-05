@@ -8,7 +8,7 @@ fn window_conf() -> Conf {
         window_height: 600,
         window_resizable: true,
         platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandOnly,
+            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
             ..Default::default()
         },
         high_dpi: true,

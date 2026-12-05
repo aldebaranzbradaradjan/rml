@@ -102,9 +102,7 @@ impl std::fmt::Display for AbstractValue {
 }
 
 impl AbstractValue {
-    pub fn to_string(&self) -> String {
-        format!("{}", self)
-    }
+    // `to_string()` comes from `Display` (via `ToString`).
 
     pub fn to_number(&self) -> Option<f32> {
         match self {
