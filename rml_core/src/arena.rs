@@ -40,6 +40,8 @@ pub struct ArenaNode {
     pub properties: PropertyMap,
     pub parent: Option<NodeId>,
     pub children: IndexSet<NodeId>,
+    pub z_index_cache: f32,
+    pub has_overlay_descendant: bool,
 }
 
 impl ArenaNode {
@@ -50,6 +52,8 @@ impl ArenaNode {
             properties: PropertyMap::new(),
             parent: None,
             children: IndexSet::new(),
+            z_index_cache: 0.0,
+            has_overlay_descendant: false,
         }
     }
 
@@ -140,6 +144,8 @@ impl ArenaTree {
             properties,
             parent: None,
             children: IndexSet::new(),
+            z_index_cache: 0.0,
+            has_overlay_descendant: false,
         });
         self.id_to_node_id.insert(id, node_id);
         Some(node_id)

@@ -474,6 +474,7 @@ Rectangle {
         y: -9000
         width: 18000
         height: 18000
+        consume_mouse_wheel: true
         on_click: { $.text_field_root_ctx_menu.visible = false; }
     }
 

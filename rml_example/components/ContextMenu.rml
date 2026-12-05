@@ -14,6 +14,17 @@ Rectangle {
     signal copy
     signal paste
 
+    MouseArea {
+        anchors: fill
+        consume_mouse_enter: true
+        consume_mouse_down: true
+        consume_mouse_up: true
+        consume_mouse_move: true
+        consume_mouse_wheel: true
+        consume_mouse_leave: true
+        consume_mouse_click: true
+    }
+
     Rectangle {
         id: ctx_menu_root_cut
         anchors: top | left | right
@@ -30,7 +41,6 @@ Rectangle {
 
         MouseArea {
             anchors: fill
-            enabled: { $.ctx_menu_root.visible }
             on_mouse_enter: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); $.ctx_menu_root_cut.color = Color::new(c.r, c.g, c.b, 0.1_f32); }
             on_mouse_leave: { $.ctx_menu_root_cut.color = Color::from_rgba(0, 0, 0, 0); }
             on_click: { $.ctx_menu_root.visible = false; emit(engine, "ctx_menu_root", "cut"); }
@@ -54,7 +64,6 @@ Rectangle {
 
         MouseArea {
             anchors: fill
-            enabled: { $.ctx_menu_root.visible }
             on_mouse_enter: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); $.ctx_menu_root_copy.color = Color::new(c.r, c.g, c.b, 0.1_f32); }
             on_mouse_leave: { $.ctx_menu_root_copy.color = Color::from_rgba(0, 0, 0, 0); }
             on_click: { $.ctx_menu_root.visible = false; emit(engine, "ctx_menu_root", "copy"); }
@@ -78,7 +87,6 @@ Rectangle {
 
         MouseArea {
             anchors: fill
-            enabled: { $.ctx_menu_root.visible }
             on_mouse_enter: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); $.ctx_menu_root_paste.color = Color::new(c.r, c.g, c.b, 0.1_f32); }
             on_mouse_leave: { $.ctx_menu_root_paste.color = Color::from_rgba(0, 0, 0, 0); }
             on_click: { $.ctx_menu_root.visible = false; emit(engine, "ctx_menu_root", "paste"); }

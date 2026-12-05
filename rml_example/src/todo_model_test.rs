@@ -595,6 +595,13 @@ async fn main() {
                     on_submit: { emit(engine, "edit_popup", "confirm"); }
                 }
             }
+
+            FpsCounter {
+                anchors: top | right
+                top_margin: 2
+                right_margin: 2
+                z_index: 20
+            }
         }
     );
 

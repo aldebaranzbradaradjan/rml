@@ -10,6 +10,18 @@ Rectangle {
     bool dragging: false
     signal change
 
+    MouseArea {
+        anchors: fill
+        enabled: { $.ctx_menu_root.visible }
+        consume_mouse_enter: true
+        consume_mouse_down: true
+        consume_mouse_up: true
+        consume_mouse_move: true
+        consume_mouse_wheel: true
+        consume_mouse_leave: true
+        consume_mouse_click: true
+    }
+
     Rectangle {
         id: sldr_track
         anchors: vertical_center | left | right

@@ -22,6 +22,18 @@ Rectangle {
 
     signal change
 
+    MouseArea {
+        anchors: fill
+        enabled: { $.root_combo.visible }
+        consume_mouse_enter: true
+        consume_mouse_down: true
+        consume_mouse_up: true
+        consume_mouse_move: true
+        consume_mouse_wheel: true
+        consume_mouse_leave: true
+        consume_mouse_click: true
+    }
+
     Text {
         id: root_combo_lbl
         anchors: vertical_center | left

@@ -20,90 +20,6 @@ pub type BindingId = usize;
 //pub type Closure = Box<dyn Fn(&mut RmlEngine) + Send + Sync>;
 type Callback = Arc<dyn Fn(&mut RmlEngine) + Send + Sync>;
 
-// #[macro_export]
-// macro_rules! get_number {
-//     ($engine:expr, $node:ident, $prop:ident) => {{
-//         $engine.get_number_property_of_node(stringify!($node), stringify!($prop), 0.0)
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! set_number {
-//     ($engine:expr, $node:ident, $prop:ident, $value:expr) => {{
-//         $engine.set_property_of_node(stringify!($node), stringify!($prop), AbstractValue::Number($value))
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! get_string {
-//     ($engine:expr, $node:ident, $prop:ident) => {{
-//         $engine.get_string_property_of_node(stringify!($node), stringify!($prop), "".to_string())
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! set_string {
-//     ($engine:expr, $node:ident, $prop:ident, $value:expr) => {{
-//         $engine.set_property_of_node(stringify!($node), stringify!($prop), AbstractValue::String($value))
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! get_bool {
-//     ($engine:expr, $node:ident, $prop:ident) => {{
-//         $engine.get_bool_property_of_node(stringify!($node), stringify!($prop), false)
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! set_bool {
-//     ($engine:expr, $node:ident, $prop:ident, $value:expr) => {{
-//         $engine.set_property_of_node(stringify!($node), stringify!($prop), AbstractValue::Bool($value))
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! get_color {
-//     ($engine:expr, $node:ident, $prop:ident) => {{
-//         $engine.get_color_property_of_node(stringify!($node), stringify!($prop), Color::from_rgba(0, 0, 0, 0))
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! set_color {
-//     ($engine:expr, $node:ident, $prop:ident, $value:expr) => {{
-//         $engine.set_property_of_node(stringify!($node), stringify!($prop), AbstractValue::Color($value))
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! get_computed_x {
-//     ($engine:expr, $node:ident) => {{
-//         $engine.get_number_property_of_node(stringify!($node), "computed_x", 0.0)
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! get_computed_y {
-//     ($engine:expr, $node:ident) => {{
-//         $engine.get_number_property_of_node(stringify!($node), "computed_y", 0.0)
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! get_computed_width {
-//     ($engine:expr, $node:ident) => {{
-//         $engine.get_number_property_of_node(stringify!($node), "computed_width", 0.0)
-//     }};
-// }
-
-// #[macro_export]
-// macro_rules! get_computed_height {
-//     ($engine:expr, $node:ident) => {{
-//         $engine.get_number_property_of_node(stringify!($node), "computed_height", 0.0)
-//     }};
-// }
-
 #[macro_export]
 macro_rules! get_mouse_wheel_delta_x {
     ($engine:expr) => {{
@@ -254,6 +170,22 @@ pub struct RmlEngine {
     pub clipboard: String,
     // key_repeat_state: (first_press_time, last_fire_time)
     key_repeat_state: HashMap<u32, (f64, f64)>,
+
+    // ── Event-list caches ──────────────────────────────────────────────────────
+    // Rebuilt only when the mouse moves or the MA set changes (nodes added/removed).
+    // Avoids O(N) traversal + sort every frame when the mouse is idle.
+    hovered_cache: Vec<NodeId>,
+    hovered_cache_pos: (u32, u32), // bit-cast f32 so PartialEq is exact
+    ma_cache: Vec<NodeId>,         // unfiltered, ordered; filtered by is_node_enabled at use
+    ma_cache_dirty: bool,
+
+    // ── Perf timing accumulators (μs, reset by take_timing()) ─────────────────
+    pub t_ev_input:    u64, // update_from_macroquad + cache rebuild
+    pub t_ev_enter:    u64, // mouse enter/leave loop
+    pub t_ev_events:   u64, // event dispatch loop
+    pub t_ev_callbacks:u64, // run_callbacks + timers
+    pub t_draw_pass1:  u64,
+    pub t_draw_pass2:  u64,
 }
 
 impl RmlEngine {
@@ -278,7 +210,22 @@ impl RmlEngine {
             clip_render_targets: HashMap::new(),
             clipboard: String::new(),
             key_repeat_state: HashMap::new(),
+            hovered_cache: Vec::new(),
+            hovered_cache_pos: (u32::MAX, u32::MAX),
+            ma_cache: Vec::new(),
+            ma_cache_dirty: true,
+            t_ev_input: 0, t_ev_enter: 0, t_ev_events: 0, t_ev_callbacks: 0,
+            t_draw_pass1: 0, t_draw_pass2: 0,
         }
+    }
+
+    /// Take and reset all timing accumulators. Returns (input, enter, events, callbacks, pass1, pass2) in μs.
+    pub fn take_timing(&mut self) -> (u64,u64,u64,u64,u64,u64) {
+        let r = (self.t_ev_input, self.t_ev_enter, self.t_ev_events, self.t_ev_callbacks,
+                 self.t_draw_pass1, self.t_draw_pass2);
+        self.t_ev_input = 0; self.t_ev_enter = 0; self.t_ev_events = 0; self.t_ev_callbacks = 0;
+        self.t_draw_pass1 = 0; self.t_draw_pass2 = 0;
+        r
     }
 
     // Returns true on first press and then repeatedly after repeat_delay, every repeat_rate seconds.
@@ -422,7 +369,12 @@ impl RmlEngine {
         node_type: ItemTypeEnum,
         properties: PropertyMap,
     ) -> Option<NodeId> {
-        self.arena.add_node(node_type, id, properties)
+        let result = self.arena.add_node(node_type, id, properties);
+        if result.is_some() {
+            self.ma_cache_dirty = true;
+            self.hovered_cache_pos = (u32::MAX, u32::MAX); // invalidate hovered cache too
+        }
+        result
     }
 
     pub fn add_child(&mut self, parent_id: NodeId, child_id: NodeId) {
@@ -939,6 +891,17 @@ impl RmlEngine {
         }
     }
 
+    pub fn model_item_count(&self, name: &str) -> usize {
+        match self.models.get(name) {
+            Some(StoredModel { kind: Some(m), .. }) => m.row_count() * m.col_count(),
+            _ => 0,
+        }
+    }
+
+    pub fn virtual_pool_size(&self, view_name: &str) -> usize {
+        self.virtual_views.get(view_name).map(|vv| vv.pool_size).unwrap_or(0)
+    }
+
     /// Re-push all current items. Structural count must not have changed.
     pub fn model_reset(&mut self, name: &str) {
         let keys: Vec<u32> = self
@@ -1124,58 +1087,81 @@ impl RmlEngine {
     pub fn virtual_grid_scroll(&mut self, view_name: &str, x_offset: f32, y_offset: f32) {
         let vv = match self.virtual_views.get(view_name) {
             Some(v) => VirtualView {
-                actual_model:  v.actual_model.clone(),
-                pool_model:    v.pool_model.clone(),
+                actual_model: v.actual_model.clone(),
+                pool_model: v.pool_model.clone(),
                 template_root: v.template_root.clone(),
-                pool_size:     v.pool_size,
-                item_height:   v.item_height,
-                roles:         v.roles.clone(),
-                first_row:     (y_offset / v.item_height) as usize,
-                item_width:    v.item_width,
-                pool_cols:     v.pool_cols,
-                last_x:        x_offset,
-                last_y:        y_offset,
+                pool_size: v.pool_size,
+                item_height: v.item_height,
+                roles: v.roles.clone(),
+                first_row: (y_offset / v.item_height) as usize,
+                item_width: v.item_width,
+                pool_cols: v.pool_cols,
+                last_x: x_offset,
+                last_y: y_offset,
             },
             None => return,
         };
         {
             let v = self.virtual_views.get_mut(view_name).unwrap();
             v.first_row = vv.first_row;
-            v.last_x    = x_offset;
-            v.last_y    = y_offset;
+            v.last_x = x_offset;
+            v.last_y = y_offset;
         }
 
-        let pool_rows = if vv.pool_cols > 0 { vv.pool_size / vv.pool_cols } else { return };
+        let pool_rows = if vv.pool_cols > 0 {
+            vv.pool_size / vv.pool_cols
+        } else {
+            return;
+        };
         let first_col = (x_offset / vv.item_width) as usize;
-        let y_frac    = y_offset % vv.item_height;
-        let x_frac    = x_offset % vv.item_width;
+        let y_frac = y_offset % vv.item_height;
+        let x_frac = x_offset % vv.item_width;
 
         let (total_rows, total_cols) = {
-            let m = self.models.get(&vv.actual_model).and_then(|m| m.kind.as_ref());
-            (m.map(|k| k.row_count()).unwrap_or(0),
-             m.map(|k| k.col_count()).unwrap_or(0))
+            let m = self
+                .models
+                .get(&vv.actual_model)
+                .and_then(|m| m.kind.as_ref());
+            (
+                m.map(|k| k.row_count()).unwrap_or(0),
+                m.map(|k| k.col_count()).unwrap_or(0),
+            )
         };
 
-        self.set_property_of_node(view_name, "_total_rows", AbstractValue::Number(total_rows as f32));
-        self.set_property_of_node(view_name, "_total_cols", AbstractValue::Number(total_cols as f32));
+        self.set_property_of_node(
+            view_name,
+            "_total_rows",
+            AbstractValue::Number(total_rows as f32),
+        );
+        self.set_property_of_node(
+            view_name,
+            "_total_cols",
+            AbstractValue::Number(total_cols as f32),
+        );
 
         // Pre-collect to avoid borrow conflicts
         let slot_updates: Vec<(usize, usize, usize, f32, f32, bool, Vec<AbstractValue>)> = {
-            let m = self.models.get(&vv.actual_model).and_then(|m| m.kind.as_ref());
+            let m = self
+                .models
+                .get(&vv.actual_model)
+                .and_then(|m| m.kind.as_ref());
             let mut updates = Vec::with_capacity(vv.pool_size);
             for row_slot in 0..pool_rows {
                 for col_slot in 0..vv.pool_cols {
-                    let data_row  = vv.first_row + row_slot;
-                    let data_col  = first_col + col_slot;
-                    let visible   = data_row < total_rows && data_col < total_cols;
-                    let x         = col_slot as f32 * vv.item_width  - x_frac;
-                    let y         = row_slot as f32 * vv.item_height - y_frac;
+                    let data_row = vv.first_row + row_slot;
+                    let data_col = first_col + col_slot;
+                    let visible = data_row < total_rows && data_col < total_cols;
+                    let x = col_slot as f32 * vv.item_width - x_frac;
+                    let y = row_slot as f32 * vv.item_height - y_frac;
                     let flat_slot = row_slot * vv.pool_cols + col_slot;
                     let role_values: Vec<AbstractValue> = if visible {
-                        vv.roles.iter().map(|role| {
-                            m.map(|k| k.data(data_row, data_col, role))
-                              .unwrap_or(AbstractValue::Null)
-                        }).collect()
+                        vv.roles
+                            .iter()
+                            .map(|role| {
+                                m.map(|k| k.data(data_row, data_col, role))
+                                    .unwrap_or(AbstractValue::Null)
+                            })
+                            .collect()
                     } else {
                         vv.roles.iter().map(|_| AbstractValue::Null).collect()
                     };
@@ -1187,10 +1173,10 @@ impl RmlEngine {
 
         for (flat_slot, data_row, data_col, x, y, visible, role_values) in slot_updates {
             let node_id = format!("{}_{}", vv.template_root, flat_slot);
-            self.set_property_of_node(&node_id, "x",       AbstractValue::Number(x));
-            self.set_property_of_node(&node_id, "y",       AbstractValue::Number(y));
-            self.set_property_of_node(&node_id, "row",     AbstractValue::Number(data_row as f32));
-            self.set_property_of_node(&node_id, "col",     AbstractValue::Number(data_col as f32));
+            self.set_property_of_node(&node_id, "x", AbstractValue::Number(x));
+            self.set_property_of_node(&node_id, "y", AbstractValue::Number(y));
+            self.set_property_of_node(&node_id, "row", AbstractValue::Number(data_row as f32));
+            self.set_property_of_node(&node_id, "col", AbstractValue::Number(data_col as f32));
             self.set_property_of_node(&node_id, "visible", AbstractValue::Bool(visible));
             if visible {
                 for (role, value) in vv.roles.iter().zip(role_values.into_iter()) {
@@ -1207,6 +1193,62 @@ impl RmlEngine {
             None => return,
         };
         self.virtual_grid_scroll(view_name, x, y);
+    }
+
+    /// Grow or shrink a 2-D virtual grid pool to `new_rows × new_cols` slots and refresh.
+    pub fn resize_virtual_grid(&mut self, view_name: &str, new_rows: usize, new_cols: usize) {
+        let new_size = new_rows * new_cols;
+        let (old_size, old_cols, pool_model) = match self.virtual_views.get(view_name) {
+            Some(v) => (v.pool_size, v.pool_cols, v.pool_model.clone()),
+            None => return,
+        };
+        if new_size == old_size && old_cols == new_cols {
+            return;
+        }
+
+        if new_size > old_size {
+            for slot in old_size..new_size {
+                let key = slot as u32;
+                let views = self
+                    .models
+                    .get(&pool_model)
+                    .map(|m| m.views.clone())
+                    .unwrap_or_default();
+                if let Some(entry) = self.models.get_mut(&pool_model) {
+                    entry.keys.push(key);
+                    entry.next_key = (key + 1).max(entry.next_key);
+                }
+                for view in &views {
+                    (view.create_fn)(self, key);
+                }
+            }
+        } else if new_size < old_size {
+            for slot in (new_size..old_size).rev() {
+                let key_opt = self
+                    .models
+                    .get(&pool_model)
+                    .and_then(|m| m.keys.get(slot).copied());
+                if let Some(key) = key_opt {
+                    let views = self
+                        .models
+                        .get(&pool_model)
+                        .map(|m| m.views.clone())
+                        .unwrap_or_default();
+                    for view in &views {
+                        (view.delete_fn)(self, key);
+                    }
+                    if let Some(entry) = self.models.get_mut(&pool_model) {
+                        entry.keys.remove(slot);
+                    }
+                }
+            }
+        }
+
+        if let Some(v) = self.virtual_views.get_mut(view_name) {
+            v.pool_size = new_size;
+            v.pool_cols = new_cols;
+        }
+        self.virtual_grid_refresh(view_name);
     }
 
     /// Grow or shrink the pool to `new_size` slots, then refresh.
@@ -1276,6 +1318,26 @@ impl RmlEngine {
         name: PropertyName,
         property_id: PropertyId,
     ) {
+        // Keep z_index_cache and has_overlay_descendant in sync when z_index is set at init time.
+        if name == "z_index" {
+            if let Some(prop) = self.properties.get(&property_id) {
+                let z = prop.get().to_number().unwrap_or(0.0);
+                if let Some(node) = self.arena.get_node_mut(node_id) {
+                    node.z_index_cache = z;
+                }
+                if z > 0.0 {
+                    let parent = self.arena.get_node(node_id).and_then(|n| n.parent);
+                    let mut cur = parent;
+                    while let Some(pid) = cur {
+                        if let Some(p) = self.arena.get_node_mut(pid) {
+                            if p.has_overlay_descendant { break; }
+                            p.has_overlay_descendant = true;
+                            cur = p.parent;
+                        } else { break; }
+                    }
+                }
+            }
+        }
         if let Some(node) = self.arena.get_node_mut(node_id) {
             node.add_property(name, property_id);
         }
@@ -1313,6 +1375,82 @@ impl RmlEngine {
             .get(node_name)
             .and_then(|node_id| self.arena.get_node(*node_id))
             .and_then(|node| node.get_property(property_name))
+    }
+
+    // ── NodeId-based accessors (bypass id_to_node_id string lookup) ──────────
+    // Used in the draw hot path where the numeric NodeId is already known.
+
+    #[inline]
+    fn get_prop_nid<T: Clone>(
+        &self,
+        nid: NodeId,
+        property_name: &str,
+        default_value: T,
+        convert: impl Fn(&AbstractValue) -> Option<T>,
+    ) -> T {
+        self.arena
+            .get_node(nid)
+            .and_then(|node| node.get_property(property_name))
+            .and_then(|prop_id| self.get_property(prop_id))
+            .and_then(|property| convert(&property.value))
+            .unwrap_or(default_value)
+    }
+
+    #[inline]
+    pub fn get_number_prop_nid(&self, nid: NodeId, prop: &str, default: f32) -> f32 {
+        self.get_prop_nid(nid, prop, default, |v| v.to_number().map(|n| n as f32))
+    }
+    #[inline]
+    pub fn get_string_prop_nid(&self, nid: NodeId, prop: &str, default: String) -> String {
+        self.get_prop_nid(nid, prop, default, |v| {
+            if matches!(v, AbstractValue::Null) { None } else { Some(v.to_string()) }
+        })
+    }
+    #[inline]
+    pub fn get_bool_prop_nid(&self, nid: NodeId, prop: &str, default: bool) -> bool {
+        self.get_prop_nid(nid, prop, default, |v| v.to_bool())
+    }
+    #[inline]
+    pub fn get_color_prop_nid(&self, nid: NodeId, prop: &str, default: Color) -> Color {
+        self.get_prop_nid(nid, prop, default, |v| v.to_color())
+    }
+
+    pub fn set_prop_nid(&mut self, nid: NodeId, prop: &str, value: AbstractValue) -> bool {
+        if let Some(node) = self.arena.get_node_mut(nid) {
+            if let Some(property_id) = node.get_property(prop) {
+                if let Some(property) = self.get_property_mut(property_id) {
+                    if property.get() == value { return false; }
+                    property.set(value.clone());
+                    if let Some(callback_ids) = self.bindings.get(&property_id) {
+                        for &cb_id in callback_ids { self.callbacks_to_eval.push(cb_id); }
+                    }
+                    if prop == "z_index" {
+                        let z = value.to_number().unwrap_or(0.0);
+                        if let Some(node) = self.arena.get_node_mut(nid) { node.z_index_cache = z; }
+                        if z > 0.0 {
+                            let mut cur = self.arena.get_node(nid).and_then(|n| n.parent);
+                            while let Some(pid) = cur {
+                                if let Some(p) = self.arena.get_node_mut(pid) {
+                                    if p.has_overlay_descendant { break; }
+                                    p.has_overlay_descendant = true;
+                                    cur = p.parent;
+                                } else { break; }
+                            }
+                        }
+                    }
+                    // Visibility/position/enabled changes → event system spatial index must be rebuilt.
+                    match prop {
+                        "computed_x" | "computed_y" | "computed_width" | "computed_height"
+                        | "enabled" | "visible" => {
+                            self.hovered_cache_pos = (u32::MAX, u32::MAX);
+                        }
+                        _ => {}
+                    }
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub fn get_number_property_of_node(
@@ -1379,20 +1517,46 @@ impl RmlEngine {
         property_name: &str,
         value: AbstractValue,
     ) -> bool {
-        if let Some(node_id) = self.arena.id_to_node_id.get(node_name) {
-            if let Some(node) = self.arena.get_node_mut(*node_id) {
+        let node_id_opt = self.arena.id_to_node_id.get(node_name).copied();
+        if let Some(node_id) = node_id_opt {
+            if let Some(node) = self.arena.get_node_mut(node_id) {
                 if let Some(property_id) = node.get_property(property_name) {
                     if let Some(property) = self.get_property_mut(property_id) {
-                        // test if value changed
                         if property.get() == value {
                             return false;
                         }
-                        property.set(value);
+                        property.set(value.clone());
 
                         if let Some(callback_ids) = self.bindings.get(&property_id) {
                             for &cb_id in callback_ids {
                                 self.callbacks_to_eval.push(cb_id);
                             }
+                        }
+
+                        // Keep z_index_cache and has_overlay_descendant in sync.
+                        if property_name == "z_index" {
+                            let z = value.to_number().unwrap_or(0.0);
+                            if let Some(node) = self.arena.get_node_mut(node_id) {
+                                node.z_index_cache = z;
+                            }
+                            if z > 0.0 {
+                                let mut cur = self.arena.get_node(node_id).and_then(|n| n.parent);
+                                while let Some(pid) = cur {
+                                    if let Some(p) = self.arena.get_node_mut(pid) {
+                                        if p.has_overlay_descendant { break; }
+                                        p.has_overlay_descendant = true;
+                                        cur = p.parent;
+                                    } else { break; }
+                                }
+                            }
+                        }
+
+                        match property_name {
+                            "computed_x" | "computed_y" | "computed_width" | "computed_height"
+                            | "enabled" | "visible" => {
+                                self.hovered_cache_pos = (u32::MAX, u32::MAX);
+                            }
+                            _ => {}
                         }
 
                         return true;
@@ -1483,6 +1647,12 @@ impl RmlEngine {
         for (_cb_id, callback) in callbacks_to_run {
             callback(self);
         }
+
+        /*  possible de faire sans clone ? :
+        for (_cb_id, callback) in self.callbacks.get(&cb_id) {
+            callback(self);
+        }
+        */
     }
 
     pub fn get_node_type(&self, node_id: &str) -> Option<ItemTypeEnum> {
@@ -1548,21 +1718,40 @@ impl RmlEngine {
     }
 
     pub fn process_events(&mut self) -> Vec<SystemEvent> {
+        let _t0 = std::time::Instant::now();
+
         // Update from macroquad input
         let events = self.event_manager.update_from_macroquad();
-        let hovered_nodes: Vec<NodeId> = self
-            .get_mouse_area_nodes_under_mouse()
-            .into_iter()
-            .filter(|&n| self.is_node_enabled(n))
-            .collect();
+
+        // ── hovered_nodes: rebuild only when mouse moved ──────────────────────
+        let mouse_pos = self.event_manager.get_mouse_position();
+        let pos_key = (mouse_pos.0.to_bits(), mouse_pos.1.to_bits());
+        if pos_key != self.hovered_cache_pos {
+            self.hovered_cache = self
+                .get_mouse_area_nodes_under_mouse()
+                .into_iter()
+                .filter(|&n| self.is_node_enabled(n))
+                .collect();
+            self.hovered_cache_pos = pos_key;
+        }
+        let hovered_nodes = self.hovered_cache.clone();
+
+        // ── mouse_area_nodes: rebuild only when MA set changes ────────────────
+        if self.ma_cache_dirty {
+            self.ma_cache = self.get_mouse_area_nodes();
+            self.ma_cache_dirty = false;
+        }
         let mouse_area_nodes: Vec<NodeId> = self
-            .get_mouse_area_nodes()
-            .into_iter()
+            .ma_cache
+            .iter()
+            .copied()
             .filter(|&n| self.is_node_enabled(n))
             .collect();
         let focused_node = self.event_manager.get_focused_node();
         let mut current_hovered_nodes = Vec::new();
         self.current_event_consumed = false;
+        self.t_ev_input += _t0.elapsed().as_micros() as u64;
+        let _t1 = std::time::Instant::now();
 
         // we will refine events before handling them
         // Some events can be consumed, some affects hovered only, mousearea only or focused only, and some are globals
@@ -1583,6 +1772,8 @@ impl RmlEngine {
             }
         }
 
+        self.t_ev_enter += _t1.elapsed().as_micros() as u64;
+        let _t2 = std::time::Instant::now();
         for event in &events {
             match event {
                 // global events
@@ -1850,6 +2041,8 @@ impl RmlEngine {
             }
         }
 
+        self.t_ev_events += _t2.elapsed().as_micros() as u64;
+        let _t3 = std::time::Instant::now();
         // Check for nodes that are no longer hovered
         let previously_hovered_nodes = self.event_manager.hovered_nodes.clone();
         self.current_event_consumed = false;
@@ -1912,6 +2105,7 @@ impl RmlEngine {
             }
         }
 
+        self.t_ev_callbacks += _t3.elapsed().as_micros() as u64;
         events
     }
 
@@ -1969,43 +2163,61 @@ impl RmlEngine {
     }
 
     fn get_mouse_area_nodes_at_position(&self, x: f32, y: f32) -> Vec<NodeId> {
-        let mut nodes = Vec::new();
+        let mut nodes: Vec<(usize, i64, NodeId)> = Vec::new();
 
-        // Check MouseArea and TextInput nodes for mouse events
-        for node in &self.arena.nodes {
+        for (arena_idx, node) in self.arena.nodes.iter().enumerate() {
             if node.node_type == ItemTypeEnum::MouseArea
                 || node.node_type == ItemTypeEnum::TextInput
             {
-                if let Some(node_id) = self.arena.id_to_node_id.get(&node.id) {
-                    if self.is_point_inside_node(*node_id, x, y) {
-                        nodes.push(*node_id);
+                if let Some(&node_id) = self.arena.id_to_node_id.get(&node.id) {
+                    if self.is_point_inside_node(node_id, x, y) {
+                        let z = self.effective_z_index(node_id);
+                        nodes.push((arena_idx, z, node_id));
                     }
                 }
             }
         }
 
-        nodes.reverse(); // Reverse to ensure topmost nodes are checked first
-                         // like the nodes are created in a top-down manner, the last created node is the topmost one
-                         // and any node before a node in the list is below it visually
-        nodes
+        // Primary: highest effective z_index first (overlay nodes above regular nodes).
+        // Secondary: highest arena index first (last-created wins within same z level).
+        nodes.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+        nodes.into_iter().map(|(_, _, nid)| nid).collect()
     }
 
     fn get_mouse_area_nodes(&self) -> Vec<NodeId> {
-        let mut nodes = Vec::new();
+        let mut nodes: Vec<(usize, i64, NodeId)> = Vec::new();
 
-        // Only check MouseArea nodes for mouse events
-        for node in &self.arena.nodes {
+        for (arena_idx, node) in self.arena.nodes.iter().enumerate() {
             if node.node_type == ItemTypeEnum::MouseArea {
-                if let Some(node_id) = self.arena.id_to_node_id.get(&node.id) {
-                    nodes.push(*node_id);
+                if let Some(&node_id) = self.arena.id_to_node_id.get(&node.id) {
+                    let z = self.effective_z_index(node_id);
+                    nodes.push((arena_idx, z, node_id));
                 }
             }
         }
 
-        nodes.reverse(); // Reverse to ensure topmost nodes are checked first
-                         // like the nodes are created in a top-down manner, the last created node is the topmost one
-                         // and any node before a node in the list is below it visually
-        nodes
+        nodes.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+        nodes.into_iter().map(|(_, _, nid)| nid).collect()
+    }
+
+    // Max z_index along the ancestor chain (own z included). Used for mouse event priority
+    // so that visually overlaid nodes (z>0) intercept events before nodes beneath them,
+    // regardless of creation order (pool items created in on_ready come last).
+    fn effective_z_index(&self, node_id: NodeId) -> i64 {
+        let mut max_z: i64 = 0;
+        let mut current = Some(node_id);
+        while let Some(nid) = current {
+            if let Some(node) = self.arena.get_node(nid) {
+                let z = node.z_index_cache as i64;
+                if z > max_z {
+                    max_z = z;
+                }
+                current = node.parent;
+            } else {
+                break;
+            }
+        }
+        max_z
     }
 
     fn is_point_inside_node(&self, node_id: NodeId, x: f32, y: f32) -> bool {
@@ -2104,15 +2316,6 @@ pub mod prelude {
     pub use std::collections::HashMap;
 
     pub use super::{
-        // get_value,
-        // get_bool,
-        // set_bool,
-        // get_number,
-        // set_number,
-        // get_string,
-        // set_string,
-        // get_color,
-        // set_color,
         darker_color,
         decompose_color_string,
         emit,

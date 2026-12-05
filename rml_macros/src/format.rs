@@ -135,6 +135,12 @@ fn try_dollar(
         return Some((ts, 5));
     }
 
+    // pool_size: virtual ListView property → engine.virtual_pool_size(node_id)
+    if prop == "pool_size" {
+        let ts = quote! { engine.virtual_pool_size(#node_id) };
+        return Some((ts, 5));
+    }
+
     // flat_children_count / flat_childrens: same as children_count / childrens but
     // Repeater children are expanded in-place (shows instances, not the Repeater container).
     if prop == "flat_children_count" {

@@ -57,6 +57,17 @@ impl Margins {
         }
     }
 
+    fn new_nid(engine: &RmlEngine, nid: crate::arena::NodeId) -> Self {
+        let base_margin = engine.get_number_prop_nid(nid, "margins", 0.0);
+        let use_or_base = |v: f32| if v == 0.0 { base_margin } else { v };
+        Self {
+            top:    use_or_base(engine.get_number_prop_nid(nid, "top_margin",    0.0)),
+            bottom: use_or_base(engine.get_number_prop_nid(nid, "bottom_margin", 0.0)),
+            left:   use_or_base(engine.get_number_prop_nid(nid, "left_margin",   0.0)),
+            right:  use_or_base(engine.get_number_prop_nid(nid, "right_margin",  0.0)),
+        }
+    }
+
     fn apply_anchor_constraints(&mut self, anchors: &[Anchor]) {
         for anchor in anchors {
             match anchor {
@@ -263,6 +274,89 @@ fn get_parent_size(engine: &RmlEngine, node_id: &str) -> (f32, f32) {
     }
 }
 
+// ── NodeId-based geometry helpers (hot path — no id_to_node_id string lookup) ─
+
+impl Geometry {
+    fn new_nid(engine: &RmlEngine, nid: crate::arena::NodeId) -> Self {
+        let mut geometry = Self {
+            x:      engine.get_number_prop_nid(nid, "x",      0.0),
+            y:      engine.get_number_prop_nid(nid, "y",      0.0),
+            width:  engine.get_number_prop_nid(nid, "width",  0.0),
+            height: engine.get_number_prop_nid(nid, "height", 0.0),
+        };
+
+        if let Some(node) = engine.arena.get_node(nid) {
+            if node.node_type == ItemTypeEnum::Column
+                || node.node_type == ItemTypeEnum::Row
+                || node.node_type == ItemTypeEnum::Repeater
+            {
+                let node_str_id = node.id.clone();
+                let children_ids = if node.node_type == ItemTypeEnum::Column
+                    || node.node_type == ItemTypeEnum::Row
+                {
+                    engine.get_flat_children_str_ids_by_id(&node_str_id)
+                } else {
+                    engine.get_children_str_ids_by_id(&node_str_id).unwrap_or_default()
+                };
+                let mut min_x = f32::MAX; let mut min_y = f32::MAX;
+                let mut max_x = f32::MIN; let mut max_y = f32::MIN;
+                for child_id in &children_ids {
+                    let cx = engine.get_number_property_of_node(child_id, "computed_x",      0.0);
+                    let cy = engine.get_number_property_of_node(child_id, "computed_y",      0.0);
+                    let cw = engine.get_number_property_of_node(child_id, "computed_width",  0.0);
+                    let ch = engine.get_number_property_of_node(child_id, "computed_height", 0.0);
+                    if cx      < min_x { min_x = cx;      }
+                    if cy      < min_y { min_y = cy;      }
+                    if cx + cw > max_x { max_x = cx + cw; }
+                    if cy + ch > max_y { max_y = cy + ch; }
+                }
+                if min_x < f32::MAX && min_y < f32::MAX {
+                    geometry.width  = max_x - min_x;
+                    geometry.height = max_y - min_y;
+                }
+            }
+
+            if node.node_type == ItemTypeEnum::Text {
+                let text        = engine.get_string_prop_nid(nid, "text",      String::new());
+                let font_size   = engine.get_number_prop_nid(nid, "font_size", 20.0);
+                let wanted_font = engine.get_string_prop_nid(nid, "font",      String::new());
+                let dims = dpi_measure(&text, engine.get_effective_font(&wanted_font), font_size);
+                if geometry.width  == 0.0 { geometry.width  = dims.width;  }
+                if geometry.height == 0.0 { geometry.height = dims.height; }
+            }
+        }
+
+        geometry
+    }
+}
+
+fn get_parent_size_nid(engine: &RmlEngine, nid: crate::arena::NodeId) -> (f32, f32) {
+    match engine.arena.get_node(nid).and_then(|n| n.parent) {
+        Some(parent_nid) => {
+            let w = engine.get_number_prop_nid(parent_nid, "computed_width",  0.0);
+            let h = engine.get_number_prop_nid(parent_nid, "computed_height", 0.0);
+            (w, h)
+        }
+        None => (0.0, 0.0),
+    }
+}
+
+fn compute_geometry_nid(
+    engine: &RmlEngine,
+    parent_pos: (f32, f32),
+    nid: crate::arena::NodeId,
+) -> (f32, f32, f32, f32) {
+    let mut geometry    = Geometry::new_nid(engine, nid);
+    let parent_size     = get_parent_size_nid(engine, nid);
+    let anchor_string   = engine.get_string_prop_nid(nid, "anchors", String::new());
+    let anchors         = parse_anchors(&anchor_string);
+    geometry.apply_anchors(&anchors, parent_size);
+    let mut margins = Margins::new_nid(engine, nid);
+    margins.apply_anchor_constraints(&anchors);
+    geometry.apply_margins(&margins, &anchors, parent_pos);
+    (geometry.x, geometry.y, geometry.width, geometry.height)
+}
+
 fn compute_root_geometry(
     window_width: f32,
     window_height: f32,
@@ -447,8 +541,12 @@ pub fn draw_root(engine: &mut RmlEngine) {
         let color = engine.get_color_property_of_node(&root_node, "color", RED);
         draw_rectangle(x, y, width, height, color);
 
+        let _tp1 = std::time::Instant::now();
         draw_childs_impl(engine, "root", (0.0, 0.0), false, false);
+        engine.t_draw_pass1 += _tp1.elapsed().as_micros() as u64;
+        let _tp2 = std::time::Instant::now();
         draw_childs_impl(engine, "root", (0.0, 0.0), false, true);
+        engine.t_draw_pass2 += _tp2.elapsed().as_micros() as u64;
     }
 }
 
@@ -458,7 +556,7 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
 }
 
 fn draw_childs_impl(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32), layout_only: bool, overlay_mode: bool) {
-    // Column/Row layout: position flat children before computing geometry.
+    // Column/Row layout: position flat children before computing geometry (non-hot path).
     match engine.get_node_type(node_id) {
         Some(ItemTypeEnum::Column) => {
             let spacing = engine.get_number_property_of_node(node_id, "spacing", 10.0);
@@ -466,21 +564,12 @@ fn draw_childs_impl(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32
             let mut y = 0.0;
             for child_id in flat_children {
                 engine.set_property_of_node(
-                    &child_id,
-                    "anchors",
+                    &child_id, "anchors",
                     crate::AbstractValue::String("horizontal_center__top".to_string()),
                 );
-                engine.set_property_of_node(
-                    &child_id,
-                    "top_margin",
-                    crate::AbstractValue::Number(y),
-                );
+                engine.set_property_of_node(&child_id, "top_margin", crate::AbstractValue::Number(y));
                 let h = engine.get_number_property_of_node(&child_id, "height", 0.0);
-                let h = if h == 0.0 {
-                    engine.get_number_property_of_node(&child_id, "computed_height", 0.0)
-                } else {
-                    h
-                };
+                let h = if h == 0.0 { engine.get_number_property_of_node(&child_id, "computed_height", 0.0) } else { h };
                 y += h + spacing;
             }
         }
@@ -490,112 +579,102 @@ fn draw_childs_impl(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32
             let mut x = 0.0;
             for child_id in flat_children {
                 engine.set_property_of_node(
-                    &child_id,
-                    "anchors",
+                    &child_id, "anchors",
                     crate::AbstractValue::String("vertical_center__left".to_string()),
                 );
-                engine.set_property_of_node(
-                    &child_id,
-                    "left_margin",
-                    crate::AbstractValue::Number(x),
-                );
+                engine.set_property_of_node(&child_id, "left_margin", crate::AbstractValue::Number(x));
                 let w = engine.get_number_property_of_node(&child_id, "width", 0.0);
-                let w = if w == 0.0 {
-                    engine.get_number_property_of_node(&child_id, "computed_width", 0.0)
-                } else {
-                    w
-                };
+                let w = if w == 0.0 { engine.get_number_property_of_node(&child_id, "computed_width", 0.0) } else { w };
                 x += w + spacing;
             }
         }
         _ => {}
     }
 
-    // Get the node by its ID
-    let children_ids = engine
-        .get_children_str_ids_by_id(node_id)
-        .unwrap_or_default();
-    if children_ids.is_empty() {
-        return;
+    // One string lookup to get the parent NodeId, then delegate to the NodeId-based hot path.
+    if let Some(&parent_nid) = engine.arena.id_to_node_id.get(node_id) {
+        draw_childs_by_nid(engine, parent_nid, parent_pos, layout_only, overlay_mode);
     }
+}
 
-    // compute geometry for the node
-    for node_id in &children_ids {
-        let (x, y, width, height) = compute_geometry(engine, parent_pos, node_id);
-        // Store computed geometry in node properties for event system reuse
-        // x, y are absolute coordinates (computed_geometry includes parent_pos)
-        engine.set_property_of_node(node_id, "computed_x", crate::AbstractValue::Number(x));
-        engine.set_property_of_node(node_id, "computed_y", crate::AbstractValue::Number(y));
-        engine.set_property_of_node(
-            node_id,
-            "computed_width",
-            crate::AbstractValue::Number(width),
-        );
-        engine.set_property_of_node(
-            node_id,
-            "computed_height",
-            crate::AbstractValue::Number(height),
-        );
+/// Hot-path draw loop: works entirely with NodeId — no id_to_node_id string lookups
+/// inside the per-node iteration.
+fn draw_childs_by_nid(
+    engine: &mut RmlEngine,
+    parent_nid: crate::arena::NodeId,
+    parent_pos: (f32, f32),
+    layout_only: bool,
+    overlay_mode: bool,
+) {
+    // Collect children NodeIds (IndexSet is not Clone-safe to hold a ref through the mut borrow).
+    let children: Vec<crate::arena::NodeId> = match engine.arena.get_node(parent_nid) {
+        Some(node) => node.children.iter().copied().collect(),
+        None => return,
+    };
+    if children.is_empty() { return; }
 
-        let node_type = engine.get_node_type(node_id).unwrap_or(ItemTypeEnum::Node);
+    for nid in children {
+        let (x, y, width, height) = {
+            let (x, y, w, h) = compute_geometry_nid(engine, parent_pos, nid);
+            engine.set_prop_nid(nid, "computed_x",      crate::AbstractValue::Number(x));
+            engine.set_prop_nid(nid, "computed_y",      crate::AbstractValue::Number(y));
+            engine.set_prop_nid(nid, "computed_width",  crate::AbstractValue::Number(w));
+            engine.set_prop_nid(nid, "computed_height", crate::AbstractValue::Number(h));
+            (x, y, w, h)
+        };
 
-        // Measure text even when invisible so implicit_width/height stay accurate
-        // for measurement nodes used in cursor/selection positioning.
+        let node_type = match engine.arena.get_node(nid) {
+            Some(n) => n.node_type.clone(),
+            None => continue,
+        };
+
+        // Measure text even when invisible (implicit_width/height used by cursor/selection).
         if node_type == ItemTypeEnum::Text {
-            let text = engine.get_string_property_of_node(node_id, "text", String::new());
-            let font_size = engine.get_number_property_of_node(node_id, "font_size", 20.0);
-            let wanted_font = engine.get_string_property_of_node(node_id, "font", String::new());
+            let text        = engine.get_string_prop_nid(nid, "text",      String::new());
+            let font_size   = engine.get_number_prop_nid(nid, "font_size", 20.0);
+            let wanted_font = engine.get_string_prop_nid(nid, "font",      String::new());
             let dims = dpi_measure(&text, engine.get_effective_font(&wanted_font), font_size);
-            engine.set_property_of_node(node_id, "implicit_width", dims.width.into());
-            engine.set_property_of_node(node_id, "implicit_height", dims.height.into());
+            engine.set_prop_nid(nid, "implicit_width",  dims.width.into());
+            engine.set_prop_nid(nid, "implicit_height", dims.height.into());
         }
 
-        let visible = engine.get_bool_property_of_node(node_id, "visible", true);
+        let visible = engine.get_bool_prop_nid(nid, "visible", true);
         if !visible {
-            draw_childs_impl(engine, node_id, (x, y), true, false);
+            draw_childs_by_nid(engine, nid, (x, y), true, false);
             continue;
         }
         if layout_only {
-            draw_childs_impl(engine, node_id, (x, y), true, false);
+            draw_childs_by_nid(engine, nid, (x, y), true, false);
             continue;
         }
 
-        let z = engine.get_number_property_of_node(node_id, "z_index", 0.0);
+        // z_index_cache and has_overlay_descendant are direct ArenaNode fields — no HashMap lookup.
+        let (z, has_overlay) = engine.arena.get_node(nid)
+            .map(|n| (n.z_index_cache, n.has_overlay_descendant))
+            .unwrap_or((0.0, false));
+
         if overlay_mode && z == 0.0 {
-            // Overlay pass: scan subtree for z>0 descendants without drawing this node.
-            draw_childs_impl(engine, node_id, (x, y), false, true);
+            if has_overlay {
+                draw_childs_by_nid(engine, nid, (x, y), false, true);
+            }
             continue;
         }
         if !overlay_mode && z > 0.0 {
-            // Normal pass: defer this subtree to overlay pass, still compute its layout.
-            draw_childs_impl(engine, node_id, (x, y), true, false);
+            draw_childs_by_nid(engine, nid, (x, y), true, false);
             continue;
         }
 
-        // render the node according to its type
         match node_type {
             ItemTypeEnum::Rectangle => {
-                let color = engine.get_color_property_of_node(node_id, "color", WHITE);
-                let radius = engine.get_number_property_of_node(node_id, "radius", 0.0);
-                let border_width = engine.get_number_property_of_node(node_id, "border_width", 0.0);
+                let color        = engine.get_color_prop_nid(nid, "color",        WHITE);
+                let radius       = engine.get_number_prop_nid(nid, "radius",       0.0);
+                let border_width = engine.get_number_prop_nid(nid, "border_width", 0.0);
                 if border_width > 0.0 {
-                    let border_color = engine.get_color_property_of_node(
-                        node_id,
-                        "border_color",
-                        Color::from_rgba(0, 0, 0, 255),
-                    );
+                    let border_color = engine.get_color_prop_nid(nid, "border_color", Color::from_rgba(0, 0, 0, 255));
                     if radius > 0.0 {
-                        // Outer rounded rect (border color), then inner rounded rect (fill color)
                         draw_round_rect(x, y, width, height, radius, border_color);
                         let bw = border_width;
-                        draw_round_rect(
-                            x + bw,
-                            y + bw,
-                            (width - 2.0 * bw).max(0.0),
-                            (height - 2.0 * bw).max(0.0),
-                            (radius - bw).max(0.0),
-                            color,
-                        );
+                        draw_round_rect(x + bw, y + bw, (width - 2.0*bw).max(0.0), (height - 2.0*bw).max(0.0), (radius - bw).max(0.0), color);
                     } else {
                         draw_rectangle(x, y, width, height, color);
                         draw_rectangle_lines(x, y, width, height, border_width, border_color);
@@ -607,15 +686,13 @@ fn draw_childs_impl(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32
                 }
             }
             ItemTypeEnum::Text => {
-                let text = engine.get_string_property_of_node(node_id, "text", String::new());
-                let color = engine.get_color_property_of_node(node_id, "color", WHITE);
-                let font_size = engine.get_number_property_of_node(node_id, "font_size", 20.0);
-                let wanted_font =
-                    engine.get_string_property_of_node(node_id, "font", String::new());
-                let max_width = engine.get_number_property_of_node(node_id, "max_width", f32::MAX);
-                let line_height = engine.get_number_property_of_node(node_id, "line_height", 0.0);
-                let rendering =
-                    engine.get_string_property_of_node(node_id, "rendering", "super".to_string());
+                let text        = engine.get_string_prop_nid(nid, "text",       String::new());
+                let color       = engine.get_color_prop_nid(nid,  "color",      WHITE);
+                let font_size   = engine.get_number_prop_nid(nid, "font_size",  20.0);
+                let wanted_font = engine.get_string_prop_nid(nid, "font",       String::new());
+                let max_width   = engine.get_number_prop_nid(nid, "max_width",  f32::MAX);
+                let line_height = engine.get_number_prop_nid(nid, "line_height", 0.0);
+                let rendering   = engine.get_string_prop_nid(nid, "rendering",  "super".to_string());
                 let (draw_font_size, draw_font_scale) = if rendering == "super" {
                     ((font_size * 2.0) as u16, 0.5_f32)
                 } else {
@@ -629,119 +706,96 @@ fn draw_childs_impl(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32
                     ..Default::default()
                 };
                 let minimal_width = if max_width < width { max_width } else { width };
-                let render_dims = draw_text_with_wrap(
-                    &text,
-                    x,
-                    y,
-                    minimal_width,
-                    line_height,
-                    &text_params,
-                );
-                engine.set_property_of_node(node_id, "implicit_width", render_dims.width.into());
-                engine.set_property_of_node(node_id, "implicit_height", render_dims.height.into());
+                let render_dims = draw_text_with_wrap(&text, x, y, minimal_width, line_height, &text_params);
+                engine.set_prop_nid(nid, "implicit_width",  render_dims.width.into());
+                engine.set_prop_nid(nid, "implicit_height", render_dims.height.into());
             }
             ItemTypeEnum::TextInput => {
                 // Pure functional node — no rendering. All visuals live in the wrapping component.
             }
             ItemTypeEnum::MouseArea => {
-                // MouseArea is invisible by default, but can have a debug color
-                let debug = engine.get_bool_property_of_node(node_id, "debug", false);
+                let debug = engine.get_bool_prop_nid(nid, "debug", false);
                 if debug {
-                    let debug_color = engine.get_color_property_of_node(
-                        node_id,
-                        "debug_color",
-                        Color::from_rgba(255, 0, 0, 50),
-                    ); // Semi-transparent red
+                    let debug_color = engine.get_color_prop_nid(nid, "debug_color", Color::from_rgba(255, 0, 0, 50));
                     draw_rectangle(x, y, width, height, debug_color);
                 }
             }
             ItemTypeEnum::Texture => {
-                let texture_name =
-                    engine.get_string_property_of_node(node_id, "source", String::new());
-                let keep_aspect_ratio =
-                    engine.get_bool_property_of_node(node_id, "keep_aspect_ratio", false);
-                let mut w = width;
-                let mut h = height;
-                let mut x = x;
-                let mut y = y;
+                let texture_name     = engine.get_string_prop_nid(nid, "source",           String::new());
+                let keep_aspect_ratio = engine.get_bool_prop_nid(nid, "keep_aspect_ratio", false);
+                let (mut tw, mut th, mut tx, mut ty) = (width, height, x, y);
                 if keep_aspect_ratio {
-                    w = w.min(h);
-                    h = w;
-                    // center the texture in the allocated area
-                    x = x + (width - w) / 2.0;
-                    y = y + (height - h) / 2.0;
+                    tw = tw.min(th); th = tw;
+                    tx += (width - tw) / 2.0; ty += (height - th) / 2.0;
                 }
                 if let Some(texture) = engine.get_texture(&texture_name) {
-                    draw_texture_ex(
-                        texture,
-                        x,
-                        y,
-                        WHITE,
-                        DrawTextureParams {
-                            dest_size: Some(Vec2::new(w, h)),
-                            ..Default::default()
-                        },
-                    );
+                    draw_texture_ex(texture, tx, ty, WHITE, DrawTextureParams { dest_size: Some(Vec2::new(tw, th)), ..Default::default() });
                 }
             }
-            _ => {} // Node type and others
+            _ => {}
         }
 
-        let clip = engine.get_bool_property_of_node(node_id, "clip", false);
-        let radius = engine.get_number_property_of_node(node_id, "radius", 0.0);
+        let clip   = engine.get_bool_prop_nid(nid, "clip",   false);
+        let radius = engine.get_number_prop_nid(nid, "radius", 0.0);
+
+        // Row/Column nodes need their layout algorithm (child positioning) to run first.
+        // draw_childs_impl handles that; plain draw_childs_by_nid skips it.
+        let needs_layout_pass = node_type == ItemTypeEnum::Row || node_type == ItemTypeEnum::Column;
+        let str_id_for_layout = if needs_layout_pass {
+            engine.arena.get_node(nid).map(|n| n.id.clone())
+        } else {
+            None
+        };
+
+        // Macro to call either draw_childs_impl (Row/Column) or draw_childs_by_nid.
+        macro_rules! draw_children {
+            ($lo:expr, $ov:expr) => {
+                if let Some(ref sid) = str_id_for_layout {
+                    draw_childs_impl(engine, sid, (x, y), $lo, $ov);
+                } else {
+                    draw_childs_by_nid(engine, nid, (x, y), $lo, $ov);
+                }
+            };
+        }
 
         if clip && radius > 0.0 {
-            let dpi = screen_dpi_scale();
-            let rt_w = (width * dpi).ceil() as u32;
+            let dpi  = screen_dpi_scale();
+            let rt_w = (width  * dpi).ceil() as u32;
             let rt_h = (height * dpi).ceil() as u32;
-            let rt = engine.get_or_create_clip_render_target(node_id, rt_w, rt_h);
-
+            let str_id = engine.arena.get_node(nid).map(|n| n.id.clone()).unwrap_or_default();
+            let rt = engine.get_or_create_clip_render_target(&str_id, rt_w, rt_h);
             macroquad::prelude::push_camera_state();
             macroquad::prelude::set_camera(&macroquad::prelude::Camera2D {
                 render_target: Some(rt.clone()),
-                zoom: macroquad::math::vec2(2.0 / width, -2.0 / height),
+                zoom:   macroquad::math::vec2(2.0 / width, -2.0 / height),
                 target: macroquad::math::vec2(x + width / 2.0, y + height / 2.0),
                 ..Default::default()
             });
             macroquad::prelude::clear_background(macroquad::prelude::Color::from_rgba(0, 0, 0, 0));
-
-            draw_childs_impl(engine, node_id, (x, y), layout_only, false);
-
+            draw_children!(layout_only, false);
             macroquad::prelude::pop_camera_state();
-
             engine.ensure_clip_material();
             let material = engine.clip_material.clone().unwrap();
             material.set_uniform("u_size", (width, height));
             material.set_uniform("u_radius", radius);
             macroquad::prelude::gl_use_material(&material);
-            macroquad::prelude::draw_texture_ex(
-                &rt.texture,
-                x,
-                y,
-                macroquad::prelude::WHITE,
-                macroquad::prelude::DrawTextureParams {
-                    dest_size: Some(macroquad::math::vec2(width, height)),
-                    flip_y: true,
-                    ..Default::default()
-                },
-            );
+            macroquad::prelude::draw_texture_ex(&rt.texture, x, y, macroquad::prelude::WHITE,
+                macroquad::prelude::DrawTextureParams { dest_size: Some(macroquad::math::vec2(width, height)), flip_y: true, ..Default::default() });
             macroquad::prelude::gl_use_default_material();
         } else if clip {
             let dpi = screen_dpi_scale();
             unsafe {
                 macroquad::window::get_internal_gl().quad_gl.scissor(Some((
-                    (x * dpi) as i32,
-                    (y * dpi) as i32,
-                    (width * dpi).ceil() as i32,
-                    (height * dpi).ceil() as i32,
+                    (x * dpi) as i32, (y * dpi) as i32,
+                    (width * dpi).ceil() as i32, (height * dpi).ceil() as i32,
                 )));
             }
-            draw_childs_impl(engine, node_id, (x, y), layout_only, false);
-            unsafe {
-                macroquad::window::get_internal_gl().quad_gl.scissor(None);
-            }
+            draw_children!(layout_only, false);
+            if overlay_mode { draw_children!(layout_only, true); }
+            unsafe { macroquad::window::get_internal_gl().quad_gl.scissor(None); }
         } else {
-            draw_childs_impl(engine, node_id, (x, y), layout_only, false);
+            draw_children!(layout_only, false);
+            if overlay_mode { draw_children!(layout_only, true); }
         }
     }
 }

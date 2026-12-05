@@ -1,26 +1,122 @@
 
-Rectangle {
-    id: table_view_root
+Node {
+    id: root
     clip: true
     color: rgba(0, 0, 0, 0)
 
-    number content_width: 0
-    number content_height: 0
+    // ── Public properties ─────────────────────────────────────────────────────
+    string model: ""
+    number item_width:  100
+    number item_height: 40
+    number scroll_x:    0
+    number scroll_y:    0
+    number _total_rows: 0
+    number _total_cols: 0
 
-    // Expose scroll offsets so external sticky headers can synchronize
-    number content_x: { $.table_view_root_flick.content_x }
-    number content_y: { $.table_view_root_flick.content_y }
+    on_scroll_x_changed: {
+        engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y);
+    }
+    on_scroll_y_changed: {
+        engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y);
+    }
 
-    // Expose scrollbar dimensions for header area sizing
-    number _vbar_w: { $.table_view_root_flick._vbar_w }
-    number _hbar_h: { $.table_view_root_flick._hbar_h }
+    // ── Pool Repeater — caller's children become the per-slot delegate ────────
+    Repeater {
+        id: root_pool_rep
+        model: root_tv_pool
+        Children { id: root_slot, replace: true }
+    }
 
-    Flickable {
-        id: table_view_root_flick
+    // ── Wheel scroll (both axes) ──────────────────────────────────────────────
+    MouseArea {
+        id: root_wheel_ma
         anchors: fill
-        content_width: { $.table_view_root.content_width }
-        content_height: { $.table_view_root.content_height }
+        z_index: 10
+        on_mouse_wheel: {
+            let (dx, dy) = ::macroquad::input::mouse_wheel();
+            let view_w = $.root.computed_width  - 12.0;
+            let view_h = $.root.computed_height - 12.0;
+            let max_x  = ($.root._total_cols * $.root.item_width  - view_w).max(0.0);
+            let max_y  = ($.root._total_rows * $.root.item_height - view_h).max(0.0);
+            if dy != 0.0 {
+                let new_y = ($.root.scroll_y - dy.signum() * $.root.item_height).clamp(0.0, max_y);
+                $.root.scroll_y = new_y;
+            }
+            if dx != 0.0 {
+                let new_x = ($.root.scroll_x - dx.signum() * $.root.item_width).clamp(0.0, max_x);
+                $.root.scroll_x = new_x;
+            }
+        }
+    }
 
-        Children { id: table_view_root_content }
+    // ── Vertical scrollbar ────────────────────────────────────────────────────
+    Scrollbar {
+        id: root_vsb
+        x: { $.root.computed_width - 12.0 }
+        y: 0
+        width:  12
+        height: { $.root.computed_height - 12.0 }
+        visible: { $.root_vsb.content_size > $.root_vsb.page_size }
+        value:        { $.root.scroll_y }
+        page_size:    { $.root.computed_height - 12.0 }
+        content_size: { $.root._total_rows * $.root.item_height }
+        on_value_changed: {
+            $.root.scroll_y = $.root_vsb.value;
+        }
+    }
+
+    // ── Horizontal scrollbar ──────────────────────────────────────────────────
+    Scrollbar {
+        id: root_hsb
+        x: 0
+        y: { $.root.computed_height - 12.0 }
+        width:  { $.root.computed_width - 12.0 }
+        height: 12
+        horizontal: true
+        visible: { $.root_hsb.content_size > $.root_hsb.page_size }
+        value:        { $.root.scroll_x }
+        page_size:    { $.root.computed_width - 12.0 }
+        content_size: { $.root._total_cols * $.root.item_width }
+        on_value_changed: {
+            $.root.scroll_x = $.root_hsb.value;
+        }
+    }
+
+    // ── Initialisation ────────────────────────────────────────────────────────
+    on_ready: {
+        let grid_id    = $.root.node_id.clone();
+        let pool_model = format!("{}_tv_pool", grid_id);
+        let actual     = $.root.model.clone();
+        let item_w     = $.root.item_width;
+        let item_h     = $.root.item_height;
+
+        // Seed pool from current window size so the first frame is correct.
+        let win_w = ::macroquad::prelude::screen_width();
+        let win_h = ::macroquad::prelude::screen_height();
+        let init_rows = ((win_h / item_h).ceil() as usize + 2).max(2);
+        let init_cols = ((win_w / item_w).ceil() as usize + 2).max(2);
+
+        engine.create_virtual_pool(&pool_model, init_rows * init_cols);
+        engine.register_virtual_grid(&grid_id, &actual, &pool_model, init_rows, init_cols, item_w, item_h);
+        engine.virtual_grid_scroll(&grid_id, 0.0, 0.0);
+
+        // Auto-resize pool when the viewport changes (window resize / maximize).
+        // Both computed_height and computed_width changes share one callback so the
+        // resize always reads the latest values of both dimensions together.
+        {
+            let gid = grid_id.clone();
+            let cb = engine.add_callback(move |engine| {
+                let h  = engine.get_number_property_of_node(&gid, "computed_height", 0.0);
+                let w  = engine.get_number_property_of_node(&gid, "computed_width",  0.0);
+                let ih = engine.get_number_property_of_node(&gid, "item_height", 40.0);
+                let iw = engine.get_number_property_of_node(&gid, "item_width",  100.0);
+                if h <= 0.0 || w <= 0.0 { return; }
+                let new_rows = ((h / ih).ceil() as usize + 2).max(2);
+                let new_cols = ((w / iw).ceil() as usize + 2).max(2);
+                engine.resize_virtual_grid(&gid, new_rows, new_cols);
+            });
+            engine.bind_node_property_to_callback(&grid_id, "computed_height", cb.clone());
+            engine.bind_node_property_to_callback(&grid_id, "computed_width",  cb);
+        }
     }
 }
