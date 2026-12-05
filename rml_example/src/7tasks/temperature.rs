@@ -69,7 +69,7 @@ async fn main() {
                     on_text_changed: {
                         if !$.celsius_input.focused { return; }
                         if let Ok(c) = $.celsius_input.text.parse::<f64>() {
-                            $.fahrenheit_input.text = fmt_temp(c * 9.0 / add(5.0, 32.0));
+                            $.fahrenheit_input.text = fmt_temp(add(c * 9.0 / 5.0, 32.0));
                         } else {
                             $.fahrenheit_input.text = String::new();
                         }

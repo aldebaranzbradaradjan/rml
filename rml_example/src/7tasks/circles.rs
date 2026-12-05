@@ -42,6 +42,8 @@ async fn main() {
         Node {
             id: root
             anchors: fill
+            // Transparent: the circles are drawn before the RML UI, under it.
+            color: rgba(0, 0, 0, 0)
 
             Palette { id: palette }
 
