@@ -156,8 +156,33 @@ impl ArenaTree {
         if let Some(parent) = self.nodes.get_mut(parent_id) {
             parent.children.insert(child_id);
         }
-        if let Some(child) = self.nodes.get_mut(child_id) {
-            child.parent = Some(parent_id);
+        let child_has_overlay = match self.nodes.get_mut(child_id) {
+            Some(child) => {
+                child.parent = Some(parent_id);
+                child.z_index_cache > 0.0 || child.has_overlay_descendant
+            }
+            None => false,
+        };
+        // Properties (z_index included) are created before the node is attached to its
+        // parent, so the overlay flag must also be propagated when the link is made.
+        if child_has_overlay {
+            self.mark_overlay_ancestors(child_id);
+        }
+    }
+
+    /// Flag every ancestor of `node_id` as having an overlay (z_index > 0) descendant.
+    /// Invariant: a flagged node has all its ancestors flagged, so the walk can stop
+    /// at the first ancestor that is already flagged.
+    pub fn mark_overlay_ancestors(&mut self, node_id: NodeId) {
+        let mut current = self.nodes.get(node_id).and_then(|n| n.parent);
+        while let Some(pid) = current {
+            match self.nodes.get_mut(pid) {
+                Some(p) if !p.has_overlay_descendant => {
+                    p.has_overlay_descendant = true;
+                    current = p.parent;
+                }
+                _ => break,
+            }
         }
     }
 

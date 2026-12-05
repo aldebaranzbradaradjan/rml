@@ -299,8 +299,8 @@ async fn main() {
                     on_tick: {
                         let vec_total  = engine.model_row_count("vec_model");
                         let lazy_total = engine.model_row_count("lazy_model");
-                        let vec_pool   = $.vec_list.pool_size as usize;
-                        let lazy_pool  = $.lazy_list.pool_size as usize;
+                        let vec_pool   = engine.virtual_pool_size("vec_list");
+                        let lazy_pool  = engine.virtual_pool_size("lazy_list");
                         let vec_vis = (0..vec_pool)
                             .filter(|i| engine.get_bool_property_of_node(&format!("vec_row_{}", i), "visible", false))
                             .count();

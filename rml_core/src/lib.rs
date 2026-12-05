@@ -379,6 +379,9 @@ impl RmlEngine {
 
     pub fn add_child(&mut self, parent_id: NodeId, child_id: NodeId) {
         self.arena.add_child(parent_id, child_id);
+        // The subtree's effective z (max along the ancestor chain) may have changed.
+        self.ma_cache_dirty = true;
+        self.hovered_cache_pos = (u32::MAX, u32::MAX);
     }
 
     pub fn get_root_node_id(&self) -> Option<NodeId> {
@@ -544,6 +547,24 @@ impl RmlEngine {
             let shift = to_remove.partition_point(|&r| r < *node);
             *node -= shift;
         }
+
+        // Fix Timers: drop the removed ones, shift the others.
+        self.tick_callbacks
+            .retain(|(nid, _)| to_remove.binary_search(nid).is_err());
+        for (nid, _) in &mut self.tick_callbacks {
+            *nid -= to_remove.partition_point(|&r| r < *nid);
+        }
+        self.timer_last_fired = std::mem::take(&mut self.timer_last_fired)
+            .into_iter()
+            .filter(|(nid, _)| to_remove.binary_search(nid).is_err())
+            .map(|(nid, t)| (nid - to_remove.partition_point(|&r| r < nid), t))
+            .collect();
+
+        // The event caches hold shifted NodeIds: rebuild them on the next process_events.
+        self.hovered_cache.clear();
+        self.hovered_cache_pos = (u32::MAX, u32::MAX);
+        self.ma_cache.clear();
+        self.ma_cache_dirty = true;
     }
 
     fn collect_subtree_node_ids(&self, node_id: NodeId, ids: &mut Vec<NodeId>) {
@@ -1312,6 +1333,20 @@ impl RmlEngine {
         self.virtual_list_refresh(view_name);
     }
 
+    /// Keep `z_index_cache` and the ancestors' `has_overlay_descendant` flags in sync with a
+    /// node's `z_index`, and invalidate the event caches (they are sorted by effective z).
+    fn sync_z_index(&mut self, nid: NodeId, z: f32) {
+        match self.arena.get_node_mut(nid) {
+            Some(node) if node.z_index_cache != z => node.z_index_cache = z,
+            _ => return,
+        }
+        if z > 0.0 {
+            self.arena.mark_overlay_ancestors(nid);
+        }
+        self.ma_cache_dirty = true;
+        self.hovered_cache_pos = (u32::MAX, u32::MAX);
+    }
+
     pub fn add_property_to_node(
         &mut self,
         node_id: NodeId,
@@ -1320,22 +1355,8 @@ impl RmlEngine {
     ) {
         // Keep z_index_cache and has_overlay_descendant in sync when z_index is set at init time.
         if name == "z_index" {
-            if let Some(prop) = self.properties.get(&property_id) {
-                let z = prop.get().to_number().unwrap_or(0.0);
-                if let Some(node) = self.arena.get_node_mut(node_id) {
-                    node.z_index_cache = z;
-                }
-                if z > 0.0 {
-                    let parent = self.arena.get_node(node_id).and_then(|n| n.parent);
-                    let mut cur = parent;
-                    while let Some(pid) = cur {
-                        if let Some(p) = self.arena.get_node_mut(pid) {
-                            if p.has_overlay_descendant { break; }
-                            p.has_overlay_descendant = true;
-                            cur = p.parent;
-                        } else { break; }
-                    }
-                }
+            if let Some(z) = self.properties.get(&property_id).map(|p| p.get().to_number().unwrap_or(0.0)) {
+                self.sync_z_index(node_id, z);
             }
         }
         if let Some(node) = self.arena.get_node_mut(node_id) {
@@ -1425,18 +1446,7 @@ impl RmlEngine {
                         for &cb_id in callback_ids { self.callbacks_to_eval.push(cb_id); }
                     }
                     if prop == "z_index" {
-                        let z = value.to_number().unwrap_or(0.0);
-                        if let Some(node) = self.arena.get_node_mut(nid) { node.z_index_cache = z; }
-                        if z > 0.0 {
-                            let mut cur = self.arena.get_node(nid).and_then(|n| n.parent);
-                            while let Some(pid) = cur {
-                                if let Some(p) = self.arena.get_node_mut(pid) {
-                                    if p.has_overlay_descendant { break; }
-                                    p.has_overlay_descendant = true;
-                                    cur = p.parent;
-                                } else { break; }
-                            }
-                        }
+                        self.sync_z_index(nid, value.to_number().unwrap_or(0.0));
                     }
                     // Visibility/position/enabled changes → event system spatial index must be rebuilt.
                     match prop {
@@ -1535,20 +1545,7 @@ impl RmlEngine {
 
                         // Keep z_index_cache and has_overlay_descendant in sync.
                         if property_name == "z_index" {
-                            let z = value.to_number().unwrap_or(0.0);
-                            if let Some(node) = self.arena.get_node_mut(node_id) {
-                                node.z_index_cache = z;
-                            }
-                            if z > 0.0 {
-                                let mut cur = self.arena.get_node(node_id).and_then(|n| n.parent);
-                                while let Some(pid) = cur {
-                                    if let Some(p) = self.arena.get_node_mut(pid) {
-                                        if p.has_overlay_descendant { break; }
-                                        p.has_overlay_descendant = true;
-                                        cur = p.parent;
-                                    } else { break; }
-                                }
-                            }
+                            self.sync_z_index(node_id, value.to_number().unwrap_or(0.0));
                         }
 
                         match property_name {
@@ -2069,8 +2066,12 @@ impl RmlEngine {
         // Process Timer tick callbacks
         let dt = macroquad::prelude::get_frame_time();
         let now = macroquad::prelude::get_time();
-        let tick_cbs: Vec<(NodeId, CallbackId)> = self.tick_callbacks.clone();
-        for (node_id, cb_id) in tick_cbs {
+        // Index loop re-reading the list: a tick callback may remove nodes (which drops and
+        // shifts entries) or create Timers, so a snapshot of the list could hold stale ids.
+        let mut tick_idx = 0;
+        while tick_idx < self.tick_callbacks.len() {
+            let (node_id, cb_id) = self.tick_callbacks[tick_idx];
+            tick_idx += 1;
             let running = self
                 .get_property_by_name(node_id, "running")
                 .map(|p| p.get().to_bool().unwrap_or(true))
