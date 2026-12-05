@@ -1,0 +1,156 @@
+//! What the engine (`rml_core`) and the `rml!` macro (`rml_macros`) share: the built-in node
+//! types, their default properties and the parsing of colors. Without dependencies: the
+//! macro is compiled while macroquad is, instead of after it.
+
+pub mod color;
+
+/// A built-in node type.
+#[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
+pub enum ItemTypeEnum {
+    Node,
+    Rectangle,
+    Text,
+    MouseArea,
+    Texture,
+    Repeater,
+    Column,
+    Row,
+    TextInput,
+    Timer,
+}
+
+impl ItemTypeEnum {
+    pub const ALL: [ItemTypeEnum; 10] = [
+        ItemTypeEnum::Node,
+        ItemTypeEnum::Rectangle,
+        ItemTypeEnum::Text,
+        ItemTypeEnum::MouseArea,
+        ItemTypeEnum::Texture,
+        ItemTypeEnum::Repeater,
+        ItemTypeEnum::Column,
+        ItemTypeEnum::Row,
+        ItemTypeEnum::TextInput,
+        ItemTypeEnum::Timer,
+    ];
+
+    /// The type's name in RML (`Rectangle`...), which is also the `node_name` property of
+    /// its nodes.
+    pub fn name(self) -> &'static str {
+        match self {
+            ItemTypeEnum::Node => "Node",
+            ItemTypeEnum::Rectangle => "Rectangle",
+            ItemTypeEnum::Text => "Text",
+            ItemTypeEnum::MouseArea => "MouseArea",
+            ItemTypeEnum::Texture => "Texture",
+            ItemTypeEnum::Repeater => "Repeater",
+            ItemTypeEnum::Column => "Column",
+            ItemTypeEnum::Row => "Row",
+            ItemTypeEnum::TextInput => "TextInput",
+            ItemTypeEnum::Timer => "Timer",
+        }
+    }
+
+    /// The built-in type named `name` in RML.
+    pub fn from_name(name: &str) -> Option<ItemTypeEnum> {
+        Self::ALL.into_iter().find(|t| t.name() == name)
+    }
+
+    /// The properties of the nodes of this type, with their default values: created after
+    /// [`COMMON_PROPS`].
+    pub fn default_props(self) -> &'static [(&'static str, DefaultValue)] {
+        use DefaultValue::*;
+        match self {
+            ItemTypeEnum::Text => &[
+                ("text", String("")),
+                ("font_size", Number(16.0)),
+                ("implicit_width", Number(0.0)),
+                ("implicit_height", Number(0.0)),
+                ("rendering", String("super")),
+            ],
+            ItemTypeEnum::TextInput => &[
+                ("text", String("")),
+                ("placeholder", String("")),
+                ("focused", Bool(false)),
+                ("font_size", Number(16.0)),
+                ("cursor_pos", Number(0.0)),
+                ("selection_anchor", Number(0.0)),
+                ("has_selection", Bool(false)),
+            ],
+            ItemTypeEnum::Rectangle => &[("border_width", Number(0.0)), ("border_color", Color(WHITE))],
+            ItemTypeEnum::Row | ItemTypeEnum::Column => &[("spacing", Number(0.0))],
+            ItemTypeEnum::Repeater => &[("item_count", Number(0.0))],
+            // Mouse buttons the MouseArea reacts to: `accepted_buttons: left | right` (or `all`).
+            ItemTypeEnum::MouseArea => &[("accepted_buttons", String("left"))],
+            ItemTypeEnum::Timer => &[
+                ("running", Bool(true)),
+                ("interval", Number(0.0)),
+                ("frame_time", Number(0.0)),
+            ],
+            ItemTypeEnum::Node | ItemTypeEnum::Texture => &[],
+        }
+    }
+}
+
+/// The default value of a property.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DefaultValue {
+    Number(f32),
+    String(&'static str),
+    Bool(bool),
+    /// `[r, g, b, a]`, in 0–1.
+    Color([f32; 4]),
+}
+
+const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+/// The properties of every node, with their default values, in their order of creation.
+/// Before them, a node gets `node_name` (its type's [name](ItemTypeEnum::name)) and
+/// `node_id` (its id); after them, the properties of its type
+/// ([`ItemTypeEnum::default_props`]).
+pub const COMMON_PROPS: &[(&str, DefaultValue)] = {
+    use DefaultValue::*;
+    &[
+        ("x", Number(0.0)),
+        ("y", Number(0.0)),
+        ("width", Number(0.0)),
+        ("height", Number(0.0)),
+        ("computed_x", Number(0.0)),
+        ("computed_y", Number(0.0)),
+        ("computed_width", Number(0.0)),
+        ("computed_height", Number(0.0)),
+        ("color", Color(WHITE)),
+        ("anchors", String("")),
+        ("margins", Number(0.0)),
+        ("top_margin", Number(0.0)),
+        ("bottom_margin", Number(0.0)),
+        ("left_margin", Number(0.0)),
+        ("right_margin", Number(0.0)),
+        ("visible", Bool(true)),
+        ("enabled", Bool(true)),
+    ]
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_round_trip() {
+        for t in ItemTypeEnum::ALL {
+            assert_eq!(ItemTypeEnum::from_name(t.name()), Some(t));
+        }
+        assert_eq!(ItemTypeEnum::from_name("Button"), None);
+    }
+
+    #[test]
+    fn no_property_declared_twice() {
+        for t in ItemTypeEnum::ALL {
+            let mut names: Vec<&str> = COMMON_PROPS.iter().chain(t.default_props()).map(|(n, _)| *n).collect();
+            names.extend(["node_name", "node_id"]);
+            let count = names.len();
+            names.sort_unstable();
+            names.dedup();
+            assert_eq!(names.len(), count, "{t:?}");
+        }
+    }
+}

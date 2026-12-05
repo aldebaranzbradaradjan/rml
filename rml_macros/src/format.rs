@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use proc_macro2::{Delimiter, Group, Punct, Spacing, Span, TokenStream, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
-use rml_core::AbstractValue;
+use crate::structs::AbstractValue;
 
 // ---------------------------------------------------------------------------
 // Token-stream walker: resolves `$.node.prop` sugar
@@ -371,10 +371,7 @@ fn try_dollar(
                 let transformed_args =
                     transform_dollar_tokens(args_ts, this_id, parent_id, pm, nh);
                 // Bool(true) = impure (needs engine), Bool(false) = pure utility
-                let needs_engine = pm
-                    .get(&format!("__fn.{}", prop))
-                    .and_then(|v| v.to_bool())
-                    .unwrap_or(true);
+                let needs_engine = !matches!(pm.get(&format!("__fn.{}", prop)), Some(AbstractValue::Bool(false)));
                 let ts = if needs_engine {
                     if transformed_args.is_empty() {
                         quote! { #fn_name_ident(engine) }

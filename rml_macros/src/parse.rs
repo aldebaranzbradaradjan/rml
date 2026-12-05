@@ -42,14 +42,13 @@ pub fn take_tracked_files() -> Vec<PathBuf> {
 }
 
 /// A color known at compile time, as a property value.
-fn color_value(c: rml_core::prelude::Color) -> Value {
-    let (r, g, b, a) = (c.r, c.g, c.b, c.a);
+fn color_value([r, g, b, a]: [f32; 4]) -> Value {
     Value::Block(quote! { Color::new(#r, #g, #b, #a) })
 }
 
 /// A string literal on a color property: converted at compile time, or a compile error.
 fn color_string_value(lit: &LitStr) -> syn::Result<Value> {
-    rml_core::parse_color(&lit.value()).map(color_value).ok_or_else(|| {
+    rml_types::color::parse_color(&lit.value()).map(color_value).ok_or_else(|| {
         syn::Error::new(
             lit.span(),
             format!(
@@ -227,7 +226,7 @@ pub fn property_parse(content: &ParseBuffer) -> Result<Value, syn::Error> {
             Ok(TokenTree::Literal(l)) => Some(l.to_string()),
             _ => None,
         };
-        if let Some(color) = raw.as_deref().and_then(rml_core::color::parse_hex_color) {
+        if let Some(color) = raw.as_deref().and_then(rml_types::color::parse_hex_color) {
             // Valid — consume the same tokens from content
             content.parse::<Token![#]>()?;
             content.parse::<TokenTree>()?;

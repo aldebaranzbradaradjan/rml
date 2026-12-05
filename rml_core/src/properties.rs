@@ -57,6 +57,17 @@ impl From<bool> for AbstractValue {
         AbstractValue::Bool(val)
     }
 }
+
+impl From<rml_types::DefaultValue> for AbstractValue {
+    fn from(val: rml_types::DefaultValue) -> Self {
+        match val {
+            rml_types::DefaultValue::Number(n) => AbstractValue::Number(n),
+            rml_types::DefaultValue::String(s) => AbstractValue::String(s.to_string()),
+            rml_types::DefaultValue::Bool(b) => AbstractValue::Bool(b),
+            rml_types::DefaultValue::Color(c) => AbstractValue::Color(Color::from(c)),
+        }
+    }
+}
     
 impl From<&str> for AbstractValue {
     fn from(val: &str) -> Self {

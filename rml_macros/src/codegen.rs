@@ -2,10 +2,9 @@
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use rml_core::{AbstractValue, ItemTypeEnum};
+use rml_types::ItemTypeEnum;
 use std::collections::{HashMap, HashSet};
 
-use crate::expand::{node_common_props, node_type_specific_props};
 use crate::format::*;
 use crate::structs::*;
 
@@ -204,7 +203,7 @@ pub fn generate(
     ancestor_is_repeater: bool,
 ) -> NodeCode {
     let node_type_str = node.type_name.as_str();
-    let node_type = node.kind.clone();
+    let node_type = node.kind;
     let id = node.id.clone();
     let temp_node = format_ident!("temp_node_{}", id);
 
@@ -597,57 +596,11 @@ pub fn generate(
             }
         }).collect();
 
-    let common_props_code: Vec<proc_macro2::TokenStream> = node_common_props()
-        .into_iter()
-        .map(|(name, value)| {
-            let value_tokens = match &value {
-                AbstractValue::Bool(b)   => quote! { AbstractValue::Bool(#b) },
-                AbstractValue::String(s) => quote! { AbstractValue::String(#s.to_string()) },
-                AbstractValue::Number(n) => quote! { AbstractValue::Number(#n) },
-                AbstractValue::Color(c)  => {
-                    let (r, g, b, a) = (c.r, c.g, c.b, c.a);
-                    quote! { AbstractValue::Color(Color::new(#r, #g, #b, #a)) }
-                },
-                _ => quote! { AbstractValue::Null },
-            };
-            quote! { engine.create_property(#temp_node, #name, #value_tokens); }
-        })
-        .collect();
-
-    let type_specific_props_code: Vec<proc_macro2::TokenStream> = node_type_specific_props(node_type_str)
-        .into_iter()
-        .map(|(name, value)| {
-            // ToTokens for AbstractValue::Color emits Color::new(...) without the
-            // AbstractValue wrapper, which doesn't match create_property's signature.
-            // Build the full AbstractValue::Xxx(...) expression explicitly.
-            let value_tokens = match &value {
-                AbstractValue::Bool(b)   => quote! { AbstractValue::Bool(#b) },
-                AbstractValue::String(s) => quote! { AbstractValue::String(#s.to_string()) },
-                AbstractValue::Number(n) => quote! { AbstractValue::Number(#n) },
-                AbstractValue::Color(c)  => {
-                    let (r, g, b, a) = (c.r, c.g, c.b, c.a);
-                    quote! { AbstractValue::Color(Color::new(#r, #g, #b, #a)) }
-                },
-                _ => quote! { AbstractValue::Null },
-            };
-            quote! { engine.create_property(#temp_node, #name, #value_tokens); }
-        })
-        .collect();
-
     let id_tok = NodeId(&id);
+    let item_type = item_type_tokens(node_type);
     let node_code = quote! {
-        let #temp_node = engine.add_node(
-            #id_tok.to_string(),
-            #node_type,
-            Default::default(),
-        ).unwrap();
-
-        engine.create_property(#temp_node, "node_name", AbstractValue::String(#node_type_str.to_string()));
-        engine.create_property(#temp_node, "node_id",   AbstractValue::String(#id_tok.to_string()));
-        // common default properties (from node_common_props)
-        #(#common_props_code)*
-        // type-specific default properties (from node_type_specific_props)
-        #(#type_specific_props_code)*
+        // With its properties at their default values.
+        let #temp_node = engine.create_node(#id_tok.to_string(), #item_type).unwrap();
 
         #(#properties)*
 

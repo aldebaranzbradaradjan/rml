@@ -649,7 +649,7 @@ fn draw_childs_by_nid(
         };
 
         let node_type = match engine.arena.get_node(nid) {
-            Some(n) => n.node_type.clone(),
+            Some(n) => n.node_type,
             None => continue,
         };
 

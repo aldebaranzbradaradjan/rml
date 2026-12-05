@@ -1,0 +1,7 @@
+[package]
+name = "rml_types"
+version = "0.1.0"
+edition = "2021"
+description = "Types shared by the RML engine and the rml! macro, without macroquad"
+
+[dependencies]

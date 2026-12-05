@@ -1,12 +1,10 @@
 
 use std::collections::{HashMap};
-use proc_macro2::TokenStream;
-use quote::{quote, ToTokens};
 
 use indexmap::IndexSet;
 use slotmap::SlotMap;
 
-use crate::{Property, PropertyId, AbstractValue};
+use crate::PropertyId;
 pub use crate::names::PropertyMap;
 
 slotmap::new_key_type! {
@@ -23,19 +21,8 @@ pub struct ArenaTree {
     next_seq: u64,
 }
 
-#[derive(PartialEq, Clone, Debug)]
-pub enum ItemTypeEnum {
-    Node,
-    Rectangle,
-    Text,
-    MouseArea,
-    Texture,
-    Repeater,
-    Column,
-    Row,
-    TextInput,
-    Timer,
-}
+/// The built-in node types (shared with the `rml!` macro).
+pub use rml_types::ItemTypeEnum;
 
 pub type ArenaNodeId = String;
 /// Kept for compatibility: names are passed as `&str` and interned (see `PropertyMap`).
@@ -76,60 +63,6 @@ impl ArenaNode {
 
     pub fn get_property(&self, name: &str) -> Option<PropertyId> {
         self.properties.get(name)
-    }
-}
-
-impl ToTokens for ItemTypeEnum {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        let tokenized = match self {
-            ItemTypeEnum::Node => quote! { ItemTypeEnum::Node },
-            ItemTypeEnum::Rectangle => quote! { ItemTypeEnum::Rectangle },
-            ItemTypeEnum::Text => quote! { ItemTypeEnum::Text },
-            ItemTypeEnum::MouseArea => quote! { ItemTypeEnum::MouseArea },
-            ItemTypeEnum::Texture => quote! { ItemTypeEnum::Texture },
-            ItemTypeEnum::Repeater => quote! { ItemTypeEnum::Repeater },
-            ItemTypeEnum::Column => quote! { ItemTypeEnum::Column },
-            ItemTypeEnum::Row => quote! { ItemTypeEnum::Row },
-            ItemTypeEnum::TextInput => quote! { ItemTypeEnum::TextInput },
-            ItemTypeEnum::Timer => quote! { ItemTypeEnum::Timer },
-        };
-        tokenized.to_tokens(tokens);
-    }
-}
-
-impl ToTokens for Property {
-
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        let tokenized = quote! { Property::new(#self.value.clone()) };
-        tokenized.to_tokens(tokens);
-    }
-}
-
-// impl ToTokens for Color {
-//     fn to_tokens(&self, tokens: &mut TokenStream) {
-//         let tokenized = quote! { Color::new(#self.r, #self.g, #self.b, #self.a) };
-//         tokenized.to_tokens(tokens);
-//     }
-// }
-
-// Used in macro crate to parse a value
-impl ToTokens for AbstractValue {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        let tokenized = match self {
-            AbstractValue::Bool(b) => quote! { AbstractValue::Bool(#b) },
-            AbstractValue::String(s) => quote! { AbstractValue::String(#s.to_string()) },
-            AbstractValue::Number(n) => quote! { AbstractValue::Number(#n) },
-            AbstractValue::Color(c) => {
-                let (r, g, b, a) = (c.r, c.g, c.b, c.a);
-                quote! { Color::new(#r, #g, #b, #a) }
-            },
-            AbstractValue::Array(arr) => {
-                let items = arr.iter().map(|item| quote! { #item });
-                quote! { AbstractValue::Array(vec![#(#items),*]) }
-            }
-            AbstractValue::Null => quote! { AbstractValue::Null },
-        };
-        tokenized.to_tokens(tokens);
     }
 }
 

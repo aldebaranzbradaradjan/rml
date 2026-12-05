@@ -412,6 +412,20 @@ impl RmlEngine {
         result
     }
 
+    /// Add a node of a built-in type with its properties, at their default values:
+    /// `node_name` (the type's name), `node_id` (`id`), then those of every node
+    /// ([`rml_types::COMMON_PROPS`]) and those of its type
+    /// ([`ItemTypeEnum::default_props`]). The `rml!` macro creates its nodes this way.
+    pub fn create_node(&mut self, id: String, node_type: ItemTypeEnum) -> Option<NodeId> {
+        let node = self.add_node(id.clone(), node_type, PropertyMap::default())?;
+        self.create_property(node, "node_name", AbstractValue::String(node_type.name().to_string()));
+        self.create_property(node, "node_id", AbstractValue::String(id));
+        for &(name, value) in rml_types::COMMON_PROPS.iter().chain(node_type.default_props()) {
+            self.create_property(node, name, value.into());
+        }
+        Some(node)
+    }
+
     pub fn add_child(&mut self, parent_id: NodeId, child_id: NodeId) {
         self.arena.add_child(parent_id, child_id);
         self.binds.notify_node(parent_id, &mut self.jobs);
@@ -1768,7 +1782,7 @@ impl RmlEngine {
     pub fn get_node_type(&self, node_id: &str) -> Option<ItemTypeEnum> {
         self.arena
             .get_node_by_id(node_id)
-            .map(|node| node.node_type.clone())
+            .map(|node| node.node_type)
     }
 
     // Event system methods
@@ -2505,4 +2519,24 @@ pub mod prelude {
         RmlTableModel,
         SystemEvent,
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use macroquad::color::{BLACK, WHITE};
+
+    #[test]
+    fn create_node_gives_the_default_properties() {
+        let mut engine = RmlEngine::new();
+        engine.create_node("t".to_string(), ItemTypeEnum::Text).unwrap();
+        assert_eq!(engine.get_string_property_of_node("t", "node_name", String::new()), "Text");
+        assert_eq!(engine.get_string_property_of_node("t", "node_id", String::new()), "t");
+        assert_eq!(engine.get_color_property_of_node("t", "color", BLACK), WHITE);
+        assert!(engine.get_bool_property_of_node("t", "visible", false));
+        assert_eq!(engine.get_number_property_of_node("t", "font_size", 0.0), 16.0);
+        assert_eq!(engine.get_string_property_of_node("t", "rendering", String::new()), "super");
+        // Not a Rectangle property.
+        assert_eq!(engine.get_number_property_of_node("t", "border_width", -1.0), -1.0);
+    }
 }

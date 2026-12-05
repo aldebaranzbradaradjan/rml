@@ -3,8 +3,7 @@
 //! properties are computed for the `$` syntax ([`type_map`]).
 
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
-use rml_core::prelude::{RED, WHITE};
-use rml_core::{AbstractValue, ItemTypeEnum};
+use rml_types::{ItemTypeEnum, COMMON_PROPS};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use syn::parse::ParseStream;
@@ -12,24 +11,6 @@ use syn::{Ident, Lit, LitStr};
 
 use crate::format::{is_method_or_path_call, mark_keep_binding};
 use crate::structs::*;
-
-/// The built-in node types.
-pub const BUILTIN_TYPES: &[(&str, ItemTypeEnum)] = &[
-    ("Node", ItemTypeEnum::Node),
-    ("Rectangle", ItemTypeEnum::Rectangle),
-    ("Text", ItemTypeEnum::Text),
-    ("MouseArea", ItemTypeEnum::MouseArea),
-    ("Texture", ItemTypeEnum::Texture),
-    ("Repeater", ItemTypeEnum::Repeater),
-    ("Column", ItemTypeEnum::Column),
-    ("Row", ItemTypeEnum::Row),
-    ("TextInput", ItemTypeEnum::TextInput),
-    ("Timer", ItemTypeEnum::Timer),
-];
-
-pub fn builtin_type(name: &str) -> Option<ItemTypeEnum> {
-    BUILTIN_TYPES.iter().find(|(n, _)| *n == name).map(|(_, t)| t.clone())
-}
 
 /// A component file, read and checked once per expansion.
 struct Template {
@@ -66,8 +47,8 @@ impl Expander {
         if let Some(def) = components.get(&node._ident) {
             return self.expand_instance(node, def, components, parent_id);
         }
-        let Some(kind) = builtin_type(&node._ident) else {
-            let names: Vec<&str> = BUILTIN_TYPES.iter().map(|(n, _)| *n).collect();
+        let Some(kind) = ItemTypeEnum::from_name(&node._ident) else {
+            let names: Vec<&str> = ItemTypeEnum::ALL.iter().map(|t| t.name()).collect();
             let msg = format!("Unknown RML node type '{}'. Valid built-in types: {}", node._ident, names.join(", "));
             return Err(syn::Error::new(node._span, msg));
         };
@@ -412,86 +393,15 @@ fn delegate_of(props: &[(PropertyType, PropertyKey, Value)], user_children: &[Rm
     Some(Delegate { root_id, roles: model_roles(props) })
 }
 
-/// Single source of truth for common default properties shared by all nodes.
-/// `node_name` is intentionally absent — it uses the runtime node type string
-/// and is emitted separately in the code-gen.
-pub fn node_common_props() -> Vec<(&'static str, AbstractValue)> {
-    vec![
-        ("x",               AbstractValue::Number(0.0)),
-        ("y",               AbstractValue::Number(0.0)),
-        ("width",           AbstractValue::Number(0.0)),
-        ("height",          AbstractValue::Number(0.0)),
-        ("computed_x",      AbstractValue::Number(0.0)),
-        ("computed_y",      AbstractValue::Number(0.0)),
-        ("computed_width",  AbstractValue::Number(0.0)),
-        ("computed_height", AbstractValue::Number(0.0)),
-        ("color",           AbstractValue::Color(WHITE)),
-        ("anchors",         AbstractValue::String(String::new())),
-        ("margins",         AbstractValue::Number(0.0)),
-        ("top_margin",      AbstractValue::Number(0.0)),
-        ("bottom_margin",   AbstractValue::Number(0.0)),
-        ("left_margin",     AbstractValue::Number(0.0)),
-        ("right_margin",    AbstractValue::Number(0.0)),
-        ("visible",         AbstractValue::Bool(true)),
-        ("enabled",         AbstractValue::Bool(true)),
-    ]
-}
-
-/// Single source of truth for type-specific default properties.
-/// Used by both compile-time type inference (insert_default_props) and
-/// runtime property creation in the generated code.
-pub fn node_type_specific_props(node_type_str: &str) -> Vec<(&'static str, AbstractValue)> {
-    match node_type_str {
-        "Text" => vec![
-            ("text",             AbstractValue::String(String::new())),
-            ("font_size",        AbstractValue::Number(16.0)),
-            ("implicit_width",   AbstractValue::Number(0.0)),
-            ("implicit_height",  AbstractValue::Number(0.0)),
-            ("rendering",        AbstractValue::String("super".to_string())),
-        ],
-        "TextInput" => vec![
-            ("text",             AbstractValue::String(String::new())),
-            ("placeholder",      AbstractValue::String(String::new())),
-            ("focused",          AbstractValue::Bool(false)),
-            ("font_size",        AbstractValue::Number(16.0)),
-            ("cursor_pos",       AbstractValue::Number(0.0)),
-            ("selection_anchor", AbstractValue::Number(0.0)),
-            ("has_selection",    AbstractValue::Bool(false)),
-        ],
-        "Rectangle" => vec![
-            ("border_width", AbstractValue::Number(0.0)),
-            ("border_color", AbstractValue::Color(WHITE)),
-        ],
-        "Row" | "Column" => vec![
-            ("spacing", AbstractValue::Number(0.0)),
-        ],
-        "Repeater" => vec![
-            ("item_count", AbstractValue::Number(0.0)),
-        ],
-        // Mouse buttons the MouseArea reacts to: `accepted_buttons: left | right` (or `all`).
-        "MouseArea" => vec![
-            ("accepted_buttons", AbstractValue::String("left".to_string())),
-        ],
-        "Timer" => vec![
-            ("running",  AbstractValue::Bool(true)),
-            ("interval", AbstractValue::Number(0.0)),
-            ("frame_time", AbstractValue::Number(0.0)),
-        ],
-        _ => vec![],
-    }
-}
-
-fn insert_default_props(properties: &mut HashMap<String, AbstractValue>, id: &str, node_type_str: &str) {
+/// The types of the properties every node of type `kind` has (see `RmlEngine::create_node`).
+fn insert_default_props(properties: &mut HashMap<String, AbstractValue>, id: &str, kind: ItemTypeEnum) {
     let mut n = |prop: &str, v: AbstractValue| {
         properties.entry(format!("{}.{}", id, prop)).or_insert(v);
     };
     n("node_name", AbstractValue::String(String::new()));
-    n("node_id",   AbstractValue::String(id.to_string()));
-    for (prop, value) in node_common_props() {
-        n(prop, value);
-    }
-    for (prop, value) in node_type_specific_props(node_type_str) {
-        n(prop, value);
+    n("node_id", AbstractValue::String(id.to_string()));
+    for &(prop, value) in COMMON_PROPS.iter().chain(kind.default_props()) {
+        n(prop, value.into());
     }
 }
 
@@ -551,7 +461,7 @@ pub fn type_map(node: &ENode, impure: &HashSet<String>) -> PreGenerated {
         }
     }
 
-    insert_default_props(&mut types, id, &node.type_name);
+    insert_default_props(&mut types, id, node.kind);
 
     // A component whose children are the delegate of its Repeater: its delegate root reads
     // the roles, and is the first child of the instance for `$.instance.model.role`.

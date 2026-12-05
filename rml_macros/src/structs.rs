@@ -1,8 +1,54 @@
 
-use quote::{format_ident};
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote, ToTokens};
+use rml_types::{DefaultValue, ItemTypeEnum};
 use syn::{Ident, Lit};
-use rml_core::{AbstractValue};
 use std::{collections::HashMap, fmt::Debug};
+
+/// A property value known at compile time; in the type map, a value of the property's
+/// type. The macro's counterpart of `rml_core::AbstractValue` (whose colors are
+/// macroquad's, which the macro does not depend on): emitted as that value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AbstractValue {
+    Bool(bool),
+    String(String),
+    Number(f32),
+    /// `[r, g, b, a]`, in 0–1.
+    Color([f32; 4]),
+    Null,
+}
+
+/// A value of the color type (macroquad's `RED`).
+pub const RED: [f32; 4] = [0.90, 0.16, 0.22, 1.00];
+
+impl From<DefaultValue> for AbstractValue {
+    fn from(value: DefaultValue) -> Self {
+        match value {
+            DefaultValue::Number(n) => AbstractValue::Number(n),
+            DefaultValue::String(s) => AbstractValue::String(s.to_string()),
+            DefaultValue::Bool(b) => AbstractValue::Bool(b),
+            DefaultValue::Color(c) => AbstractValue::Color(c),
+        }
+    }
+}
+
+impl ToTokens for AbstractValue {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(match self {
+            AbstractValue::Bool(b) => quote! { AbstractValue::Bool(#b) },
+            AbstractValue::String(s) => quote! { AbstractValue::String(#s.to_string()) },
+            AbstractValue::Number(n) => quote! { AbstractValue::Number(#n) },
+            AbstractValue::Color([r, g, b, a]) => quote! { AbstractValue::Color(Color::new(#r, #g, #b, #a)) },
+            AbstractValue::Null => quote! { AbstractValue::Null },
+        });
+    }
+}
+
+/// The node type in the generated code: `ItemTypeEnum::Rectangle`...
+pub fn item_type_tokens(kind: ItemTypeEnum) -> TokenStream {
+    let variant = format_ident!("{}", kind.name());
+    quote! { ItemTypeEnum::#variant }
+}
 
 #[derive(Debug, Clone)]
 pub enum PropertyType {
@@ -243,7 +289,7 @@ impl Debug for RmlNode {
 /// A node of the expanded tree: components are replaced by their content (their file,
 /// with the instance's properties and children), and every node has its final id.
 pub struct ENode {
-    pub kind: rml_core::ItemTypeEnum,
+    pub kind: ItemTypeEnum,
     /// The type's name: `Rectangle`, `Repeater`...
     pub type_name: String,
     pub span: proc_macro2::Span,
