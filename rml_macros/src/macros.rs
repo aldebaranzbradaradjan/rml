@@ -1200,9 +1200,14 @@ impl RmlNode {
                 // Skip meta model declarations (model: name, model.field: type) for
                 // Repeater-style annotations (PropertyType::Unknown). Do NOT skip typed
                 // property declarations like `string model: ""` on a component root.
-                if (k_string == "model" || k_string.starts_with("model."))
-                    && matches!(_t, PropertyType::Unknown)
-                {
+                // Match the key's structure, not its flattened name: `model.name` flattens
+                // to `model_name`, the property that selects the Repeater's model.
+                let is_model_decl = match k {
+                    PropertyKey::Simple(ident) => ident == "model",
+                    PropertyKey::Composed { base, .. } => base == "model",
+                    PropertyKey::Signal(_) => false,
+                };
+                if is_model_decl && matches!(_t, PropertyType::Unknown) {
                     return quote! {};
                 }
 

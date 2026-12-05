@@ -577,3 +577,89 @@ fn handler_removing_a_hovered_node_mid_dispatch() {
     assert_eq!(num(&engine, "v"), 0.0, "victim removed before its turn");
     assert_eq!(num(&engine, "b"), 1.0, "bystander still reached");
 }
+
+// ---------------------------------------------------------------------------
+// Model-driven Repeater: rows created and removed at runtime
+// ---------------------------------------------------------------------------
+
+struct Names(Vec<String>);
+
+impl RmlTableModel for Names {
+    fn row_count(&self) -> usize {
+        self.0.len()
+    }
+    fn col_count(&self) -> usize {
+        1
+    }
+    fn data(&self, row: usize, _col: usize, role: &str) -> AbstractValue {
+        match role {
+            "name" => AbstractValue::String(self.0[row].clone()),
+            _ => AbstractValue::Null,
+        }
+    }
+    fn insert_row(&mut self, at: usize, roles: &[(&str, AbstractValue)]) -> bool {
+        let name = roles.iter().find(|(r, _)| *r == "name").map(|(_, v)| v.to_string());
+        self.0.insert(at, name.unwrap_or_default());
+        true
+    }
+    fn remove_row(&mut self, row: usize) -> bool {
+        self.0.remove(row);
+        true
+    }
+}
+
+/// The text shown by each row of the `names` Repeater, in order.
+fn shown_names(engine: &RmlEngine) -> Vec<String> {
+    engine
+        .get_children_str_ids_by_id("names")
+        .unwrap_or_default()
+        .iter()
+        .map(|row| {
+            let label = engine.get_children_str_ids_by_id(row).unwrap_or_default();
+            engine.get_string_property_of_node(&label[0], "text", "?".to_string())
+        })
+        .collect()
+}
+
+/// Also covers a role called `name`: `model.name: string` used to become a `model_name`
+/// property, the one that selects the Repeater's model, so the Repeater showed model
+/// "string" (empty) instead of `names_model`.
+#[test]
+fn model_rows_inserted_and_removed() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            Repeater {
+                id: names
+                model: names_model
+                model.name: string
+                Rectangle {
+                    id: row
+                    Text {
+                        id: row_label
+                        text: { $.names.model.name.clone() }
+                    }
+                }
+            }
+        }
+    );
+    let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    engine.attach_table_model("names_model", Box::new(Names(names(&["a", "b", "c"]))));
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["a", "b", "c"]));
+    let nodes_before = engine.get_arena().len();
+
+    engine.model_insert_row("names_model", &[("name", AbstractValue::String("d".into()))]);
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["a", "b", "c", "d"]));
+
+    engine.model_remove_row("names_model", 1);
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["a", "c", "d"]));
+
+    engine.model_remove_row("names_model", 0);
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["c", "d"]));
+    // Each row is a Rectangle and a Text: one row added, two removed, nothing left behind.
+    assert_eq!(engine.get_arena().len(), nodes_before + 2 - 4);
+}
