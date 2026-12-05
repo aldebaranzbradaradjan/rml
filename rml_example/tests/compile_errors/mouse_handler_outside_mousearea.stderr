@@ -1,0 +1,5 @@
+error: on_click can only be used in MouseArea nodes (node 'r' is a Rectangle)
+  --> tests/compile_errors/mouse_handler_outside_mousearea.rs:11:17
+   |
+11 |                 on_click: { println!("click"); }
+   |                 ^^^^^^^^

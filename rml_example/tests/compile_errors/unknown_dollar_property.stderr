@@ -1,0 +1,5 @@
+error: `root` has no property `countr` (in `$.root.countr`) — did you mean `counter`?
+  --> tests/compile_errors/unknown_dollar_property.rs:10:60
+   |
+10 |             Text { id: label  string text: { format!("{}", $.root.countr) } }
+   |                                                            ^

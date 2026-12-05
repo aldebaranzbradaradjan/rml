@@ -1,0 +1,5 @@
+error: unknown node `labl` in `$.labl.text` — did you mean `label`?
+  --> tests/compile_errors/unknown_dollar_node.rs:12:29
+   |
+12 |                 on_click: { $.labl.text = "b"; }
+   |                             ^

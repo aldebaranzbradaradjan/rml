@@ -1,0 +1,5 @@
+error: cannot resolve `$.this.counter`: unknown property, or `$.this` used in a fn (it names the node where it is written; in a fn, name the node: `$.my_node.prop`)
+  --> tests/compile_errors/dollar_this_in_fn.rs:10:25
+   |
+10 |             fn bump() { $.this.counter += 1.0; }
+   |                         ^

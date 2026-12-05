@@ -1,0 +1,5 @@
+error: the id `box_a` is used by two nodes: each node needs its own
+  --> tests/compile_errors/duplicate_id.rs:10:13
+   |
+10 |             Rectangle { id: box_a }
+   |             ^^^^^^^^^

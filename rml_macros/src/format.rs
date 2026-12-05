@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use proc_macro2::{Delimiter, Group, Spacing, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Punct, Spacing, Span, TokenStream, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
 use rml_core::AbstractValue;
 
@@ -82,6 +82,115 @@ fn starts_assignment(t: &[TokenTree], mut i: usize) -> bool {
 
 fn is_keep_marker(token: Option<&TokenTree>) -> bool {
     matches!(token, Some(TokenTree::Ident(id)) if id == KEEP_BINDING)
+}
+
+/// Whether `$` at `i` starts the RML syntax (`$.`, or `$` + marker): not `$x` of a `macro_rules!`.
+fn starts_rml_dollar(tokens: &[TokenTree], i: usize) -> bool {
+    let next = if is_keep_marker(tokens.get(i + 1)) { i + 2 } else { i + 1 };
+    is_punct(&tokens[i], '$').is_some() && matches!(tokens.get(next), Some(TokenTree::Punct(p)) if p.as_char() == '.')
+}
+
+/// Whether `ts` still contains a `$.` expression at any depth.
+pub fn contains_unresolved_dollar(ts: &TokenStream) -> bool {
+    let tokens: Vec<TokenTree> = ts.clone().into_iter().collect();
+    (0..tokens.len()).any(|i| match &tokens[i] {
+        TokenTree::Group(g) => contains_unresolved_dollar(&g.stream()),
+        _ => starts_rml_dollar(&tokens, i),
+    })
+}
+
+/// An error for each `$.node.prop` expression left in the generated code: its node is
+/// unknown, or its property unknown or declared without a type.
+/// `declared`: every declared property, as `"node.prop"`, typed or not.
+pub fn unresolved_dollars(
+    ts: &TokenStream,
+    pm: &HashMap<String, AbstractValue>,
+    nh: &[(String, Vec<String>)],
+    declared: &std::collections::HashSet<String>,
+    errors: &mut Vec<syn::Error>,
+) {
+    let tokens: Vec<TokenTree> = ts.clone().into_iter().collect();
+    for (i, token) in tokens.iter().enumerate() {
+        if let TokenTree::Group(g) = token {
+            unresolved_dollars(&g.stream(), pm, nh, declared, errors);
+        } else if starts_rml_dollar(&tokens, i) {
+            let start = if is_keep_marker(tokens.get(i + 1)) { i + 2 } else { i + 1 };
+            // `.name` segments and `[index]` groups.
+            let mut path: Vec<String> = Vec::new();
+            let mut k = start;
+            loop {
+                match (tokens.get(k), tokens.get(k + 1)) {
+                    (Some(TokenTree::Punct(p)), Some(TokenTree::Ident(name))) if p.as_char() == '.' => {
+                        path.push(name.to_string());
+                        k += 2;
+                    }
+                    (Some(TokenTree::Group(g)), _) if g.delimiter() == Delimiter::Bracket && !path.is_empty() => {
+                        path.push("[..]".to_string());
+                        k += 1;
+                    }
+                    _ => break,
+                }
+            }
+            errors.push(syn::Error::new(token.span(), diagnose_dollar(&path, pm, nh, declared)));
+        }
+    }
+}
+
+fn diagnose_dollar(
+    path: &[String],
+    pm: &HashMap<String, AbstractValue>,
+    nh: &[(String, Vec<String>)],
+    declared: &std::collections::HashSet<String>,
+) -> String {
+    let shown = format!("$.{}", path.join(".").replace(".[..]", "[..]"));
+    let Some(node) = path.first() else {
+        return "expected `$.node.property`".to_string();
+    };
+    if node == "this" || node == "parent" {
+        return format!(
+            "cannot resolve `{}`: unknown property, or `$.{}` used in a fn (it names the node where it \
+             is written; in a fn, name the node: `$.my_node.prop`)",
+            shown, node
+        );
+    }
+    if !nh.iter().any(|(id, _)| id == node) {
+        let ids = nh.iter().map(|(id, _)| id.as_str()).filter(|id| !id.starts_with("generated_id_"));
+        let hint = crate::structs::closest_match(node, ids).map(|c| format!(" — did you mean `{}`?", c)).unwrap_or_default();
+        return format!("unknown node `{}` in `{}`{}", node, shown, hint);
+    }
+    let (owner, prop) = match path.get(1).map(String::as_str) {
+        None => return format!("`{}`: expected a property after the node: `$.{}.prop`", shown, node),
+        Some("model") => {
+            return format!(
+                "cannot resolve `{}`: `$.{}.model.role` reads a role that the Repeater `{}` declares \
+                 (`model.role: type`, with type number, bool, string or color)",
+                shown, node, node
+            )
+        }
+        Some("childrens") | Some("flat_childrens") => match (path.get(2).map(String::as_str), path.get(3)) {
+            (Some("[..]"), Some(prop)) => {
+                let first_child = nh.iter().find(|(id, _)| id == node).and_then(|(_, c)| c.first());
+                match first_child {
+                    Some(child) => (child.clone(), prop.clone()),
+                    None => return format!("cannot resolve `{}`: `{}` has no children", shown, node),
+                }
+            }
+            _ => return format!("`{}`: expected `$.{}.childrens[index].prop`", shown, node),
+        },
+        Some(prop) => (node.clone(), prop.to_string()),
+    };
+    let key = format!("{}.{}", owner, prop);
+    if declared.contains(&key) {
+        return format!(
+            "`{}` reads or writes `{}.{}`, which is declared without a type: the `$` syntax needs one \
+             (`number {}: ...`, or bool, string, color)",
+            shown, owner, prop, prop
+        );
+    }
+    let prefix = format!("{}.", owner);
+    let candidates = pm.keys().chain(declared.iter()).filter_map(|k| k.strip_prefix(&prefix));
+    let hint = crate::structs::closest_match(&prop, candidates).map(|c| format!(" — did you mean `{}`?", c)).unwrap_or_default();
+    format!("`{}` has no property `{}` (in `{}`){}", owner, prop, shown, hint)
 }
 
 fn transform_slice(
@@ -459,7 +568,7 @@ fn try_childrens_assign(
                     &val_toks.into_iter().collect::<Vec<_>>(),
                     this_id, parent_id, pm, nh,
                 );
-                let op_ts: TokenStream = op.to_string().parse().unwrap();
+                let op_ts = Punct::new(op, Spacing::Alone);
                 let ts = match av {
                     AbstractValue::Number(_) => quote! {{
                         let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
@@ -601,7 +710,7 @@ fn make_compound_setter(
     keep: bool,
 ) -> TokenStream {
     let setter = setter_method(keep);
-    let op_ts: TokenStream = op.to_string().parse().unwrap();
+    let op_ts = Punct::new(op, Spacing::Alone);
     match av {
         AbstractValue::Number(_) => quote! {
             engine.#setter(
@@ -836,7 +945,9 @@ fn split_comma_args(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
                 continue;
             }
         }
-        groups.last_mut().unwrap().push(tok.clone());
+        if let Some(group) = groups.last_mut() {
+            group.push(tok.clone());
+        }
     }
     groups.into_iter().filter(|g| !g.is_empty()).collect()
 }
@@ -900,3 +1011,4 @@ mod tests {
         assert!(out(&marked("$.this.b = 1.0;")).contains(KEEP_BINDING));
     }
 }
+

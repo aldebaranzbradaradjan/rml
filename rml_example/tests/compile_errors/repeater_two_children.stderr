@@ -1,0 +1,5 @@
+error: the Repeater 'rep' must have exactly one child, the delegate created for each item (found 2)
+ --> tests/compile_errors/repeater_two_children.rs:9:13
+  |
+9 |             Repeater {
+  |             ^^^^^^^^

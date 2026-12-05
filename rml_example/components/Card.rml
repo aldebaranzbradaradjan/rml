@@ -14,7 +14,7 @@ Rectangle {
     string font: ""
 
     Text {
-        id: card_title
+        id: root_info_card_title
         anchors: top | horizontal_center
         margins: 10
         text: { $.root_info_card.title }
@@ -24,7 +24,7 @@ Rectangle {
     }
 
     Text {
-        id: card_content
+        id: root_info_card_content
         anchors: center
         text: { $.root_info_card.content }
         color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }

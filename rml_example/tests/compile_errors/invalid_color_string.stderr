@@ -3,11 +3,3 @@ error: invalid color "reddish": expected a color name (red, transparent, …), #
   |
 7 |         Rectangle { id: r  color: "reddish" }
   |                                   ^^^^^^^^^
-
-warning: unused import: `rml_core::prelude::*`
- --> tests/compile_errors/invalid_color_string.rs:2:5
-  |
-2 | use rml_core::prelude::*;
-  |     ^^^^^^^^^^^^^^^^^^^^
-  |
-  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

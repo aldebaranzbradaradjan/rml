@@ -350,7 +350,7 @@ fn a_component_updating_itself_keeps_the_users_binding() {
     let content_y = |engine: &RmlEngine| engine.get_number_property_of_node("flick", "content_y", -1.0);
     engine.run_callbacks();
     assert_eq!(content_y(&engine), 10.0);
-    engine.set_property_of_node("flickable_vscroll", "value", AbstractValue::Number(30.0));
+    engine.set_property_of_node("flick_vscroll", "value", AbstractValue::Number(30.0));
     engine.run_callbacks();
     assert_eq!(content_y(&engine), 30.0, "Flickable's handler assigned content_y");
     engine.set_property_of_node("root", "target", AbstractValue::Number(70.0));

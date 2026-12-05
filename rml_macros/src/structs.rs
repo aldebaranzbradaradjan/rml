@@ -14,6 +14,19 @@ pub enum PropertyType {
     Unknown
 }
 
+impl PropertyType {
+    /// The keyword declaring this type (`number`...), for a typed property.
+    pub fn keyword(&self) -> Option<&'static str> {
+        match self {
+            PropertyType::Number => Some("number"),
+            PropertyType::Bool => Some("bool"),
+            PropertyType::String => Some("string"),
+            PropertyType::Color => Some("color"),
+            PropertyType::Signal | PropertyType::Unknown => None,
+        }
+    }
+}
+
 // struct to represent a property key
 // It can be a simple identifier or a composed one (base.field)
 #[derive(Debug, Clone)]
@@ -34,8 +47,8 @@ pub struct ImportStatement {
     pub span: proc_macro2::Span,
 }
 
-/// Result of the pre-generation pass: `"node.prop"` → value type, and the node hierarchy
-/// as (node id, children ids) pairs.
+/// Types of the expanded tree: `"node.prop"` → value type, and the node hierarchy as
+/// (node id, children ids) pairs.
 pub type PreGenerated = (HashMap<String, AbstractValue>, Vec<(String, Vec<String>)>);
 
 #[derive(Clone, Debug)]
@@ -169,14 +182,51 @@ impl std::fmt::Display for Value {
     }
 }
 
-/// Struct to parse a Node
+/// A `fn` declared in RML, kept as tokens: its body may use the `$` syntax, which is not
+/// Rust. It is parsed (`syn::ItemFn`) once its `$` expressions are resolved.
+#[derive(Clone)]
+pub struct RmlFn {
+    pub name: Ident,
+    /// What follows the name: parameters, return type, body.
+    pub rest: proc_macro2::TokenStream,
+}
+
+impl RmlFn {
+    pub fn tokens(&self) -> proc_macro2::TokenStream {
+        let (name, rest) = (&self.name, &self.rest);
+        quote::quote! { fn #name #rest }
+    }
+
+    /// The body (the last `{ ... }` group).
+    pub fn body(&self) -> proc_macro2::TokenStream {
+        self.rest
+            .clone()
+            .into_iter()
+            .filter_map(|t| match t {
+                proc_macro2::TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace => Some(g.stream()),
+                _ => None,
+            })
+            .last()
+            .unwrap_or_default()
+    }
+}
+
+/// A node as parsed: built-in type or component.
 #[derive(Clone)]
 pub struct RmlNode {
     pub _ident: String,
     pub _span: proc_macro2::Span,
     pub properties: Vec<(PropertyType, PropertyKey, Value)>,
     pub children: Vec<RmlNode>,
-    pub functions: Vec<syn::ItemFn>
+    /// The functions of the file, hoisted to its root node.
+    pub functions: Vec<RmlFn>
+}
+
+impl RmlNode {
+    /// The value of the `id` property, if the node has one.
+    pub fn explicit_id(&self) -> Option<String> {
+        self.properties.iter().find_map(|(_, k, v)| (k.to_string() == "id").then(|| v.to_string()))
+    }
 }
 
 impl Debug for RmlNode {
@@ -185,9 +235,44 @@ impl Debug for RmlNode {
             .field("_ident", &self._ident)
             .field("properties", &self.properties)
             .field("children", &self.children)
-            .field("functions", &self.functions.iter().map(|func| &func.sig.ident).collect::<Vec<&Ident>>())
+            .field("functions", &self.functions.iter().map(|func| &func.name).collect::<Vec<&Ident>>())
             .finish()
     }
+}
+
+/// A node of the expanded tree: components are replaced by their content (their file,
+/// with the instance's properties and children), and every node has its final id.
+pub struct ENode {
+    pub kind: rml_core::ItemTypeEnum,
+    /// The type's name: `Rectangle`, `Repeater`...
+    pub type_name: String,
+    pub span: proc_macro2::Span,
+    pub id: String,
+    /// The id was generated (`generated_id_N`).
+    pub generated_id: bool,
+    pub properties: Vec<(PropertyType, PropertyKey, Value)>,
+    pub children: Vec<ENode>,
+    /// The functions of the file this node is the root of (the `rml!` input or a component).
+    pub functions: Vec<ScopedFn>,
+    /// A component instance whose children are the delegate of an inner Repeater
+    /// (ListView, TableView): `$.instance.model.role` reads the delegate's roles.
+    pub delegate: Option<Delegate>,
+}
+
+/// A function and the nodes `$.this` and `$.parent` stand for in its body.
+pub struct ScopedFn {
+    pub f: RmlFn,
+    pub this_id: String,
+    pub parent_id: String,
+    /// Declared in the `rml!` input: called by its bare name. A component's functions are
+    /// renamed per instance (`{instance}_{name}`) and called with `$.instance.name()`.
+    pub global: bool,
+}
+
+pub struct Delegate {
+    pub root_id: String,
+    /// `(role, type)`, from the instance's `model.role: type` declarations.
+    pub roles: Vec<(String, AbstractValue)>,
 }
 
 /// Main RML parser that includes imports

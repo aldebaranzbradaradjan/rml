@@ -181,6 +181,10 @@ The parts listed below barely works for some.
 
 * Optional scoped IDs: isolate ID usage per file (limited to root node of a file) ✅
 
+* Component ids: in a component file, every id is the root's id or starts with it followed by `_` (`root_slider`, `root_slider_track`); each instance renames them after its own id (`volume`, `volume_track`) ✅
+
+* Compile errors instead of panics, at the place of the mistake: unknown node or property in `$.x.y` (with a suggestion), property without a type used with `$`, two nodes with the same id, a Repeater without exactly one delegate, a component property redeclared with another type ✅
+
 * Custom event definitions ✅
 
 * Implement rapid setter / getter $ macro ( $.draggable.x = new_x; ) there is some limitations but it's a start ✅

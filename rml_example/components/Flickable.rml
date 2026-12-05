@@ -23,7 +23,7 @@ Rectangle {
 
     // Vertical scrollbar
     Scrollbar {
-        id: flickable_vscroll
+        id: flickable_root_vscroll
         horizontal: false
         x: { $.flickable_root._view_w }
         y: 0
@@ -33,12 +33,12 @@ Rectangle {
         value:        { $.flickable_root.content_y }
         page_size:    { $.flickable_root._view_h }
         content_size: { $.flickable_root.content_height }
-        on_value_changed: { $.flickable_root.content_y = $.flickable_vscroll.value; }
+        on_value_changed: { $.flickable_root.content_y = $.flickable_root_vscroll.value; }
     }
 
     // Horizontal scrollbar
     Scrollbar {
-        id: flickable_hscroll
+        id: flickable_root_hscroll
         horizontal: true
         x: 0
         y: { $.flickable_root._view_h }
@@ -48,13 +48,13 @@ Rectangle {
         value:        { $.flickable_root.content_x }
         page_size:    { $.flickable_root._view_w }
         content_size: { $.flickable_root.content_width }
-        on_value_changed: { $.flickable_root.content_x = $.flickable_hscroll.value; }
+        on_value_changed: { $.flickable_root.content_x = $.flickable_root_hscroll.value; }
     }
 
     // Wheel area — defined last so it's topmost among the flickable's own nodes;
     // consume_mouse_wheel prevents content children from handling the wheel too.
     MouseArea {
-        id: flickable_wheel_area
+        id: flickable_root_wheel_area
         anchors: fill
         consume_mouse_wheel: true
         on_mouse_wheel: {

@@ -1,0 +1,5 @@
+error: `$.root.speed` reads or writes `root.speed`, which is declared without a type: the `$` syntax needs one (`number speed: ...`, or bool, string, color)
+  --> tests/compile_errors/untyped_dollar_property.rs:10:41
+   |
+10 |             Rectangle { id: r  width: { $.root.speed * 2.0 } }
+   |                                         ^
