@@ -16,6 +16,7 @@ use format::*;
 #[proc_macro]
 pub fn rml(input: TokenStream) -> TokenStream {
     macros::reset_tracked_files();
+    macros::compute_impure_fns(&input.clone().into());
 
     // First parse
     let mut res = RmlParser::empty();
@@ -105,12 +106,9 @@ pub fn rml(input: TokenStream) -> TokenStream {
         .map(|f| f.sig.ident.to_string())
         .collect();
 
-    let generated_initializer =
-        inject_engine_calls_ts(generated_initializer, &functions_name, true);
-    let generated_functions =
-        inject_engine_calls_ts(generated_functions, &functions_name, true);
-    let generated_node =
-        inject_engine_calls_ts(generated_node, &functions_name, false);
+    let generated_initializer = inject_engine_calls_ts(generated_initializer, &functions_name);
+    let generated_functions = inject_engine_calls_ts(generated_functions, &functions_name);
+    let generated_node = inject_engine_calls_ts(generated_node, &functions_name);
 
     // Make cargo rebuild this crate when one of the component files changes.
     let tracked_files: Vec<String> = macros::take_tracked_files()
@@ -121,11 +119,16 @@ pub fn rml(input: TokenStream) -> TokenStream {
     let result = quote! {
         {
             #( const _: &[u8] = include_bytes!(#tracked_files); )*
-            let mut engine = RmlEngine::new();
-            #generated_node;
-            #generated_functions
-            #generated_initializer
-            engine
+            let mut __rml_engine = RmlEngine::new();
+            {
+                // Generated code always sees `engine` as `&mut RmlEngine`, as in callbacks,
+                // so that RML fns taking `engine` can be called from any context.
+                let engine: &mut RmlEngine = &mut __rml_engine;
+                #generated_node;
+                #generated_functions
+                #generated_initializer
+            }
+            __rml_engine
         }
     };
 

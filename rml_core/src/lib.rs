@@ -1,4 +1,5 @@
 pub mod arena;
+pub mod color;
 pub mod draw;
 pub mod events;
 pub mod model;
@@ -10,11 +11,15 @@ pub use events::{EventManager, EventType, SystemEvent};
 pub use model::RmlTableModel;
 use model::{FixedCountModel, ModelView, StoredModel, VirtualView};
 pub use properties::{AbstractValue, Property};
+pub use color::{color_to_hex, parse_color};
 
 use macroquad::color::Color;
 use std::{collections::HashMap, sync::Arc};
 
 pub type CallbackId = usize;
+
+/// Max number of passes of `RmlEngine::run_callbacks` (binding loop guard).
+pub const MAX_CALLBACK_PASSES: usize = 100;
 pub type PropertyId = usize;
 pub type BindingId = usize;
 //pub type Closure = Box<dyn Fn(&mut RmlEngine) + Send + Sync>;
@@ -67,14 +72,6 @@ macro_rules! get_key_event {
 }
 
 // #[macro_export]
-// macro_rules! emit {
-//     ($engine:expr, $node:ident, $signal:ident) => {{
-//         // Emit a signal by setting the signal property to trigger callbacks
-//         // We use a toggle mechanism to ensure the signal always triggers
-//         let current_value = $engine.get_bool_property_of_node(stringify!($node), stringify!($signal), false);
-//         $engine.set_property_of_node(stringify!($node), stringify!($signal), AbstractValue::Bool(!current_value))
-//     }};
-// }
 
 #[macro_export]
 macro_rules! get_value {
@@ -124,22 +121,22 @@ pub fn invert_color(color: Color, amount: f32) -> Color {
     color
 }
 
+/// Legacy color string parser, kept for compatibility: accepts the former `Display` format
+/// of colors, `rgba(r, g, b, a)` with every component in 0.0–1.0, then any form accepted by
+/// [`parse_color`]. Returns transparent black for an invalid string (never panics).
 pub fn decompose_color_string(color_string: &str) -> Color {
-    //"rgba(0.4, 0.9, 0.7, 1.0)"
-    // remove rgba( and )
-    // split by comma
-    // parse each part as f32
-    let s = color_string
-        .trim_start_matches("rgba(")
-        .trim_end_matches(")");
-    let parts: Vec<&str> = s.split(',').map(|s| s.trim()).collect();
-    let r = parts[0].parse::<f32>().unwrap();
-    let g = parts[1].parse::<f32>().unwrap();
-    let b = parts[2].parse::<f32>().unwrap();
-    let a = parts[3].parse::<f32>().unwrap();
-
-    //Color::from_rgba(r as u8, g as u8, b as u8, a as u8)
-    Color::new(r, g, b, a)
+    let legacy = color_string
+        .trim()
+        .strip_prefix("rgba(")
+        .and_then(|s| s.strip_suffix(')'))
+        .and_then(|s| {
+            let parts: Vec<f32> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+            (parts.len() == 4 && parts.iter().all(|v| (0.0..=1.0).contains(v)))
+                .then(|| Color::new(parts[0], parts[1], parts[2], parts[3]))
+        });
+    legacy
+        .or_else(|| parse_color(color_string))
+        .unwrap_or(Color::new(0.0, 0.0, 0.0, 0.0))
 }
 
 pub struct RmlEngine {
@@ -149,6 +146,10 @@ pub struct RmlEngine {
     callbacks: HashMap<CallbackId, Callback>,
     bindings: HashMap<PropertyId, Vec<CallbackId>>,
     callbacks_to_eval: Vec<CallbackId>,
+    // Ids are never reused (a removed id may still be referenced by a binding or a handler).
+    next_property_id: PropertyId,
+    next_callback_id: CallbackId,
+    binding_loop_reported: bool,
 
     tick_callbacks: Vec<(NodeId, CallbackId)>,
     timer_last_fired: HashMap<NodeId, f64>,
@@ -166,18 +167,20 @@ pub struct RmlEngine {
 
     clip_material: Option<macroquad::material::Material>,
     clip_render_targets: HashMap<String, (macroquad::prelude::RenderTarget, u32, u32)>,
+    /// Scissor rectangles (window pixels) of the clipped ancestors being drawn; the top is
+    /// the intersection of all of them.
+    clip_stack: Vec<(i32, i32, i32, i32)>,
 
     pub clipboard: String,
     // key_repeat_state: (first_press_time, last_fire_time)
     key_repeat_state: HashMap<u32, (f64, f64)>,
 
-    // ── Event-list caches ──────────────────────────────────────────────────────
-    // Rebuilt only when the mouse moves or the MA set changes (nodes added/removed).
+    // ── Event-list cache ───────────────────────────────────────────────────────
+    // Nodes under the mouse, rebuilt only when the mouse moves or something that affects
+    // hit-testing changes (nodes added/removed, geometry, visibility, enabled, z).
     // Avoids O(N) traversal + sort every frame when the mouse is idle.
     hovered_cache: Vec<NodeId>,
     hovered_cache_pos: (u32, u32), // bit-cast f32 so PartialEq is exact
-    ma_cache: Vec<NodeId>,         // unfiltered, ordered; filtered by is_node_enabled at use
-    ma_cache_dirty: bool,
 
     // ── Perf timing accumulators (μs, reset by take_timing()) ─────────────────
     pub t_ev_input:    u64, // update_from_macroquad + cache rebuild
@@ -202,6 +205,9 @@ impl RmlEngine {
             callbacks: HashMap::new(),
             bindings: HashMap::new(),
             callbacks_to_eval: Vec::new(),
+            next_property_id: 0,
+            next_callback_id: 0,
+            binding_loop_reported: false,
             tick_callbacks: Vec::new(),
             timer_last_fired: HashMap::new(),
             event_manager: EventManager::new(),
@@ -214,12 +220,11 @@ impl RmlEngine {
             virtual_views: HashMap::new(),
             clip_material: None,
             clip_render_targets: HashMap::new(),
+            clip_stack: Vec::new(),
             clipboard: String::new(),
             key_repeat_state: HashMap::new(),
             hovered_cache: Vec::new(),
             hovered_cache_pos: (u32::MAX, u32::MAX),
-            ma_cache: Vec::new(),
-            ma_cache_dirty: true,
             t_ev_input: 0, t_ev_enter: 0, t_ev_events: 0, t_ev_callbacks: 0,
             t_draw_pass1: 0, t_draw_pass2: 0,
         }
@@ -377,8 +382,7 @@ impl RmlEngine {
     ) -> Option<NodeId> {
         let result = self.arena.add_node(node_type, id, properties);
         if result.is_some() {
-            self.ma_cache_dirty = true;
-            self.hovered_cache_pos = (u32::MAX, u32::MAX); // invalidate hovered cache too
+            self.hovered_cache_pos = (u32::MAX, u32::MAX); // invalidate the hovered cache
         }
         result
     }
@@ -386,7 +390,6 @@ impl RmlEngine {
     pub fn add_child(&mut self, parent_id: NodeId, child_id: NodeId) {
         self.arena.add_child(parent_id, child_id);
         // The subtree's effective z (max along the ancestor chain) may have changed.
-        self.ma_cache_dirty = true;
         self.hovered_cache_pos = (u32::MAX, u32::MAX);
     }
 
@@ -516,7 +519,28 @@ impl RmlEngine {
         self.collect_subtree_node_ids(node_id, &mut to_remove);
         to_remove.sort_unstable();
 
+        // What the removed nodes own, collected before the arena forgets them.
+        let mut owned_props: Vec<PropertyId> = Vec::new();
+        let mut owned_str_ids: Vec<String> = Vec::new();
+        for &nid in &to_remove {
+            if let Some(node) = self.arena.get_node(nid) {
+                owned_props.extend(node.properties.values().copied());
+                owned_str_ids.push(node.id.clone());
+            }
+        }
+
         self.arena.remove_node(node_id);
+
+        // Free their properties, the bindings watching them, and their render targets.
+        // (Property ids are never reused, so a stale id simply resolves to nothing.)
+        // The callbacks themselves stay: a callback isn't owned by a node yet.
+        for pid in owned_props {
+            self.properties.remove(&pid);
+            self.bindings.remove(&pid);
+        }
+        for sid in &owned_str_ids {
+            self.clip_render_targets.remove(sid);
+        }
 
         // Remove handlers for deleted nodes; shift remaining handlers' NodeIds.
         self.event_manager
@@ -546,6 +570,14 @@ impl RmlEngine {
             *node -= shift;
         }
 
+        // Fix pressed_nodes.
+        self.event_manager
+            .pressed_nodes
+            .retain(|(_, n)| to_remove.binary_search(n).is_err());
+        for (_, node) in &mut self.event_manager.pressed_nodes {
+            *node -= to_remove.partition_point(|&r| r < *node);
+        }
+
         // Fix Timers: drop the removed ones, shift the others.
         self.tick_callbacks
             .retain(|(nid, _)| to_remove.binary_search(nid).is_err());
@@ -558,11 +590,9 @@ impl RmlEngine {
             .map(|(nid, t)| (nid - to_remove.partition_point(|&r| r < nid), t))
             .collect();
 
-        // The event caches hold shifted NodeIds: rebuild them on the next process_events.
+        // The hovered cache holds shifted NodeIds: rebuild it on the next process_events.
         self.hovered_cache.clear();
         self.hovered_cache_pos = (u32::MAX, u32::MAX);
-        self.ma_cache.clear();
-        self.ma_cache_dirty = true;
     }
 
     fn collect_subtree_node_ids(&self, node_id: NodeId, ids: &mut Vec<NodeId>) {
@@ -1331,7 +1361,7 @@ impl RmlEngine {
     }
 
     /// Keep `z_index_cache` and the ancestors' `has_overlay_descendant` flags in sync with a
-    /// node's `z_index`, and invalidate the event caches (they are sorted by effective z).
+    /// node's `z_index`, and invalidate the hovered cache (sorted by effective z).
     fn sync_z_index(&mut self, nid: NodeId, z: f32) {
         match self.arena.get_node_mut(nid) {
             Some(node) if node.z_index_cache != z => node.z_index_cache = z,
@@ -1340,7 +1370,6 @@ impl RmlEngine {
         if z > 0.0 {
             self.arena.mark_overlay_ancestors(nid);
         }
-        self.ma_cache_dirty = true;
         self.hovered_cache_pos = (u32::MAX, u32::MAX);
     }
 
@@ -1562,7 +1591,8 @@ impl RmlEngine {
     }
 
     pub fn add_property(&mut self, property: Property) -> PropertyId {
-        let id = self.properties.len();
+        let id = self.next_property_id;
+        self.next_property_id += 1;
         self.properties.insert(id, property);
         id
     }
@@ -1605,7 +1635,8 @@ impl RmlEngine {
     where
         F: Fn(&mut RmlEngine) + Send + Sync + 'static,
     {
-        let id = self.callbacks.len();
+        let id = self.next_callback_id;
+        self.next_callback_id += 1;
         self.callbacks.insert(id, Arc::new(callback));
         id
     }
@@ -1629,24 +1660,34 @@ impl RmlEngine {
         }
     }
 
+    /// Run the pending property-change callbacks (bindings, `on_<prop>_changed` watchers,
+    /// signal handlers) until none is pending, so that a chain of bindings settles within a
+    /// single call instead of advancing one level per frame.
+    ///
+    /// A callback queued N times runs N times (each signal emission is delivered). A binding
+    /// loop is cut after `MAX_CALLBACK_PASSES` passes: what is still pending is kept for the
+    /// next call, i.e. the next frame, and the loop is reported once on stderr.
     pub fn run_callbacks(&mut self) {
-        let to_eval = std::mem::take(&mut self.callbacks_to_eval);
-
-        // clone les callbacks à exécuter
-        let callbacks_to_run: Vec<_> = to_eval
-            .into_iter()
-            .filter_map(|cb_id| self.callbacks.get(&cb_id).cloned().map(|cb| (cb_id, cb)))
-            .collect();
-
-        for (_cb_id, callback) in callbacks_to_run {
-            callback(self);
+        for _ in 0..MAX_CALLBACK_PASSES {
+            if self.callbacks_to_eval.is_empty() {
+                return;
+            }
+            let to_eval = std::mem::take(&mut self.callbacks_to_eval);
+            for cb_id in to_eval {
+                if let Some(callback) = self.callbacks.get(&cb_id).cloned() {
+                    callback(self);
+                }
+            }
         }
-
-        /*  possible de faire sans clone ? :
-        for (_cb_id, callback) in self.callbacks.get(&cb_id) {
-            callback(self);
+        if !self.callbacks_to_eval.is_empty() && !self.binding_loop_reported {
+            self.binding_loop_reported = true;
+            eprintln!(
+                "rml: property bindings did not settle after {} passes (binding loop?); \
+                 {} pending callbacks deferred to the next frame",
+                MAX_CALLBACK_PASSES,
+                self.callbacks_to_eval.len()
+            );
         }
-        */
     }
 
     pub fn get_node_type(&self, node_id: &str) -> Option<ItemTypeEnum> {
@@ -1711,11 +1752,13 @@ impl RmlEngine {
         self.event_manager.set_focused_node(node_id);
     }
 
-    pub fn process_events(&mut self) -> Vec<SystemEvent> {
+    /// Deliver input events to the nodes: hit-testing of the MouseAreas under the mouse
+    /// (`set_mouse_position` / the mouse position read by `process_events`), MouseEnter /
+    /// MouseLeave, button grabs, consumption, keyboard events to the focused node.
+    /// Called by `process_events`; public so that tests and tools can inject events
+    /// without a window.
+    pub fn dispatch_events(&mut self, events: &[SystemEvent]) {
         let _t0 = std::time::Instant::now();
-
-        // Update from macroquad input
-        let events = self.event_manager.update_from_macroquad();
 
         // ── hovered_nodes: rebuild only when mouse moved ──────────────────────
         let mouse_pos = self.event_manager.get_mouse_position();
@@ -1730,17 +1773,6 @@ impl RmlEngine {
         }
         let hovered_nodes = self.hovered_cache.clone();
 
-        // ── mouse_area_nodes: rebuild only when MA set changes ────────────────
-        if self.ma_cache_dirty {
-            self.ma_cache = self.get_mouse_area_nodes();
-            self.ma_cache_dirty = false;
-        }
-        let mouse_area_nodes: Vec<NodeId> = self
-            .ma_cache
-            .iter()
-            .copied()
-            .filter(|&n| self.is_node_enabled(n))
-            .collect();
         let focused_node = self.event_manager.get_focused_node();
         let mut current_hovered_nodes = Vec::new();
         self.current_event_consumed = false;
@@ -1768,7 +1800,7 @@ impl RmlEngine {
 
         self.t_ev_enter += _t1.elapsed().as_micros() as u64;
         let _t2 = std::time::Instant::now();
-        for event in &events {
+        for event in events {
             match event {
                 // global events
                 SystemEvent::WindowResize { .. }
@@ -1847,24 +1879,25 @@ impl RmlEngine {
                         self.event_manager.set_focused_node(None);
                     }
 
+                    // The click goes to the hovered nodes that were pressed with this button:
+                    // pressing on A then releasing on B clicks neither.
+                    let pressed = self.take_pressed_nodes(*button);
+
                     // If any MouseArea was dragging, this is a drag-release, not a real click.
                     // Don't fire on_click on other nodes to prevent accidental button activations.
                     if !any_dragging {
                         for node in &hovered_nodes {
+                            if !pressed.contains(node) {
+                                continue;
+                            }
                             self.handle_system_event(&SystemEvent::Click {
                                 node_id: *node,
                                 x: *x,
                                 y: *y,
                                 button: *button,
                             });
-                            if let Some(consume) =
-                                self.get_property_by_name(*node, "consume_mouse_click")
-                            {
-                                self.current_event_consumed =
-                                    consume.get().to_bool().unwrap_or(false);
-                                if self.current_event_consumed {
-                                    break;
-                                }
+                            if self.consumes(*node, "consume_mouse_click") {
+                                break;
                             }
                         }
                     }
@@ -1895,19 +1928,19 @@ impl RmlEngine {
                     button,
                 } => {
                     for node in &hovered_nodes {
+                        // Buttons the node doesn't accept go through it (not consumed).
+                        if !self.accepts_button(*node, *button) {
+                            continue;
+                        }
                         self.handle_system_event(&SystemEvent::MouseDown {
                             node_id: *node,
                             x: *x,
                             y: *y,
                             button: *button,
                         });
-                        if let Some(consume) =
-                            self.get_property_by_name(*node, "consume_mouse_down")
-                        {
-                            self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed {
-                                break;
-                            }
+                        self.event_manager.pressed_nodes.push((*button, *node));
+                        if self.consumes(*node, "consume_mouse_down") {
+                            break;
                         }
                     }
                 }
@@ -1917,20 +1950,38 @@ impl RmlEngine {
                     y,
                     button,
                 } => {
+                    let mut delivered: Vec<NodeId> = Vec::new();
                     for node in &hovered_nodes {
+                        if !self.accepts_button(*node, *button) {
+                            continue;
+                        }
                         self.handle_system_event(&SystemEvent::MouseUp {
                             node_id: *node,
                             x: *x,
                             y: *y,
                             button: *button,
                         });
-                        if let Some(consume) = self.get_property_by_name(*node, "consume_mouse_up")
-                        {
-                            self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed {
-                                break;
-                            }
+                        delivered.push(*node);
+                        if self.consumes(*node, "consume_mouse_up") {
+                            break;
                         }
+                    }
+                    // Nodes pressed with this button also get the release when the mouse
+                    // left them meanwhile (end of a drag outside the node).
+                    let grabbers: Vec<NodeId> = self
+                        .event_manager
+                        .pressed_nodes
+                        .iter()
+                        .filter(|(b, n)| b == button && !delivered.contains(n))
+                        .map(|(_, n)| *n)
+                        .collect();
+                    for node in grabbers {
+                        self.handle_system_event(&SystemEvent::MouseUp {
+                            node_id: node,
+                            x: *x,
+                            y: *y,
+                            button: *button,
+                        });
                     }
                 }
                 SystemEvent::MouseMove {
@@ -1940,21 +1991,29 @@ impl RmlEngine {
                     delta_x,
                     delta_y,
                 } => {
-                    for node in &mouse_area_nodes {
+                    // Nodes holding a pressed button first (they follow a drag outside of
+                    // themselves), then the hovered nodes.
+                    let mut targets: Vec<NodeId> = Vec::new();
+                    for (_, n) in &self.event_manager.pressed_nodes {
+                        if !targets.contains(n) {
+                            targets.push(*n);
+                        }
+                    }
+                    for n in &hovered_nodes {
+                        if !targets.contains(n) {
+                            targets.push(*n);
+                        }
+                    }
+                    for node in targets {
                         self.handle_system_event(&SystemEvent::MouseMove {
-                            node_id: *node,
+                            node_id: node,
                             x: *x,
                             y: *y,
                             delta_x: *delta_x,
                             delta_y: *delta_y,
                         });
-                        if let Some(consume) =
-                            self.get_property_by_name(*node, "consume_mouse_move")
-                        {
-                            self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed {
-                                break;
-                            }
+                        if self.consumes(node, "consume_mouse_move") {
+                            break;
                         }
                     }
                 }
@@ -1963,19 +2022,16 @@ impl RmlEngine {
                     delta_x,
                     delta_y,
                 } => {
-                    for node in &mouse_area_nodes {
+                    // Only the nodes under the mouse: scrolling one list must not scroll
+                    // every other list.
+                    for node in &hovered_nodes {
                         self.handle_system_event(&SystemEvent::MouseWheel {
                             node_id: *node,
                             delta_x: *delta_x,
                             delta_y: *delta_y,
                         });
-                        if let Some(consume) =
-                            self.get_property_by_name(*node, "consume_mouse_wheel")
-                        {
-                            self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                            if self.current_event_consumed {
-                                break;
-                            }
+                        if self.consumes(*node, "consume_mouse_wheel") {
+                            break;
                         }
                     }
                 }
@@ -1983,6 +2039,46 @@ impl RmlEngine {
             }
         }
 
+        self.t_ev_events += _t2.elapsed().as_micros() as u64;
+
+        // Check for nodes that are no longer hovered
+        let previously_hovered_nodes = self.event_manager.hovered_nodes.clone();
+        self.current_event_consumed = false;
+
+        for &node_id in &previously_hovered_nodes {
+            if !current_hovered_nodes.contains(&node_id) {
+                // If the node was previously hovered but is no longer, trigger MouseLeave
+                self.handle_system_event(&SystemEvent::MouseLeave { node_id });
+            }
+            if let Some(consume) = self.get_property_by_name(node_id, "consume_mouse_leave") {
+                self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
+                if self.current_event_consumed {
+                    break;
+                }
+            }
+        }
+
+        // Update hovered nodes
+        self.event_manager.hovered_nodes = current_hovered_nodes;
+    }
+
+    /// Set the mouse position used by `dispatch_events` (normally read from macroquad by
+    /// `process_events`).
+    pub fn set_mouse_position(&mut self, x: f32, y: f32) {
+        self.event_manager.set_mouse_position(x, y);
+    }
+
+    pub fn process_events(&mut self) -> Vec<SystemEvent> {
+        let _t0 = std::time::Instant::now();
+
+        // Update from macroquad input
+        let events = self.event_manager.update_from_macroquad();
+        self.t_ev_input += _t0.elapsed().as_micros() as u64;
+
+        // Mouse, keyboard and window events → node handlers.
+        self.dispatch_events(&events);
+
+        let _t2 = std::time::Instant::now();
         // TextInput character processing for the focused node.
         // Always drain the char buffer — if nothing is focused the chars are
         // discarded so they don't accumulate and burst into the next focused field.
@@ -2037,25 +2133,6 @@ impl RmlEngine {
 
         self.t_ev_events += _t2.elapsed().as_micros() as u64;
         let _t3 = std::time::Instant::now();
-        // Check for nodes that are no longer hovered
-        let previously_hovered_nodes = self.event_manager.hovered_nodes.clone();
-        self.current_event_consumed = false;
-
-        for &node_id in &previously_hovered_nodes {
-            if !current_hovered_nodes.contains(&node_id) {
-                // If the node was previously hovered but is no longer, trigger MouseLeave
-                self.handle_system_event(&SystemEvent::MouseLeave { node_id });
-            }
-            if let Some(consume) = self.get_property_by_name(node_id, "consume_mouse_leave") {
-                self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
-                if self.current_event_consumed {
-                    break;
-                }
-            }
-        }
-
-        // Update hovered nodes
-        self.event_manager.hovered_nodes = current_hovered_nodes;
 
         // Run any property change callbacks that might have been triggered by a property set
         self.run_callbacks();
@@ -2105,6 +2182,48 @@ impl RmlEngine {
 
         self.t_ev_callbacks += _t3.elapsed().as_micros() as u64;
         events
+    }
+
+    /// Mouse buttons a node reacts to (`accepted_buttons: left | right`, `all`; default
+    /// `left`): MouseDown / MouseUp / Click of other buttons are neither delivered to it nor
+    /// consumed by it.
+    fn accepts_button(&self, nid: NodeId, button: macroquad::prelude::MouseButton) -> bool {
+        use macroquad::prelude::MouseButton;
+        let name = match button {
+            MouseButton::Left => "left",
+            MouseButton::Right => "right",
+            MouseButton::Middle => "middle",
+            _ => return false,
+        };
+        let spec = self.get_string_prop_nid(nid, "accepted_buttons", "left".to_string());
+        spec.split(|c: char| c == '_' || c == '|' || c == ',' || c.is_whitespace())
+            .any(|t| t == name || t == "all")
+    }
+
+    /// Whether `node` consumes the event (its `consume_*` flag; no flag → not consumed). When
+    /// the flag exists, it is also recorded in `current_event_consumed`.
+    fn consumes(&mut self, node: NodeId, flag: &str) -> bool {
+        match self.get_property_by_name(node, flag) {
+            Some(consume) => {
+                self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
+                self.current_event_consumed
+            }
+            None => false,
+        }
+    }
+
+    /// Remove and return the nodes pressed with `button`.
+    fn take_pressed_nodes(&mut self, button: macroquad::prelude::MouseButton) -> Vec<NodeId> {
+        let mut taken = Vec::new();
+        self.event_manager.pressed_nodes.retain(|(b, n)| {
+            if *b == button {
+                taken.push(*n);
+                false
+            } else {
+                true
+            }
+        });
+        taken
     }
 
     fn handle_system_event(&mut self, event: &SystemEvent) {
@@ -2178,22 +2297,6 @@ impl RmlEngine {
 
         // Primary: highest effective z_index first (overlay nodes above regular nodes).
         // Secondary: highest arena index first (last-created wins within same z level).
-        nodes.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
-        nodes.into_iter().map(|(_, _, nid)| nid).collect()
-    }
-
-    fn get_mouse_area_nodes(&self) -> Vec<NodeId> {
-        let mut nodes: Vec<(usize, i64, NodeId)> = Vec::new();
-
-        for (arena_idx, node) in self.arena.nodes.iter().enumerate() {
-            if node.node_type == ItemTypeEnum::MouseArea {
-                if let Some(&node_id) = self.arena.id_to_node_id.get(&node.id) {
-                    let z = self.effective_z_index(node_id);
-                    nodes.push((arena_idx, z, node_id));
-                }
-            }
-        }
-
         nodes.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
         nodes.into_iter().map(|(_, _, nid)| nid).collect()
     }
@@ -2317,6 +2420,7 @@ pub mod prelude {
         darker_color,
         decompose_color_string,
         emit,
+        parse_color,
         get_key_event,
         // model methods are on RmlEngine: attach_model_fns, model_push, model_remove, model_get, model_iter
         get_mouse_event_pos,

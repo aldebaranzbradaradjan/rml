@@ -422,66 +422,121 @@ fn draw_text_with_wrap(
         }
     };
 
-    if max_width <= 0.0 {
-        return draw_line(text, sx, sy);
-    }
-
-    let total_width = dpi_measure(text, text_params.font, visual_font_size).width;
-    if total_width <= max_width {
-        return draw_line(text, sx, sy);
-    }
-
-    let words: Vec<&str> = text.split_whitespace().collect();
+    // Explicit line breaks, then word wrap of each paragraph when it is too wide.
     let mut lines: Vec<String> = Vec::new();
-    let mut current_line = String::new();
-
-    for word in words {
-        let test_line = if current_line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{} {}", current_line, word)
-        };
-
-        let test_width = dpi_measure(&test_line, text_params.font, visual_font_size).width;
-
-        if test_width <= max_width {
-            current_line = test_line;
-        } else if !current_line.is_empty() {
-            lines.push(current_line.clone());
-            current_line = word.to_string();
-        } else {
-            lines.push(word.to_string());
+    for paragraph in text.split('\n') {
+        let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
+        if max_width <= 0.0
+            || dpi_measure(paragraph, text_params.font, visual_font_size).width <= max_width
+        {
+            lines.push(paragraph.to_string());
+            continue;
         }
-    }
-
-    if !current_line.is_empty() {
+        let mut current_line = String::new();
+        for word in paragraph.split_whitespace() {
+            let test_line = if current_line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{} {}", current_line, word)
+            };
+            let test_width = dpi_measure(&test_line, text_params.font, visual_font_size).width;
+            if test_width <= max_width {
+                current_line = test_line;
+            } else if !current_line.is_empty() {
+                lines.push(std::mem::replace(&mut current_line, word.to_string()));
+            } else {
+                lines.push(word.to_string());
+            }
+        }
         lines.push(current_line);
     }
 
-    let mut first_dims = TextDimensions::default();
+    if lines.len() == 1 {
+        return draw_line(&lines[0], sx, sy);
+    }
+
+    // Size of the whole block (used for implicit_width / implicit_height): the widest
+    // line, and the first line's height plus one line height per extra line.
+    let mut block = TextDimensions::default();
     for (i, line) in lines.iter().enumerate() {
         let adjusted_y = snap(y + baseline_offset + (i as f32 * line_height));
         let dims = draw_line(line, sx, adjusted_y);
         if i == 0 {
-            first_dims = dims;
+            block = dims;
+        } else {
+            block.width = block.width.max(dims.width);
         }
     }
-    first_dims
+    block.height += (lines.len() - 1) as f32 * line_height;
+    block
 }
 
 pub fn draw_round_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
-    // rectangle central
+    use std::f32::consts::{FRAC_PI_2, PI};
+    // The radius can't exceed half the smallest side.
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    if r <= 0.0 {
+        draw_rectangle(x, y, w, h, color);
+        return;
+    }
+    // Non-overlapping pieces, so that a translucent color is blended only once everywhere:
+    // a full-height central band, two side bands, four quarter discs.
     draw_rectangle(x + r, y, w - 2.0 * r, h, color);
-    draw_rectangle(x, y + r, w, h - 2.0 * r, color);
+    draw_rectangle(x, y + r, r, h - 2.0 * r, color);
+    draw_rectangle(x + w - r, y + r, r, h - 2.0 * r, color);
+    let segments = ((r * 0.75) as usize).clamp(5, 32);
+    for (cx, cy, start) in [
+        (x + r, y + r, PI),               // top-left: left → up
+        (x + w - r, y + r, 1.5 * PI),     // top-right: up → right
+        (x + w - r, y + h - r, 0.0),      // bottom-right: right → down
+        (x + r, y + h - r, FRAC_PI_2),    // bottom-left: down → left
+    ] {
+        let center = vec2(cx, cy);
+        let mut prev = vec2(cx + r * start.cos(), cy + r * start.sin());
+        for i in 1..=segments {
+            let a = start + FRAC_PI_2 * i as f32 / segments as f32;
+            let p = vec2(cx + r * a.cos(), cy + r * a.sin());
+            draw_triangle(center, prev, p, color);
+            prev = p;
+        }
+    }
+}
 
-    // 4 coins arrondis (cercles)
-    draw_circle(x + r, y + r, r, color);
-    draw_circle(x + w - r, y + r, r, color);
-    draw_circle(x + r, y + h - r, r, color);
-    draw_circle(x + w - r, y + h - r, r, color);
+/// Clip the drawing to `rect` (window pixels) intersected with the current clip, until the
+/// matching `pop_scissor`: nested clipped nodes stay clipped by their clipped ancestors.
+fn push_scissor(engine: &mut RmlEngine, rect: (i32, i32, i32, i32)) {
+    let clipped = match engine.clip_stack.last() {
+        Some(&top) => intersect_rects(top, rect),
+        None => rect,
+    };
+    engine.clip_stack.push(clipped);
+    set_scissor(Some(clipped));
+}
+
+/// Restore the clip that was active before the matching `push_scissor`.
+fn pop_scissor(engine: &mut RmlEngine) {
+    engine.clip_stack.pop();
+    set_scissor(engine.clip_stack.last().copied());
+}
+
+fn set_scissor(rect: Option<(i32, i32, i32, i32)>) {
+    unsafe {
+        macroquad::window::get_internal_gl().quad_gl.scissor(rect);
+    }
+}
+
+/// Intersection of two (x, y, w, h) rectangles (empty → zero size).
+pub(crate) fn intersect_rects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let x0 = a.0.max(b.0);
+    let y0 = a.1.max(b.1);
+    let x1 = (a.0 + a.2).min(b.0 + b.2);
+    let y1 = (a.1 + a.3).min(b.1 + b.3);
+    (x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
 }
 
 pub fn draw_root(engine: &mut RmlEngine) {
+    // Left non-empty only if a previous frame was interrupted.
+    engine.clip_stack.clear();
 
     // draw the root node,
     // then draw chils
@@ -512,10 +567,10 @@ pub fn draw_root(engine: &mut RmlEngine) {
         draw_rectangle(x, y, width, height, color);
 
         let _tp1 = std::time::Instant::now();
-        draw_childs_impl(engine, "root", (0.0, 0.0), false, false);
+        draw_childs_impl(engine, &root_node, (0.0, 0.0), false, false);
         engine.t_draw_pass1 += _tp1.elapsed().as_micros() as u64;
         let _tp2 = std::time::Instant::now();
-        draw_childs_impl(engine, "root", (0.0, 0.0), false, true);
+        draw_childs_impl(engine, &root_node, (0.0, 0.0), false, true);
         engine.t_draw_pass2 += _tp2.elapsed().as_micros() as u64;
     }
 }
@@ -741,9 +796,14 @@ fn draw_childs_by_nid(
                 target: macroquad::math::vec2(x + width / 2.0, y + height / 2.0),
                 ..Default::default()
             });
+            // The scissor rectangles are in window coordinates: not valid in the render target.
+            let saved_clips = std::mem::take(&mut engine.clip_stack);
+            set_scissor(None);
             macroquad::prelude::clear_background(macroquad::prelude::Color::from_rgba(0, 0, 0, 0));
             draw_children!(layout_only, false);
             macroquad::prelude::pop_camera_state();
+            engine.clip_stack = saved_clips;
+            set_scissor(engine.clip_stack.last().copied());
             engine.ensure_clip_material();
             let material = engine.clip_material.clone().unwrap();
             material.set_uniform("u_size", (width, height));
@@ -754,18 +814,28 @@ fn draw_childs_by_nid(
             macroquad::prelude::gl_use_default_material();
         } else if clip {
             let dpi = screen_dpi_scale();
-            unsafe {
-                macroquad::window::get_internal_gl().quad_gl.scissor(Some((
-                    (x * dpi) as i32, (y * dpi) as i32,
-                    (width * dpi).ceil() as i32, (height * dpi).ceil() as i32,
-                )));
-            }
+            push_scissor(engine, (
+                (x * dpi) as i32, (y * dpi) as i32,
+                (width * dpi).ceil() as i32, (height * dpi).ceil() as i32,
+            ));
             draw_children!(layout_only, false);
             if overlay_mode { draw_children!(layout_only, true); }
-            unsafe { macroquad::window::get_internal_gl().quad_gl.scissor(None); }
+            pop_scissor(engine);
         } else {
             draw_children!(layout_only, false);
             if overlay_mode { draw_children!(layout_only, true); }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::intersect_rects;
+
+    #[test]
+    fn rect_intersection() {
+        assert_eq!(intersect_rects((0, 0, 100, 100), (50, 20, 100, 30)), (50, 20, 50, 30));
+        assert_eq!(intersect_rects((0, 0, 10, 10), (20, 20, 5, 5)), (20, 20, 0, 0));
+        assert_eq!(intersect_rects((10, 10, 50, 50), (0, 0, 200, 200)), (10, 10, 50, 50));
     }
 }

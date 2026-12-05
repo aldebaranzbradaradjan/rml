@@ -41,6 +41,26 @@ pub fn take_tracked_files() -> Vec<PathBuf> {
     TRACKED_FILES.with(|f| std::mem::take(&mut *f.borrow_mut()).into_iter().collect())
 }
 
+/// A color known at compile time, as a property value.
+fn color_value(c: rml_core::prelude::Color) -> Value {
+    let (r, g, b, a) = (c.r, c.g, c.b, c.a);
+    Value::Block(quote! { Color::new(#r, #g, #b, #a) })
+}
+
+/// A string literal on a color property: converted at compile time, or a compile error.
+fn color_string_value(lit: &LitStr) -> syn::Result<Value> {
+    rml_core::parse_color(&lit.value()).map(color_value).ok_or_else(|| {
+        syn::Error::new(
+            lit.span(),
+            format!(
+                "invalid color {:?}: expected a color name (red, transparent, …), #RGB, #RRGGBB, \
+                 #RRGGBBAA, rgb(r, g, b) or rgba(r, g, b, a)",
+                lit.value()
+            ),
+        )
+    })
+}
+
 /// Resolve an `import "dir"` path.
 /// - absolute paths are kept;
 /// - inside a component file, relative paths are resolved from that file's directory;
@@ -150,7 +170,12 @@ pub fn property_parse(content: &ParseBuffer, _pre_parse: bool) -> Result<Value, 
             let a_ts = if fn_str == "rgba" {
                 args_buf.parse::<Token![,]>()?;
                 let a: Expr = args_buf.parse()?;
-                quote! { (#a) as f32 }
+                match &a {
+                    // Integer literal: 0–255, like r, g, b and Color::from_rgba (`rgba(0, 0, 0, 90)`).
+                    Expr::Lit(syn::ExprLit { lit: Lit::Int(_), .. }) => quote! { (#a) as f32 / 255.0 },
+                    // Decimal literal or expression: 0.0–1.0 (`rgba(0, 0, 255, 0.5)`).
+                    _ => quote! { (#a) as f32 },
+                }
             } else {
                 quote! { 1.0f32 }
             };
@@ -159,41 +184,24 @@ pub fn property_parse(content: &ParseBuffer, _pre_parse: bool) -> Result<Value, 
         }
     }
 
-    // --- #RRGGBB or #RRGGBBAA hex color ---
-    // Tokenisation rules:
-    //   #aabbcc  → # Ident("aabbcc")          (starts with letter)
-    //   #3c3c3f  → # LitInt(digits="3", suffix="c3c3f")  (starts with digit)
-    //   #123456  → # LitInt(digits="123456", suffix="")   (all decimal)
+    // --- #RGB, #RGBA, #RRGGBB or #RRGGBBAA hex color ---
+    // The digits after `#` are one token whose kind depends on the first character:
+    //   #aabbcc → Ident("aabbcc");  #3c3c3f → int literal "3" + suffix "c3c3f";
+    //   #1e1e1e / #2e3440 → float literals (exponent);  #0000ff → int literal "0000" + "ff".
+    // So we use the token's source text: `base10_digits()` would normalise `0000ff` to `0ff`.
     if content.peek(Token![#]) {
         let fork = content.fork();
         fork.parse::<Token![#]>().ok();
-        let mut hex_str = String::new();
-        let mut is_int = false;
-        if fork.peek(Ident) {
-            hex_str = fork.parse::<Ident>().unwrap().to_string();
-        } else if fork.peek(Lit) {
-            if let Ok(Lit::Int(li)) = fork.parse::<Lit>() {
-                // digits + suffix gives the full hex string (e.g. "3"+"c3c3f" = "3c3c3f")
-                hex_str = format!("{}{}", li.base10_digits(), li.suffix());
-                is_int = true;
-            }
-        }
-        if (hex_str.len() == 6 || hex_str.len() == 8) &&
-            hex_str.chars().all(|c| c.is_ascii_hexdigit())
-        {
+        let raw = match fork.parse::<proc_macro2::TokenTree>() {
+            Ok(proc_macro2::TokenTree::Ident(i)) => Some(i.to_string()),
+            Ok(proc_macro2::TokenTree::Literal(l)) => Some(l.to_string()),
+            _ => None,
+        };
+        if let Some(color) = raw.as_deref().and_then(rml_core::color::parse_hex_color) {
             // Valid — consume the same tokens from content
             content.parse::<Token![#]>()?;
-            if is_int { content.parse::<Lit>()?; } else { content.parse::<Ident>()?; }
-            let r = u8::from_str_radix(&hex_str[0..2], 16).unwrap_or(0) as f32 / 255.0;
-            let g = u8::from_str_radix(&hex_str[2..4], 16).unwrap_or(0) as f32 / 255.0;
-            let b = u8::from_str_radix(&hex_str[4..6], 16).unwrap_or(0) as f32 / 255.0;
-            let a = if hex_str.len() == 8 {
-                u8::from_str_radix(&hex_str[6..8], 16).unwrap_or(255) as f32 / 255.0
-            } else {
-                1.0f32
-            };
-            let ts = quote! { Color::new(#r, #g, #b, #a) };
-            return Ok(Value::Block(ts));
+            content.parse::<proc_macro2::TokenTree>()?;
+            return Ok(color_value(color));
         }
         // Not a valid hex — fall through without consuming
     }
@@ -503,6 +511,7 @@ impl RmlNode {
                                     // color type + bare ident (e.g. DARKGRAY) → wrap in block
                                     let value = match (&property_type, value) {
                                         (PropertyType::Color, Value::Ident(ident)) => Value::Block(quote! { #ident }),
+                                        (PropertyType::Color, Value::Lit(Lit::Str(s))) => color_string_value(&s)?,
                                         (_, v) => v,
                                     };
                                     properties.push((property_type, key, value));
@@ -533,6 +542,7 @@ impl RmlNode {
                         let value = if key_str == "color" || key_str.ends_with("_color") {
                             match value {
                                 Value::Ident(ident) => Value::Block(quote! { #ident }),
+                                Value::Lit(Lit::Str(s)) => color_string_value(&s)?,
                                 v => v,
                             }
                         } else {
@@ -704,6 +714,10 @@ fn node_type_specific_props(node_type_str: &str) -> Vec<(&'static str, AbstractV
         "Repeater" => vec![
             ("item_count", AbstractValue::Number(0.0)),
         ],
+        // Mouse buttons the MouseArea reacts to: `accepted_buttons: left | right` (or `all`).
+        "MouseArea" => vec![
+            ("accepted_buttons", AbstractValue::String("left".to_string())),
+        ],
         "Timer" => vec![
             ("running",  AbstractValue::Bool(true)),
             ("interval", AbstractValue::Number(0.0)),
@@ -829,10 +843,10 @@ fn gen_repeater_functions(
 
     let delete_all_fn = quote! {
         fn #delete_all_fn_name(engine: &mut RmlEngine) {
-            let count = engine.get_children_count_by_id(#id);
-            for i in (0..count).rev() {
-                let item_id = format!("{}_{}", #r_child_node_id, i);
-                if let Some(node_id) = engine.get_node_id(&item_id) {
+            // The actual children: item keys are not `0..count` once items were removed.
+            let items = engine.get_children_str_ids_by_id(#id).unwrap_or_default();
+            for item_id in items.iter().rev() {
+                if let Some(node_id) = engine.get_node_id(item_id) {
                     engine.remove_node(node_id);
                 }
             }
@@ -1063,9 +1077,8 @@ impl RmlNode {
                         if let Some(err) = check_block_syntax(&block_ts, &ctx) {
                             return Some(err);
                         }
-                        // Rebind engine as &mut so component function calls work at top-level.
-                        // At this point engine is owned (RmlEngine), but fns expect &mut RmlEngine.
-                        Some(quote! { { #[allow(unused_variables)] let engine: &mut RmlEngine = &mut engine; #block_ts } })
+                        // `engine` is already a `&mut RmlEngine` in the generated code.
+                        Some(quote! { { #block_ts } })
                     }
                     _ => None,
                 }
@@ -1120,7 +1133,7 @@ impl RmlNode {
                 {
                     let _r_count = engine.get_number_property_of_node(#id, "item_count", 0.0) as u32;
                     for _r_i in 0 .. _r_count {
-                        #repeater_create_fn(&mut engine, _r_i);
+                        #repeater_create_fn(engine, _r_i);
                     }
                 }
             }
@@ -1145,7 +1158,7 @@ impl RmlNode {
                 let f_name = f.sig.ident.clone();
                 let f_inputs = f.sig.inputs.clone();
                 let f_output = f.sig.output.clone();
-                let f_body = inject_engine_in_block((*f.block).clone(), false);
+                let f_body = (*f.block).clone();
 
                 
                 if fn_needs_engine(f) {
@@ -1275,7 +1288,33 @@ impl RmlNode {
                             "window_lost_focus" => quote! { EventType::WindowLostFocus },
                             "submit" => quote! { EventType::Submit },
                             "char_input" => quote! { EventType::CharInput },
-                            _ => return quote! {}, // Unknown event type
+                            // Generated by initializer_ready.
+                            "ready" => return quote! {},
+                            _ => {
+                                // Unknown handler: a typo (`on_clik`) used to be silently ignored.
+                                const KNOWN_EVENTS: &[&str] = &[
+                                    "ready", "tick", "click", "mouse_down", "mouse_up", "mouse_move",
+                                    "mouse_wheel", "mouse_enter", "mouse_leave", "key_down", "key_up",
+                                    "key_pressed", "char_input", "submit", "window_resize",
+                                    "window_focus", "window_lost_focus",
+                                ];
+                                let signals: Vec<String> = self.properties.iter()
+                                    .filter(|(_, pk, _)| pk.is_signal())
+                                    .map(|(_, pk, _)| pk.to_string())
+                                    .collect();
+                                let candidates = KNOWN_EVENTS.iter().copied().chain(signals.iter().map(String::as_str));
+                                let hint = match closest_match(event_name, candidates) {
+                                    Some(c) => format!(" — did you mean `on_{}`?", c),
+                                    None => String::new(),
+                                };
+                                let msg = format!(
+                                    "unknown handler `on_{}` on node '{}'{}\n\
+                                     expected `on_<event>` ({}), `on_<signal>` for a `signal` declared on the node, \
+                                     or `on_<property>_changed`",
+                                    event_name, id, hint, KNOWN_EVENTS.join(", ")
+                                );
+                                return syn::Error::new(k.span(), msg).to_compile_error();
+                            }
                         };
                         
                         if let Value::Block(oblock) = v {
@@ -1869,7 +1908,92 @@ fn replace_slot_node_with_children(node: &mut RmlNode, slot_id: &str, children: 
 /// Pure utility functions (no `$.` or `engine`) don't need the parameter and should
 /// not be listed in `functions_name` for call-site injection.
 pub fn fn_needs_engine(func: &syn::ItemFn) -> bool {
+    if IMPURE_FNS.with(|s| s.borrow().contains(&func.sig.ident.to_string())) {
+        return true;
+    }
     let block = &func.block;
     let body_str = quote! { #block }.to_string();
     body_str.contains('$') || body_str.contains("engine")
+}
+
+thread_local! {
+    /// RML fns of the current `rml!` invocation that need `engine`, computed transitively
+    /// by `compute_impure_fns` (a fn calling an impure fn by its bare name is impure).
+    static IMPURE_FNS: RefCell<std::collections::HashSet<String>> = RefCell::new(Default::default());
+}
+
+/// Scan `fn name(...) ... { body }` definitions at any depth of the macro input and record,
+/// for the current invocation, which ones need `engine`: those whose body uses `$` or
+/// `engine`, plus — transitively — those calling one of them by its bare name.
+pub fn compute_impure_fns(input: &proc_macro2::TokenStream) {
+    use proc_macro2::{Delimiter, TokenTree};
+
+    fn scan(ts: &proc_macro2::TokenStream, out: &mut Vec<(String, proc_macro2::TokenStream)>) {
+        let tokens: Vec<TokenTree> = ts.clone().into_iter().collect();
+        for (i, t) in tokens.iter().enumerate() {
+            match t {
+                TokenTree::Ident(kw) if kw == "fn" => {
+                    if let Some(TokenTree::Ident(name)) = tokens.get(i + 1) {
+                        let body = tokens[i + 2..].iter().find_map(|t| match t {
+                            TokenTree::Group(g) if g.delimiter() == Delimiter::Brace => Some(g.stream()),
+                            _ => None,
+                        });
+                        if let Some(body) = body {
+                            out.push((name.to_string(), body));
+                        }
+                    }
+                }
+                TokenTree::Group(g) => scan(&g.stream(), out),
+                _ => {}
+            }
+        }
+    }
+    fn uses_engine(ts: &proc_macro2::TokenStream) -> bool {
+        ts.clone().into_iter().any(|t| match t {
+            TokenTree::Punct(p) => p.as_char() == '$',
+            TokenTree::Ident(i) => i == "engine",
+            TokenTree::Group(g) => uses_engine(&g.stream()),
+            TokenTree::Literal(_) => false,
+        })
+    }
+    fn calls(ts: &proc_macro2::TokenStream, out: &mut Vec<String>) {
+        let tokens: Vec<TokenTree> = ts.clone().into_iter().collect();
+        for (i, t) in tokens.iter().enumerate() {
+            match t {
+                TokenTree::Ident(id) => {
+                    let is_call = matches!(tokens.get(i + 1), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis);
+                    if is_call && !is_method_or_path_call(&tokens, i) {
+                        out.push(id.to_string());
+                    }
+                }
+                TokenTree::Group(g) => calls(&g.stream(), out),
+                _ => {}
+            }
+        }
+    }
+
+    let mut fns = Vec::new();
+    scan(input, &mut fns);
+    let mut impure: std::collections::HashSet<String> =
+        fns.iter().filter(|(_, body)| uses_engine(body)).map(|(n, _)| n.clone()).collect();
+    let callees: Vec<(String, Vec<String>)> = fns
+        .iter()
+        .map(|(n, body)| {
+            let mut c = Vec::new();
+            calls(body, &mut c);
+            (n.clone(), c)
+        })
+        .collect();
+    loop {
+        let before = impure.len();
+        for (name, called) in &callees {
+            if !impure.contains(name) && called.iter().any(|c| impure.contains(c)) {
+                impure.insert(name.clone());
+            }
+        }
+        if impure.len() == before {
+            break;
+        }
+    }
+    IMPURE_FNS.with(|s| *s.borrow_mut() = impure);
 }

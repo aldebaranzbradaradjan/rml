@@ -121,7 +121,7 @@ async fn main() {
 
                 on_click: {
                     // Emit a signal handled by the root node
-                    emit!(engine, root, clicked);
+                    emit(engine, "root", "clicked");
                 }
             }
         }

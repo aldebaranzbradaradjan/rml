@@ -576,6 +576,129 @@ async fn main() {
     }
 
     // -----------------------------------------------------------------------
+    // Scene – rounded_rect_translucent
+    // Translucent rounded rectangles must be blended once everywhere (no darker
+    // overlaps), and a radius larger than half the height is clamped.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: rr1
+                    number x: 30
+                    number y: 30
+                    number width: 340
+                    number height: 110
+                    number radius: 30
+                    color color: rgba(255, 255, 255, 128)
+                }
+                Rectangle {
+                    id: rr2
+                    number x: 30
+                    number y: 170
+                    number width: 340
+                    number height: 100
+                    number radius: 200
+                    color color: rgba(80, 160, 255, 255)
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "rounded_rect_translucent",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene – nested_clip
+    // A clipped node inside a clipped node: the content drawn after the inner
+    // clipped node must still be clipped by the outer one.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: outer
+                    number x: 50
+                    number y: 50
+                    number width: 300
+                    number height: 150
+                    bool clip: true
+                    color color: rgba(60, 60, 60, 255)
+                    Rectangle {
+                        id: inner
+                        number x: 20
+                        number y: 20
+                        number width: 100
+                        number height: 60
+                        bool clip: true
+                        color color: rgba(0, 120, 0, 255)
+                        Rectangle {
+                            id: inner_child
+                            number x: 50
+                            number y: 30
+                            number width: 400
+                            number height: 400
+                            color color: rgba(0, 220, 0, 255)
+                        }
+                    }
+                    Rectangle {
+                        id: after_inner
+                        number x: 200
+                        number y: 100
+                        number width: 400
+                        number height: 400
+                        color color: rgba(220, 60, 60, 255)
+                    }
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "nested_clip",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene – multiline_text
+    // `\n` starts a new line; a long text wraps to the node width.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Text {
+                    id: t1
+                    number x: 20
+                    number y: 20
+                    number width: 360
+                    text: "first line\nsecond line"
+                    font_size: 20
+                    color: WHITE
+                }
+                Text {
+                    id: t2
+                    number x: 20
+                    number y: 120
+                    number width: 200
+                    text: "a longer sentence that has to wrap on several lines"
+                    font_size: 20
+                    color: WHITE
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "multiline_text",
+            image: capture(&mut engine, "scene").await,
+            tolerance: TEXT_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
     // Compare or save snapshots
     // -----------------------------------------------------------------------
 

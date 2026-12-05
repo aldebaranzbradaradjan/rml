@@ -88,6 +88,11 @@ pub struct EventManager {
     
     // Nodes currently under mouse cursor
     pub hovered_nodes: Vec<NodeId>,
+
+    // Nodes that received a MouseDown, per button, until the button is released: they get
+    // the MouseUp even if the mouse left them, the mouse moves meanwhile (grab), and they
+    // are the only candidates for the Click.
+    pub pressed_nodes: Vec<(MouseButton, NodeId)>,
     
     // Focused node for keyboard events
     focused_node: Option<NodeId>,
@@ -104,6 +109,7 @@ impl EventManager {
             previous_mouse_position: (0.0, 0.0),
             mouse_buttons_pressed: HashSet::new(),
             hovered_nodes: Vec::new(),
+            pressed_nodes: Vec::new(),
             focused_node: None,
             window_size: (800.0, 600.0),
         }
@@ -128,6 +134,11 @@ impl EventManager {
     
     pub fn get_mouse_position(&self) -> (f32, f32) {
         self.mouse_position
+    }
+
+    pub fn set_mouse_position(&mut self, x: f32, y: f32) {
+        self.previous_mouse_position = self.mouse_position;
+        self.mouse_position = (x, y);
     }
     
     pub fn is_mouse_button_down(&self, button: MouseButton) -> bool {

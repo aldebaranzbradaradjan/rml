@@ -1,5 +1,5 @@
 use macroquad::color::Color;
-use crate::decompose_color_string;
+use crate::color::{color_to_hex, parse_color};
 
 pub struct Property {
     pub value: AbstractValue,
@@ -94,7 +94,7 @@ impl std::fmt::Display for AbstractValue {
             AbstractValue::Bool(b) => write!(f, "{}", b),
             AbstractValue::String(s) => write!(f, "{}", s),
             AbstractValue::Number(n) => write!(f, "{}", n),
-            AbstractValue::Color(c) => write!(f, "rgba({}, {}, {}, {})", c.r, c.g, c.b, c.a),
+            AbstractValue::Color(c) => write!(f, "{}", color_to_hex(*c)),
             AbstractValue::Array(arr) => write!(f, "{:?}", arr),
             AbstractValue::Null => write!(f, "null"),
         }
@@ -121,9 +121,8 @@ impl AbstractValue {
     pub fn to_color(&self) -> Option<Color> {
         match self {
             AbstractValue::Color(c) => Some(*c),
-            AbstractValue::String(s) => {
-                Some( decompose_color_string(s) )
-            }
+            // Color names, #hex, rgb(...) / rgba(...); None (→ caller's default) if invalid.
+            AbstractValue::String(s) => parse_color(s),
             _ => None,
         }
     }

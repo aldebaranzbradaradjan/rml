@@ -386,6 +386,8 @@ Rectangle {
     MouseArea {
         id: text_field_root_focus_area
         anchors: fill
+        // Right button: context menu (see on_click).
+        accepted_buttons: left | right
 
         // Tracks whether the user is currently dragging to select
         bool is_dragging: false
@@ -475,6 +477,8 @@ Rectangle {
         width: 18000
         height: 18000
         consume_mouse_wheel: true
+        // Any button outside the menu dismisses it.
+        accepted_buttons: all
         on_click: { $.text_field_root_ctx_menu.visible = false; }
     }
 

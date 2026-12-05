@@ -8,12 +8,15 @@
 use rml_core::prelude::*;
 use rml_macros::rml;
 
+fn helper(x: f32) -> f32 {
+    x * 2.0
+}
+
 // ---------------------------------------------------------------------------
 // Reactivity
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "bug: run_callbacks drains the queue once, a binding chain lags one level per frame (phase 2 #1)"]
 fn binding_chain_settles_in_one_run_callbacks() {
     let mut engine = rml!(
         Node {
@@ -28,6 +31,21 @@ fn binding_chain_settles_in_one_run_callbacks() {
     engine.run_callbacks(); // one "frame"
     assert_eq!(engine.get_number_property_of_node("root", "b", 0.0), 10.0, "b");
     assert_eq!(engine.get_number_property_of_node("root", "c", 0.0), 20.0, "c");
+}
+
+#[test]
+fn binding_loop_does_not_hang() {
+    // a and b depend on each other: run_callbacks must stop (and defer the rest).
+    let mut engine = rml!(
+        Node {
+            id: root
+            number a: { $.root.b + 1.0 }
+            number b: { $.root.a + 1.0 }
+        }
+    );
+    engine.run_callbacks();
+    engine.set_property_of_node("root", "a", AbstractValue::Number(0.0));
+    engine.run_callbacks();
 }
 
 #[test]
@@ -116,20 +134,75 @@ fn z_index_set_at_runtime_marks_ancestors() {
     assert!(engine.get_node_by_id("root").unwrap().has_overlay_descendant, "root");
 }
 
+// ---------------------------------------------------------------------------
+// Colors
+// ---------------------------------------------------------------------------
+
 #[test]
-#[ignore = "bug: decompose_color_string unwraps, `color: \"red\"` panics at read time (phase 2 #2)"]
-fn string_color_does_not_panic() {
+fn string_color_literal_is_converted() {
+    // `color: "red"` used to be stored as a String and panicked when read as a color.
     let engine = rml!(
-        Rectangle { id: r  color: "red" }
+        Node {
+            id: n
+            color: "red"
+            bg_color: "#1e1e1e"
+            color c3: "rgba(0, 0, 255, 0.5)"
+        }
     );
-    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        engine.get_color_property_of_node("r", "color", WHITE)
-    }));
-    assert!(res.is_ok(), "color: \"red\" panics");
+    assert_eq!(engine.get_color_property_of_node("n", "color", WHITE), Color::new(1.0, 0.0, 0.0, 1.0));
+    assert_eq!(engine.get_color_property_of_node("n", "bg_color", WHITE), Color::from_rgba(0x1e, 0x1e, 0x1e, 255));
+    assert_eq!(engine.get_color_property_of_node("n", "c3", WHITE), Color::new(0.0, 0.0, 1.0, 0.5));
 }
 
 #[test]
-#[ignore = "bug: add_property uses len() as id and reuses a live id after remove_property (phase 2 #9)"]
+fn string_value_read_as_color_does_not_panic() {
+    let mut engine = rml!(
+        Node { id: n  string s: "x" }
+    );
+    // Not a color: the default is returned.
+    assert_eq!(engine.get_color_property_of_node("n", "s", WHITE), WHITE);
+    engine.set_property_of_node("n", "s", AbstractValue::String("navy".into()));
+    assert_eq!(engine.get_color_property_of_node("n", "s", WHITE), Color::from_rgba(0, 0, 128, 255));
+}
+
+#[test]
+fn hex_colors_starting_with_digits() {
+    // `#1e1e1e` / `#2e3440` are lexed as float literals and `#0000ff` as an int literal
+    // whose digits were normalised: all three used to be rejected.
+    let engine = rml!(
+        Node {
+            id: n
+            color c1: #1e1e1e
+            color c2: #2e3440
+            color c3: #0000ff
+            color c4: #f00
+            color c5: #3c3c3f80
+        }
+    );
+    assert_eq!(engine.get_color_property_of_node("n", "c1", WHITE), Color::from_rgba(0x1e, 0x1e, 0x1e, 255));
+    assert_eq!(engine.get_color_property_of_node("n", "c2", WHITE), Color::from_rgba(0x2e, 0x34, 0x40, 255));
+    assert_eq!(engine.get_color_property_of_node("n", "c3", WHITE), Color::from_rgba(0, 0, 255, 255));
+    assert_eq!(engine.get_color_property_of_node("n", "c4", WHITE), Color::from_rgba(255, 0, 0, 255));
+    assert_eq!(engine.get_color_property_of_node("n", "c5", WHITE), Color::from_rgba(0x3c, 0x3c, 0x3f, 0x80));
+}
+
+#[test]
+fn rgba_integer_alpha_is_0_255() {
+    // `rgba(0, 0, 0, 90)` used to give alpha = 90.0 (rendered opaque).
+    let engine = rml!(
+        Node {
+            id: n
+            color c1: rgba(0, 0, 0, 90)
+            color c2: rgba(0, 0, 0, 255)
+            color c3: rgba(0, 0, 0, 0.5)
+        }
+    );
+    assert_eq!(engine.get_color_property_of_node("n", "c1", WHITE).a, 90.0 / 255.0);
+    assert_eq!(engine.get_color_property_of_node("n", "c2", WHITE).a, 1.0);
+    assert_eq!(engine.get_color_property_of_node("n", "c3", WHITE).a, 0.5);
+}
+
+#[test]
 fn property_ids_never_collide() {
     let mut engine = RmlEngine::new();
     let p0 = engine.add_property(Property::new(AbstractValue::Number(1.0)));
@@ -170,4 +243,271 @@ fn listview_static_pool_size_is_respected() {
         }
     );
     assert_eq!(engine.virtual_pool_size("lv"), 20);
+}
+
+// ---------------------------------------------------------------------------
+// `engine` injection in RML fns / handlers
+// ---------------------------------------------------------------------------
+
+#[test]
+fn plain_rust_call_in_rml_fn_gets_no_engine() {
+    // `helper(1.0);` used to become `helper(engine, 1.0)` (E0061).
+    let mut engine = rml!(
+        Node {
+            id: root
+            number v: 0
+            fn set_v() { helper(1.0); $.root.v = 3.0; }
+            on_ready: { $.root.set_v(); }
+        }
+    );
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "v", 0.0), 3.0);
+}
+
+#[test]
+fn method_or_path_named_like_an_rml_fn_gets_no_engine() {
+    // `list.clear()` used to become `list.clear(&mut engine)` because of `fn clear` (E0061).
+    let mut engine = rml!(
+        Node {
+            id: root
+            number v: 5
+            number n: 3
+            fn clear() { $.root.v = 100.0; }
+            fn count() -> usize { $.root.n as usize }
+            on_ready: {
+                let mut list: Vec<i32> = vec![1, 2];
+                list.clear();
+                let mut other: Vec<i32> = vec![1];
+                Vec::<i32>::clear(&mut other);
+                let mut total = 0;
+                for _ in 0..count() { total += 1; }
+                $.root.v = (list.len() + other.len() + total) as f32;
+            }
+        }
+    );
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "v", -1.0), 3.0);
+}
+
+#[test]
+fn impure_fn_in_binding_compiles() {
+    // `{ $.root.calc() }` with a fn using `$` used to fail with E0308: the initial
+    // evaluation passed the owned `engine` where `&mut RmlEngine` was expected.
+    let mut engine = rml!(
+        Node {
+            id: root
+            number base: 1
+            number w: { $.root.calc() }
+            fn calc() -> f32 { $.root.base * 2.0 }
+        }
+    );
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "w", -1.0), 2.0);
+}
+
+#[test]
+#[ignore = "bug: properties read inside a fn called by a binding are not dependencies (phase 4)"]
+fn binding_through_fn_is_reactive() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number base: 1
+            number w: { $.root.calc() }
+            fn calc() -> f32 { $.root.base * 2.0 }
+        }
+    );
+    engine.run_callbacks();
+    engine.set_property_of_node("root", "base", AbstractValue::Number(7.0));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "w", -1.0), 14.0);
+}
+
+#[test]
+fn rml_fn_calling_an_impure_fn_by_bare_name() {
+    // `twice` has no `$` but calls `count`, which needs `engine`: twice needs it too.
+    let mut engine = rml!(
+        Node {
+            id: root
+            number n: 3
+            number v: 0
+            fn count() -> f32 { $.root.n }
+            fn twice() -> f32 { count() * 2.0 }
+            on_ready: { $.root.v = $.root.twice(); }
+        }
+    );
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "v", -1.0), 6.0);
+}
+
+// ---------------------------------------------------------------------------
+// Mouse events (dispatched without a window: geometry is set by hand)
+// ---------------------------------------------------------------------------
+
+fn place(engine: &mut RmlEngine, id: &str, x: f32, y: f32, w: f32, h: f32) {
+    for (prop, v) in [("computed_x", x), ("computed_y", y), ("computed_width", w), ("computed_height", h)] {
+        engine.set_property_of_node(id, prop, AbstractValue::Number(v));
+    }
+}
+
+fn press(engine: &mut RmlEngine, button: MouseButton, x: f32, y: f32) {
+    engine.set_mouse_position(x, y);
+    engine.dispatch_events(&[SystemEvent::MouseDown { node_id: 0, button, x, y }]);
+    engine.run_callbacks();
+}
+
+fn release(engine: &mut RmlEngine, button: MouseButton, x: f32, y: f32) {
+    engine.set_mouse_position(x, y);
+    engine.dispatch_events(&[
+        SystemEvent::MouseUp { node_id: 0, button, x, y },
+        SystemEvent::Click { node_id: 0, button, x, y },
+    ]);
+    engine.run_callbacks();
+}
+
+fn move_to(engine: &mut RmlEngine, x: f32, y: f32) {
+    engine.set_mouse_position(x, y);
+    engine.dispatch_events(&[SystemEvent::MouseMove { node_id: 0, x, y, delta_x: 1.0, delta_y: 0.0 }]);
+    engine.run_callbacks();
+}
+
+fn two_areas() -> RmlEngine {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number a_clicks: 0
+            number b_clicks: 0
+            number a_ups: 0
+            number a_moves: 0
+            number a_wheel: 0
+            number b_wheel: 0
+            MouseArea {
+                id: a
+                on_click: { $.root.a_clicks += 1.0; }
+                on_mouse_up: { $.root.a_ups += 1.0; }
+                on_mouse_move: { $.root.a_moves += 1.0; }
+                on_mouse_wheel: { $.root.a_wheel += 1.0; }
+            }
+            MouseArea {
+                id: b
+                accepted_buttons: left | right
+                on_click: { $.root.b_clicks += 1.0; }
+                on_mouse_wheel: { $.root.b_wheel += 1.0; }
+            }
+        }
+    );
+    engine.run_callbacks();
+    place(&mut engine, "a", 10.0, 10.0, 100.0, 100.0);
+    place(&mut engine, "b", 200.0, 10.0, 100.0, 100.0);
+    engine
+}
+
+fn num(engine: &RmlEngine, prop: &str) -> f32 {
+    engine.get_number_property_of_node("root", prop, -1.0)
+}
+
+#[test]
+fn click_respects_accepted_buttons() {
+    // A right click used to activate any MouseArea (e.g. a Button).
+    let mut engine = two_areas();
+    press(&mut engine, MouseButton::Right, 50.0, 50.0);
+    release(&mut engine, MouseButton::Right, 50.0, 50.0);
+    assert_eq!(num(&engine, "a_clicks"), 0.0, "right click on a left-only area");
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    release(&mut engine, MouseButton::Left, 50.0, 50.0);
+    assert_eq!(num(&engine, "a_clicks"), 1.0, "left click");
+    press(&mut engine, MouseButton::Right, 250.0, 50.0);
+    release(&mut engine, MouseButton::Right, 250.0, 50.0);
+    assert_eq!(num(&engine, "b_clicks"), 1.0, "right click on `accepted_buttons: left | right`");
+}
+
+#[test]
+fn click_needs_press_and_release_on_the_same_node() {
+    // Pressing on a then releasing on b used to click b.
+    let mut engine = two_areas();
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    release(&mut engine, MouseButton::Left, 250.0, 50.0);
+    assert_eq!(num(&engine, "a_clicks"), 0.0);
+    assert_eq!(num(&engine, "b_clicks"), 0.0);
+}
+
+#[test]
+fn release_outside_reaches_the_pressed_node() {
+    let mut engine = two_areas();
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    move_to(&mut engine, 500.0, 500.0);
+    assert_eq!(num(&engine, "a_moves"), 1.0, "moves follow the pressed node (drag)");
+    release(&mut engine, MouseButton::Left, 500.0, 500.0);
+    assert_eq!(num(&engine, "a_ups"), 1.0, "release outside");
+    move_to(&mut engine, 600.0, 500.0);
+    assert_eq!(num(&engine, "a_moves"), 1.0, "no more moves once released");
+}
+
+#[test]
+fn wheel_goes_to_the_hovered_node_only() {
+    // The wheel used to be sent to every enabled MouseArea: all lists scrolled together.
+    let mut engine = two_areas();
+    engine.set_mouse_position(50.0, 50.0);
+    engine.dispatch_events(&[SystemEvent::MouseWheel { node_id: 0, delta_x: 0.0, delta_y: 1.0 }]);
+    engine.run_callbacks();
+    assert_eq!(num(&engine, "a_wheel"), 1.0);
+    assert_eq!(num(&engine, "b_wheel"), 0.0);
+}
+
+#[test]
+fn consume_flag_does_not_leak_to_the_next_event() {
+    // A node consuming one kind of event (here the mouse moves) must not stop the next
+    // event of the same frame at a node that has no `consume_*` flag for that event.
+    let mut engine = rml!(
+        Node {
+            id: root
+            number a_downs: 0
+            number b_downs: 0
+            MouseArea {
+                id: a
+                consume_mouse_move: true
+                on_mouse_down: { $.root.a_downs += 1.0; }
+            }
+            MouseArea {
+                id: b
+                on_mouse_down: { $.root.b_downs += 1.0; }
+            }
+        }
+    );
+    engine.run_callbacks();
+    place(&mut engine, "a", 10.0, 10.0, 100.0, 100.0);
+    place(&mut engine, "b", 10.0, 10.0, 100.0, 100.0);
+    engine.set_mouse_position(50.0, 50.0);
+    engine.dispatch_events(&[
+        SystemEvent::MouseMove { node_id: 0, x: 50.0, y: 50.0, delta_x: 1.0, delta_y: 0.0 },
+        SystemEvent::MouseDown { node_id: 0, button: MouseButton::Left, x: 50.0, y: 50.0 },
+    ]);
+    engine.run_callbacks();
+    assert_eq!(num(&engine, "a_downs"), 1.0);
+    assert_eq!(num(&engine, "b_downs"), 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Node removal
+// ---------------------------------------------------------------------------
+
+#[test]
+fn removed_nodes_free_their_properties() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            Node {
+                id: parent
+                Rectangle { id: child  width: 10 }
+            }
+            Rectangle { id: kept  width: 20 }
+        }
+    );
+    let child_width = engine.get_node_by_id("child").unwrap().get_property("width").unwrap();
+    let parent_x = engine.get_node_by_id("parent").unwrap().get_property("x").unwrap();
+    let nid = engine.get_node_id("parent").unwrap();
+    engine.remove_node(nid);
+    assert!(engine.get_node_by_id("child").is_none());
+    assert!(engine.get_property(child_width).is_none(), "child property leaked");
+    assert!(engine.get_property(parent_x).is_none(), "parent property leaked");
+    assert_eq!(engine.get_number_property_of_node("kept", "width", -1.0), 20.0);
 }
