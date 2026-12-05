@@ -118,6 +118,39 @@ fn childrens_index_binding_is_reactive() {
     assert_eq!(engine.get_number_property_of_node("root", "total", -1.0), 99.0);
 }
 
+#[test]
+fn assignment_replaces_the_binding() {
+    // As in QML, an assignment in RML code (`=`, `+=`...) removes the binding of the
+    // property it writes. The engine's setters keep it.
+    let mut engine = rml!(
+        Node {
+            id: root
+            number v: 1
+            number w: { $.root.v * 2.0 }
+            number h: { $.root.v * 3.0 }
+            number k: { $.root.v * 4.0 }
+            signal pin
+            on_pin: {
+                $.root.w = 50.0;
+                $.root.h += 1.0;
+                $.root.childrens[0].width = 7.0;
+            }
+            Node { id: c0  width: { $.root.v } }
+        }
+    );
+    engine.run_callbacks();
+    emit(&mut engine, "root", "pin");
+    engine.run_callbacks();
+    assert_eq!((num(&engine, "w"), num(&engine, "h")), (50.0, 4.0));
+    engine.set_property_of_node("root", "k", AbstractValue::Number(0.0));
+    engine.set_property_of_node("root", "v", AbstractValue::Number(10.0));
+    engine.run_callbacks();
+    assert_eq!(num(&engine, "w"), 50.0, "assigned");
+    assert_eq!(num(&engine, "h"), 4.0, "compound assignment");
+    assert_eq!(engine.get_number_property_of_node("c0", "width", -1.0), 7.0, "childrens[i]");
+    assert_eq!(num(&engine, "k"), 40.0, "set by the engine: still bound");
+}
+
 // ---------------------------------------------------------------------------
 // Engine
 // ---------------------------------------------------------------------------
@@ -267,6 +300,62 @@ fn listview_static_pool_size_is_respected() {
         }
     );
     assert_eq!(engine.virtual_pool_size("lv"), 20);
+}
+
+#[test]
+fn text_field_follows_typing_after_an_assignment() {
+    // CRUD fills its fields with `$.field.text = ...`. TextField copied what is typed into
+    // `text` with a binding, which such an assignment now removes: typing was lost.
+    let mut engine = rml!(
+        import "components"
+        Node {
+            id: root
+            signal fill
+            on_fill: { $.field.text = "John"; }
+            TextField { id: field }
+        }
+    );
+    let text = |engine: &RmlEngine, id: &str| engine.get_string_property_of_node(id, "text", "?".to_string());
+    engine.run_callbacks();
+    emit(&mut engine, "root", "fill");
+    engine.run_callbacks();
+    assert_eq!(text(&engine, "field_input"), "John");
+    // Typing: the component writes its input.
+    engine.set_property_of_node("field_input", "text", AbstractValue::String("Johnny".into()));
+    engine.run_callbacks();
+    assert_eq!(text(&engine, "field"), "Johnny");
+    emit(&mut engine, "root", "fill");
+    engine.run_callbacks();
+    assert_eq!(text(&engine, "field_input"), "John");
+}
+
+#[test]
+fn a_component_updating_itself_keeps_the_users_binding() {
+    // Assignments written in a component file keep bindings, as Qt Quick's C++ controls
+    // do: Flickable follows its scrollbar by assigning `content_y`, which the user bound.
+    let mut engine = rml!(
+        import "components"
+        Node {
+            id: root
+            number target: 10
+            Flickable {
+                id: flick
+                width: 100
+                height: 100
+                content_height: 1000
+                content_y: { $.root.target }
+            }
+        }
+    );
+    let content_y = |engine: &RmlEngine| engine.get_number_property_of_node("flick", "content_y", -1.0);
+    engine.run_callbacks();
+    assert_eq!(content_y(&engine), 10.0);
+    engine.set_property_of_node("flickable_vscroll", "value", AbstractValue::Number(30.0));
+    engine.run_callbacks();
+    assert_eq!(content_y(&engine), 30.0, "Flickable's handler assigned content_y");
+    engine.set_property_of_node("root", "target", AbstractValue::Number(70.0));
+    engine.run_callbacks();
+    assert_eq!(content_y(&engine), 70.0, "the user's binding is still there");
 }
 
 // ---------------------------------------------------------------------------

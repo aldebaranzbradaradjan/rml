@@ -215,10 +215,14 @@ The parts listed below barely works for some.
 
 * Basic color palette ✅
 
+* Bindings follow what they read at run time: a property, the children of a node, a node created later, including through the functions they call ✅
+
+* As in QML, an assignment in RML code (`$.box.width = 50;`, `+=`...) replaces the binding of the property. The engine's setters (`engine.set_property_of_node`) keep it, and so do the assignments written in a component file: a component updates its own state (a Slider's value, a TextField's text) without removing a binding its user put there ✅
+
 ## Planned Features / TODO (not order by interest)
 
 * Bind a property at runtime ✅ : `engine.bind_property_of_node("box", "width", |engine| ($.root.w * 2.0).into());`
-    in a handler replaces the property's previous binding (`unbind_property_of_node` removes it).
+    in a handler replaces the property's previous binding, or binds it again after an assignment removed it (`unbind_property_of_node` removes it).
     Still to do: a `$` syntax for it, like qml Qt.binding : `$.box.width = Rml.binding(...)`
 
 * Add more tests

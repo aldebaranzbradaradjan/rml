@@ -315,6 +315,23 @@ impl RmlEngine {
         }
     }
 
+    /// An assignment written in RML code (`$.node.prop = value`, `+=`...): as in QML, the
+    /// value replaces the property's binding, which is removed. The other setters
+    /// ([`Self::set_prop_nid`], [`Self::set_property_of_node`]...) keep the binding: the
+    /// engine, the models and the components update bound properties through them.
+    pub fn assign_property(&mut self, node: NodeId, name: &str, value: AbstractValue) -> bool {
+        self.unbind_property(node, name);
+        self.set_prop_nid(node, name, value)
+    }
+
+    /// [`Self::assign_property`] for the node with string id `node_name`.
+    pub fn assign_property_of_node(&mut self, node_name: &str, name: &str, value: AbstractValue) -> bool {
+        match self.arena.id_to_node_id.get(node_name).copied() {
+            Some(node) => self.assign_property(node, name, value),
+            None => false,
+        }
+    }
+
     /// Whether property `name` of `node` is bound.
     pub fn has_binding(&self, node: NodeId, name: &str) -> bool {
         self.arena
@@ -484,6 +501,26 @@ mod tests {
         assert!(!engine.has_binding(root, "v"));
         set(&mut engine, "root", "a", 3.0);
         assert_eq!(num(&engine, "root", "v"), 102.0);
+    }
+
+    #[test]
+    fn an_assignment_removes_the_binding_a_set_keeps_it() {
+        let mut engine = RmlEngine::new();
+        let root = node(&mut engine, "root", None);
+        engine.create_property(root, "a", AbstractValue::Number(1.0));
+        engine.bind_property(root, "v", |e| AbstractValue::Number(e.get_number_property_of_node("root", "a", 0.0)));
+        engine.bind_property(root, "w", |e| AbstractValue::Number(e.get_number_property_of_node("root", "a", 0.0)));
+        // A set (engine, models, components) keeps the binding: it writes again on the next change.
+        engine.set_property_of_node("root", "v", AbstractValue::Number(50.0));
+        assert_eq!(num(&engine, "root", "v"), 50.0);
+        set(&mut engine, "root", "a", 2.0);
+        assert_eq!(num(&engine, "root", "v"), 2.0);
+        // An assignment (`$.root.w = 50`) replaces it.
+        assert!(engine.assign_property_of_node("root", "w", AbstractValue::Number(50.0)));
+        assert!(!engine.has_binding(root, "w"));
+        set(&mut engine, "root", "a", 3.0);
+        assert_eq!(num(&engine, "root", "w"), 50.0);
+        assert_eq!(num(&engine, "root", "v"), 3.0);
     }
 
     #[test]

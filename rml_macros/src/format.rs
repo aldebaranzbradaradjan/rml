@@ -25,6 +25,65 @@ pub fn transform_dollar_tokens(
     transform_slice(&tokens, this_id, parent_id, properties_mapping, node_hierarchy)
 }
 
+/// Placed after the `$` of an assignment by [`mark_keep_binding`].
+const KEEP_BINDING: &str = "__rml_keep_binding";
+
+/// Mark the assignments of a component file (`$.node.prop = v`, `+=`, `-=`, `*=`, `/=`,
+/// `$.node.childrens[i].prop = v`, `$.repeater.model.role = v`): they keep the binding of
+/// the property they write. A component updates its own state the way Qt Quick's C++
+/// controls do: a Slider that moves doesn't remove the binding its user put on `value`.
+/// An assignment written by the user removes the binding, as in QML.
+pub fn mark_keep_binding(input: TokenStream) -> TokenStream {
+    let tokens: Vec<TokenTree> = input.into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::with_capacity(tokens.len());
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), mark_keep_binding(g.stream()));
+                group.set_span(g.span());
+                out.push(TokenTree::Group(group));
+            }
+            TokenTree::Punct(p) if p.as_char() == '$' && starts_assignment(&tokens, i + 1) => {
+                out.push(token.clone());
+                out.push(TokenTree::Ident(proc_macro2::Ident::new(KEEP_BINDING, p.span())));
+            }
+            _ => out.push(token.clone()),
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Whether the `.name` segments (and `[index]` groups) starting at `i` are followed by `=`
+/// or by a compound assignment (`+=`, `-=`, `*=`, `/=`).
+fn starts_assignment(t: &[TokenTree], mut i: usize) -> bool {
+    let mut segments = 0;
+    loop {
+        match (t.get(i), t.get(i + 1)) {
+            (Some(TokenTree::Punct(p)), Some(TokenTree::Ident(_))) if p.as_char() == '.' => {
+                segments += 1;
+                i += 2;
+            }
+            (Some(TokenTree::Group(g)), _) if g.delimiter() == Delimiter::Bracket && segments > 0 => i += 1,
+            _ => break,
+        }
+    }
+    let punct_at = |k: usize, chars: &[char]| {
+        matches!(t.get(k), Some(TokenTree::Punct(p)) if chars.contains(&p.as_char()))
+    };
+    match t.get(i) {
+        _ if segments < 2 => false,
+        Some(TokenTree::Punct(p)) if p.as_char() == '=' => !punct_at(i + 1, &['=', '>']),
+        Some(TokenTree::Punct(p)) if matches!(p.as_char(), '+' | '-' | '*' | '/') && p.spacing() == Spacing::Joint => {
+            punct_at(i + 1, &['='])
+        }
+        _ => false,
+    }
+}
+
+fn is_keep_marker(token: Option<&TokenTree>) -> bool {
+    matches!(token, Some(TokenTree::Ident(id)) if id == KEEP_BINDING)
+}
+
 fn transform_slice(
     tokens: &[TokenTree],
     this_id: &str,
@@ -36,7 +95,21 @@ fn transform_slice(
     let mut i = 0;
 
     while i < tokens.len() {
-        if let Some((ts, consumed)) = try_dollar(tokens, i, this_id, parent_id, pm, nh) {
+        // `$` + marker: an assignment of a component file, which keeps the binding.
+        if is_punct(&tokens[i], '$').is_some() && is_keep_marker(tokens.get(i + 1)) {
+            let unmarked: Vec<TokenTree> =
+                std::iter::once(tokens[i].clone()).chain(tokens[i + 2..].iter().cloned()).collect();
+            if let Some((ts, consumed)) = try_dollar(&unmarked, 0, this_id, parent_id, pm, nh, true) {
+                result.extend(ts);
+                i += consumed + 1;
+            } else {
+                // Resolved by a later pass (per node, per Repeater item): keep the marker.
+                result.extend(tokens[i..i + 2].iter().cloned());
+                i += 2;
+            }
+            continue;
+        }
+        if let Some((ts, consumed)) = try_dollar(tokens, i, this_id, parent_id, pm, nh, false) {
             result.extend(ts);
             i += consumed;
             continue;
@@ -60,6 +133,7 @@ fn transform_slice(
 }
 
 /// Returns `Some((replacement_ts, tokens_consumed))` when a `$.` pattern starts at `i`.
+/// `keep`: an assignment keeps the binding of the property it writes (component files).
 fn try_dollar(
     t: &[TokenTree],
     i: usize,
@@ -67,6 +141,7 @@ fn try_dollar(
     parent_id: &str,
     pm: &HashMap<String, AbstractValue>,
     nh: &[(String, Vec<String>)],
+    keep: bool,
 ) -> Option<(TokenStream, usize)> {
     is_punct(t.get(i)?, '$')?;
     let dollar_span = t[i].span();
@@ -112,7 +187,7 @@ fn try_dollar(
                 let key = format!("{}.{}", template_root, field);
                 let after7 = i + 7;
                 if let Some((setter_ts, consumed)) =
-                    try_assign(t, after7, template_root, &field, &key, pm, this_id, parent_id, nh)
+                    try_assign(t, after7, template_root, &field, &key, pm, this_id, parent_id, nh, keep)
                 {
                     return Some((setter_ts, 7 + consumed));
                 }
@@ -152,12 +227,12 @@ fn try_dollar(
 
     // --- $.node.childrens[idx].prop ---
     if prop == "childrens" {
-        return try_childrens(t, i, &node_id, this_id, parent_id, pm, nh, false);
+        return try_childrens(t, i, &node_id, this_id, parent_id, pm, nh, false, keep);
     }
 
     // --- $.node.flat_childrens[idx].prop ---
     if prop == "flat_childrens" {
-        return try_childrens(t, i, &node_id, this_id, parent_id, pm, nh, true);
+        return try_childrens(t, i, &node_id, this_id, parent_id, pm, nh, true, keep);
     }
 
     let key = format!("{}.{}", node_id, prop);
@@ -209,7 +284,7 @@ fn try_dollar(
 
     // --- write / compound-write ---
     if let Some((setter_ts, setter_consumed)) =
-        try_assign(t, after, &node_id, &prop, &key, pm, this_id, parent_id, nh)
+        try_assign(t, after, &node_id, &prop, &key, pm, this_id, parent_id, nh, keep)
     {
         return Some((setter_ts, 5 + setter_consumed));
     }
@@ -232,6 +307,7 @@ fn try_childrens(
     pm: &HashMap<String, AbstractValue>,
     nh: &[(String, Vec<String>)],
     flat: bool,
+    keep: bool,
 ) -> Option<(TokenStream, usize)> {
     // tokens: i=$ i+1=. i+2=node i+3=. i+4=childrens i+5=[idx] i+6=. i+7=prop
     let idx_group = match t.get(i + 5)? {
@@ -256,7 +332,7 @@ fn try_childrens(
 
     if let Some(ref av) = abs_val {
         if let Some((assign_ts, assign_consumed)) =
-            try_childrens_assign(t, after, node_id, &prop, av, &idx_ts, this_id, parent_id, pm, nh, flat)
+            try_childrens_assign(t, after, node_id, &prop, av, &idx_ts, this_id, parent_id, pm, nh, flat, keep)
         {
             return Some((assign_ts, 8 + assign_consumed));
         }
@@ -331,7 +407,9 @@ fn try_childrens_assign(
     pm: &HashMap<String, AbstractValue>,
     nh: &[(String, Vec<String>)],
     flat: bool,
+    keep: bool,
 ) -> Option<(TokenStream, usize)> {
+    let setter = setter_method(keep);
     let nth_fn: TokenStream = if flat {
         quote! { get_nth_flat_child_str_id }
     } else {
@@ -352,22 +430,22 @@ fn try_childrens_assign(
                 AbstractValue::Number(_) => quote! {{
                     let _rml_tmp = #val_ts;
                     let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Number(_rml_tmp));
+                    engine.#setter(&_rml_cid, #prop, AbstractValue::Number(_rml_tmp));
                 }},
                 AbstractValue::String(_) => quote! {{
                     let _rml_tmp = (#val_ts).to_string();
                     let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::String(_rml_tmp));
+                    engine.#setter(&_rml_cid, #prop, AbstractValue::String(_rml_tmp));
                 }},
                 AbstractValue::Bool(_) => quote! {{
                     let _rml_tmp = #val_ts;
                     let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Bool(_rml_tmp));
+                    engine.#setter(&_rml_cid, #prop, AbstractValue::Bool(_rml_tmp));
                 }},
                 AbstractValue::Color(_) => quote! {{
                     let _rml_tmp = #val_ts;
                     let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                    engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Color(_rml_tmp));
+                    engine.#setter(&_rml_cid, #prop, AbstractValue::Color(_rml_tmp));
                 }},
                 _ => quote! { compile_error!("Cannot set property: unsupported type") },
             };
@@ -385,13 +463,13 @@ fn try_childrens_assign(
                 let ts = match av {
                     AbstractValue::Number(_) => quote! {{
                         let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                        engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::Number(
+                        engine.#setter(&_rml_cid, #prop, AbstractValue::Number(
                             engine.get_number_property_of_node(&_rml_cid, #prop, 0.0) #op_ts (#val_ts)
                         ));
                     }},
                     AbstractValue::String(_) if op == '+' => quote! {{
                         let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
-                        engine.set_property_of_node(&_rml_cid, #prop, AbstractValue::String(
+                        engine.#setter(&_rml_cid, #prop, AbstractValue::String(
                             format!("{}{}", engine.get_string_property_of_node(&_rml_cid, #prop, "".to_string()), #val_ts)
                         ));
                     }},
@@ -420,6 +498,7 @@ fn try_assign(
     this_id: &str,
     parent_id: &str,
     nh: &[(String, Vec<String>)],
+    keep: bool,
 ) -> Option<(TokenStream, usize)> {
     let av = pm.get(key)?;
 
@@ -433,7 +512,7 @@ fn try_assign(
                 &val_toks.into_iter().collect::<Vec<_>>(),
                 this_id, parent_id, pm, nh,
             );
-            Some((make_setter(node_id, prop, av, val_ts), 1 + val_len + 1))
+            Some((make_setter(node_id, prop, av, val_ts, keep), 1 + val_len + 1))
         }
         TokenTree::Punct(p) if matches!(p.as_char(), '+' | '-' | '*' | '/') => {
             if matches!(t.get(after + 1), Some(TokenTree::Punct(p2)) if p2.as_char() == '=') {
@@ -443,7 +522,7 @@ fn try_assign(
                     &val_toks.into_iter().collect::<Vec<_>>(),
                     this_id, parent_id, pm, nh,
                 );
-                Some((make_compound_setter(node_id, prop, av, op, val_ts), 2 + val_len + 1))
+                Some((make_compound_setter(node_id, prop, av, op, val_ts, keep), 2 + val_len + 1))
             } else {
                 None
             }
@@ -480,23 +559,34 @@ fn make_getter(
     }
 }
 
-fn make_setter(node_id: &str, prop: &str, av: &AbstractValue, value: TokenStream) -> TokenStream {
+/// The engine method an assignment calls: `assign_property_of_node` removes the binding of
+/// the property (QML), `set_property_of_node` keeps it (assignments of component files).
+fn setter_method(keep: bool) -> TokenStream {
+    if keep {
+        quote! { set_property_of_node }
+    } else {
+        quote! { assign_property_of_node }
+    }
+}
+
+fn make_setter(node_id: &str, prop: &str, av: &AbstractValue, value: TokenStream, keep: bool) -> TokenStream {
+    let setter = setter_method(keep);
     match av {
         AbstractValue::Number(_) => quote! {{
             let _rml_tmp = #value;
-            engine.set_property_of_node(#node_id, #prop, AbstractValue::Number(_rml_tmp));
+            engine.#setter(#node_id, #prop, AbstractValue::Number(_rml_tmp));
         }},
         AbstractValue::String(_) => quote! {{
             let _rml_tmp = (#value).to_string();
-            engine.set_property_of_node(#node_id, #prop, AbstractValue::String(_rml_tmp));
+            engine.#setter(#node_id, #prop, AbstractValue::String(_rml_tmp));
         }},
         AbstractValue::Bool(_) => quote! {{
             let _rml_tmp = #value;
-            engine.set_property_of_node(#node_id, #prop, AbstractValue::Bool(_rml_tmp));
+            engine.#setter(#node_id, #prop, AbstractValue::Bool(_rml_tmp));
         }},
         AbstractValue::Color(_) => quote! {{
             let _rml_tmp = #value;
-            engine.set_property_of_node(#node_id, #prop, AbstractValue::Color(_rml_tmp));
+            engine.#setter(#node_id, #prop, AbstractValue::Color(_rml_tmp));
         }},
         _ => quote! { compile_error!(concat!("Cannot set property '", #node_id, ".", #prop, "': unsupported type")) },
     }
@@ -508,11 +598,13 @@ fn make_compound_setter(
     av: &AbstractValue,
     op: char,
     value: TokenStream,
+    keep: bool,
 ) -> TokenStream {
+    let setter = setter_method(keep);
     let op_ts: TokenStream = op.to_string().parse().unwrap();
     match av {
         AbstractValue::Number(_) => quote! {
-            engine.set_property_of_node(
+            engine.#setter(
                 #node_id, #prop,
                 AbstractValue::Number(
                     engine.get_number_property_of_node(#node_id, #prop, 0.0) #op_ts (#value)
@@ -520,7 +612,7 @@ fn make_compound_setter(
             );
         },
         AbstractValue::String(_) if op == '+' => quote! {
-            engine.set_property_of_node(
+            engine.#setter(
                 #node_id, #prop,
                 AbstractValue::String(format!("{}{}", engine.get_string_property_of_node(#node_id, #prop, "".to_string()), #value))
             );
@@ -758,5 +850,53 @@ fn first_arg_is_engine(tokens: &[TokenTree]) -> bool {
                 && matches!(iter.next(), Some(TokenTree::Ident(i)) if i == "engine")
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn marked(src: &str) -> String {
+        mark_keep_binding(src.parse().unwrap()).to_string()
+    }
+
+    #[test]
+    fn marks_the_assignments_only() {
+        for src in [
+            "$.a.b = 1;",
+            "$.a.b += 1;",
+            "$.a.b -= $.c.d;",
+            "$.a.childrens[0].b = 1;",
+            "$.r.model.f = 1;",
+            "{ if x { $.this.b *= 2.0 } }",
+        ] {
+            assert_eq!(marked(src).matches(KEEP_BINDING).count(), 1, "{src}");
+        }
+        for src in [
+            "$.a.b == 1",
+            "let x = $.a.b;",
+            "$.a.b.clone()",
+            "$.a.f(1)",
+            "$.palette_color(\"x\", c)",
+            "$.a.b <= 1",
+            "$.a.b - 1",
+            "$.a = 1",
+        ] {
+            assert!(!marked(src).contains(KEEP_BINDING), "{src}");
+        }
+    }
+
+    #[test]
+    fn an_assignment_removes_the_binding_unless_marked() {
+        let pm = HashMap::from([("a.b".to_string(), AbstractValue::Number(0.0))]);
+        let out = |src: &str| transform_dollar_tokens(src.parse().unwrap(), "", "", &pm, &[]).to_string();
+        assert!(out("$.a.b = 1.0;").contains("assign_property_of_node"));
+        assert!(out("$.a.b += 1.0;").contains("assign_property_of_node"));
+        let kept = out(&marked("$.a.b = 1.0; $.a.b += 1.0;"));
+        assert_eq!(kept.matches("set_property_of_node").count(), 2, "{kept}");
+        assert!(!kept.contains("assign_property_of_node") && !kept.contains(KEEP_BINDING), "{kept}");
+        // Not resolvable yet (`$.this` before the per-node pass): the marker stays for later.
+        assert!(out(&marked("$.this.b = 1.0;")).contains(KEEP_BINDING));
     }
 }

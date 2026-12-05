@@ -1449,6 +1449,9 @@ impl RmlNode {
 
         let raw_tokens: proc_macro::TokenStream = file_content.parse().unwrap();
         let raw_ts2: proc_macro2::TokenStream = raw_tokens.into();
+        // The component's own assignments keep bindings; those of its user (instance
+        // properties, slot children) were not read from this file and remove them.
+        let raw_ts2 = mark_keep_binding(raw_ts2);
         let transformed_ts = transform_dollar_tokens(raw_ts2, &n_id, parent_id, properties_mapping, node_hierarchy);
         let tokens: proc_macro::TokenStream = transformed_ts.into();
 
