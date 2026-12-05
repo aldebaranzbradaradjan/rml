@@ -4,7 +4,6 @@ use macroquad::prelude::*;
 
 use rml_core::prelude::*;
 use rml_macros::rml;
-use std::collections::HashMap;
 
 struct ComboModel {
     labels: Vec<String>,

@@ -4,7 +4,6 @@ use macroquad::prelude::*;
 
 use rml_core::prelude::*;
 use rml_macros::rml;
-use std::collections::HashMap;
 
 fn window_conf() -> Conf {
     Conf {

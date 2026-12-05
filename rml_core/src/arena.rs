@@ -4,15 +4,23 @@ use proc_macro2::TokenStream;
 use quote::{quote, ToTokens};
 
 use indexmap::IndexSet;
+use slotmap::SlotMap;
 
 use crate::{Property, PropertyId, AbstractValue};
+pub use crate::names::PropertyMap;
 
-pub type NodeId = usize;
+slotmap::new_key_type! {
+    /// Id of a node in the arena. It stays valid until the node is removed and is never
+    /// reused afterwards: a stale id resolves to nothing (`get_node` returns `None`).
+    pub struct NodeId;
+}
 
 #[derive(Debug)]
 pub struct ArenaTree {
-    pub nodes: Vec<ArenaNode>,
-    pub id_to_node_id: HashMap<ArenaNodeId, NodeId>,
+    nodes: SlotMap<NodeId, ArenaNode>,
+    pub id_to_node_id: HashMap<ArenaNodeId, NodeId, foldhash::fast::RandomState>,
+    root: Option<NodeId>,
+    next_seq: u64,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -30,8 +38,8 @@ pub enum ItemTypeEnum {
 }
 
 pub type ArenaNodeId = String;
+/// Kept for compatibility: names are passed as `&str` and interned (see `PropertyMap`).
 pub type PropertyName = String;
-pub type PropertyMap = HashMap<PropertyName, PropertyId>;
 
 #[derive(Debug)]
 pub struct ArenaNode {
@@ -42,6 +50,8 @@ pub struct ArenaNode {
     pub children: IndexSet<NodeId>,
     pub z_index_cache: f32,
     pub has_overlay_descendant: bool,
+    /// Creation order: among nodes at the same z, a later node is above an earlier one.
+    pub seq: u64,
 }
 
 impl ArenaNode {
@@ -54,18 +64,18 @@ impl ArenaNode {
             children: IndexSet::new(),
             z_index_cache: 0.0,
             has_overlay_descendant: false,
+            seq: 0,
         }
     }
 
-    /// Insert a new property into the node's property map, with the given `name` and
-    /// `initial_value`. If a property with the same name already exists, it will be
-    /// overwritten.
-    pub fn add_property(&mut self, name: PropertyName, id: PropertyId) {
+    /// Register property `id` under `name` in the node's property map. If a property with
+    /// the same name already exists, it is replaced.
+    pub fn add_property(&mut self, name: &str, id: PropertyId) {
         self.properties.insert(name, id);
     }
 
-    pub fn get_property(&self, name: &str) -> Option<usize> {
-        self.properties.get(name).copied()
+    pub fn get_property(&self, name: &str) -> Option<PropertyId> {
+        self.properties.get(name)
     }
 }
 
@@ -133,18 +143,22 @@ impl ArenaTree {
     /// Create a new, empty tree
     pub fn new() -> Self {
         Self {
-            nodes: Vec::new(),
-            id_to_node_id: HashMap::new(),
+            nodes: SlotMap::with_key(),
+            id_to_node_id: HashMap::default(),
+            root: None,
+            next_seq: 0,
         }
     }
 
-    /// Add a node to the tree and return its `NodeId`
+    /// Add a node to the tree and return its `NodeId` (`None` if the string id is taken).
+    /// The first node added is the root.
     pub fn add_node(&mut self, node_type: ItemTypeEnum, id: ArenaNodeId, properties: PropertyMap) -> Option<NodeId> {
         if self.id_to_node_id.contains_key(&id) {
             return None;
         }
-        let node_id = self.nodes.len();
-        self.nodes.push(ArenaNode {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        let node_id = self.nodes.insert(ArenaNode {
             id: id.clone(),
             node_type,
             properties,
@@ -152,9 +166,35 @@ impl ArenaTree {
             children: IndexSet::new(),
             z_index_cache: 0.0,
             has_overlay_descendant: false,
+            seq,
         });
         self.id_to_node_id.insert(id, node_id);
+        self.root.get_or_insert(node_id);
         Some(node_id)
+    }
+
+    /// Whether `node_id` refers to a node that is still in the tree.
+    pub fn contains(&self, node_id: NodeId) -> bool {
+        self.nodes.contains_key(node_id)
+    }
+
+    /// Number of nodes in the tree.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// All the nodes with their ids, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = (NodeId, &ArenaNode)> {
+        self.nodes.iter()
+    }
+
+    /// All the nodes, in no particular order.
+    pub fn nodes(&self) -> impl Iterator<Item = &ArenaNode> {
+        self.nodes.values()
     }
 
     /// Add a child to a parent node
@@ -193,8 +233,7 @@ impl ArenaTree {
     }
 
     pub fn get_root_node_id(&self) -> Option<NodeId> {
-        if self.nodes.is_empty() { return None }
-        Some(0)
+        self.root.filter(|&root| self.nodes.contains_key(root))
     }
 
     /// Get a node by id
@@ -253,55 +292,22 @@ impl ArenaTree {
         self.id_to_node_id.get(node_id_str).map(|node_id| self.get_children(*node_id))
     }
     
-    /// Remove a node by NodeId
+    /// Remove a node and its whole subtree. The ids of the removed nodes are never reused,
+    /// and the other nodes keep theirs.
     pub fn remove_node(&mut self, node_id: NodeId) {
-        let mut parent_node: Option<NodeId> = None;
-        let mut children: IndexSet<usize> = IndexSet::new();
-        let mut id = String::new();
-
-        if let Some(node) = self.nodes.get(node_id) {
-            id = node.id.clone();
-            parent_node = node.parent;
-            children = node.children.clone();
+        let Some(parent) = self.nodes.get(node_id).map(|node| node.parent) else {
+            return;
+        };
+        if let Some(parent) = parent.and_then(|pid| self.nodes.get_mut(pid)) {
+            parent.children.shift_remove(&node_id);
         }
-
-        // remove node from children of parent
-        if let Some(parent_id) = parent_node {
-            if let Some(parent) = self.nodes.get_mut(parent_id) {
-                parent.children.shift_remove(&node_id);
-            }
-        }
-        // Collect children by string ID so that NodeId shifts during recursion don't cause
-        // wrong nodes to be removed. Each child is looked up fresh before recursing.
-        let children_str_ids: Vec<String> = children
-            .iter()
-            .filter_map(|&child_id| self.nodes.get(child_id).map(|n| n.id.clone()))
-            .collect();
-        for child_str_id in children_str_ids {
-            if let Some(&current_child_id) = self.id_to_node_id.get(&child_str_id) {
-                self.remove_node(current_child_id);
-            }
-        }
-        // After recursive removals the node may have shifted; look it up again by string id
-        if let Some(&current_node_id) = self.id_to_node_id.get(&id) {
-            self.id_to_node_id.remove(&id);
-            self.nodes.remove(current_node_id);
-            // Update all NodeId references in id_to_node_id that shifted after the removal
-            for v in self.id_to_node_id.values_mut() {
-                if *v > current_node_id {
-                    *v -= 1;
+        let mut stack = vec![node_id];
+        while let Some(nid) = stack.pop() {
+            if let Some(node) = self.nodes.remove(nid) {
+                if self.id_to_node_id.get(&node.id) == Some(&nid) {
+                    self.id_to_node_id.remove(&node.id);
                 }
-            }
-            // Update parent/children references that may have shifted
-            for node in &mut self.nodes {
-                if let Some(ref mut p) = node.parent {
-                    if *p > current_node_id {
-                        *p -= 1;
-                    }
-                }
-                node.children = node.children.iter().map(|&c| {
-                    if c > current_node_id { c - 1 } else { c }
-                }).collect();
+                stack.extend(node.children.iter().copied());
             }
         }
     }

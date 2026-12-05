@@ -3,10 +3,12 @@ pub mod color;
 pub mod draw;
 pub mod events;
 pub mod model;
+pub mod names;
 pub mod properties;
 
 use arena::ArenaNodeId;
-pub use arena::{ArenaNode, ArenaTree, ItemTypeEnum, NodeId, PropertyMap, PropertyName};
+pub use arena::{ArenaNode, ArenaTree, ItemTypeEnum, NodeId, PropertyName};
+pub use names::{PropName, PropertyMap};
 pub use events::{EventManager, EventType, SystemEvent};
 pub use model::RmlTableModel;
 use model::{FixedCountModel, ModelView, StoredModel, VirtualView};
@@ -14,13 +16,18 @@ pub use properties::{AbstractValue, Property};
 pub use color::{color_to_hex, parse_color};
 
 use macroquad::color::Color;
+use slotmap::{SecondaryMap, SlotMap};
 use std::{collections::HashMap, sync::Arc};
 
 pub type CallbackId = usize;
 
 /// Max number of passes of `RmlEngine::run_callbacks` (binding loop guard).
 pub const MAX_CALLBACK_PASSES: usize = 100;
-pub type PropertyId = usize;
+slotmap::new_key_type! {
+    /// Id of a property. It stays valid until the property is removed and is never reused
+    /// afterwards: a stale id resolves to nothing.
+    pub struct PropertyId;
+}
 pub type BindingId = usize;
 //pub type Closure = Box<dyn Fn(&mut RmlEngine) + Send + Sync>;
 type Callback = Arc<dyn Fn(&mut RmlEngine) + Send + Sync>;
@@ -80,7 +87,7 @@ macro_rules! get_value {
         if let Some(prop_id) = $engine.get_property_id_of_node(stringify!($node), stringify!($prop))
         {
             if let Some(property) = $engine.get_property(prop_id) {
-                property.get().clone()
+                property.value.clone()
             } else {
                 AbstractValue::Null
             }
@@ -141,13 +148,12 @@ pub fn decompose_color_string(color_string: &str) -> Color {
 
 pub struct RmlEngine {
     arena: ArenaTree,
-    properties: HashMap<PropertyId, Property>,
+    properties: SlotMap<PropertyId, Property>,
 
     callbacks: HashMap<CallbackId, Callback>,
-    bindings: HashMap<PropertyId, Vec<CallbackId>>,
+    bindings: SecondaryMap<PropertyId, Vec<CallbackId>>,
     callbacks_to_eval: Vec<CallbackId>,
-    // Ids are never reused (a removed id may still be referenced by a binding or a handler).
-    next_property_id: PropertyId,
+    // Callback ids are never reused (a removed id may still be referenced by a handler).
     next_callback_id: CallbackId,
     binding_loop_reported: bool,
 
@@ -201,11 +207,10 @@ impl RmlEngine {
     pub fn new() -> Self {
         Self {
             arena: ArenaTree::new(),
-            properties: HashMap::new(),
+            properties: SlotMap::with_key(),
             callbacks: HashMap::new(),
-            bindings: HashMap::new(),
+            bindings: SecondaryMap::new(),
             callbacks_to_eval: Vec::new(),
-            next_property_id: 0,
             next_callback_id: 0,
             binding_loop_reported: false,
             tick_callbacks: Vec::new(),
@@ -353,7 +358,7 @@ impl RmlEngine {
         loop {
             let enabled = self
                 .get_property_by_name(current, "enabled")
-                .map(|p| p.get().to_bool().unwrap_or(true))
+                .map(|p| p.value.to_bool().unwrap_or(true))
                 .unwrap_or(true);
             if !enabled {
                 return false;
@@ -513,16 +518,17 @@ impl RmlEngine {
         }
     }
 
+    /// Remove a node and its subtree, with everything they own. Node ids are stable (the
+    /// other nodes keep theirs) and never reused, so the references to the removed nodes are
+    /// simply dropped: a stale id held elsewhere resolves to nothing.
     pub fn remove_node(&mut self, node_id: NodeId) {
-        // Collect all NodeIds in the subtree before removal so we can fix EventManager refs.
-        let mut to_remove = Vec::new();
-        self.collect_subtree_node_ids(node_id, &mut to_remove);
-        to_remove.sort_unstable();
+        let mut removed = Vec::new();
+        self.collect_subtree_node_ids(node_id, &mut removed);
 
         // What the removed nodes own, collected before the arena forgets them.
         let mut owned_props: Vec<PropertyId> = Vec::new();
         let mut owned_str_ids: Vec<String> = Vec::new();
-        for &nid in &to_remove {
+        for &nid in &removed {
             if let Some(node) = self.arena.get_node(nid) {
                 owned_props.extend(node.properties.values().copied());
                 owned_str_ids.push(node.id.clone());
@@ -532,66 +538,28 @@ impl RmlEngine {
         self.arena.remove_node(node_id);
 
         // Free their properties, the bindings watching them, and their render targets.
-        // (Property ids are never reused, so a stale id simply resolves to nothing.)
         // The callbacks themselves stay: a callback isn't owned by a node yet.
         for pid in owned_props {
-            self.properties.remove(&pid);
-            self.bindings.remove(&pid);
+            self.properties.remove(pid);
+            self.bindings.remove(pid);
         }
         for sid in &owned_str_ids {
             self.clip_render_targets.remove(sid);
         }
 
-        // Remove handlers for deleted nodes; shift remaining handlers' NodeIds.
-        self.event_manager
-            .handlers
-            .retain(|h| to_remove.binary_search(&h.node_id).is_err());
-        for handler in &mut self.event_manager.handlers {
-            let shift = to_remove.partition_point(|&r| r < handler.node_id);
-            handler.node_id -= shift;
+        // Drop the references to the removed nodes.
+        let arena = &self.arena;
+        let events = &mut self.event_manager;
+        events.handlers.retain(|h| arena.contains(h.node_id));
+        if events.get_focused_node().is_some_and(|f| !arena.contains(f)) {
+            events.set_focused_node(None);
         }
-
-        // Fix focused_node.
-        if let Some(focused) = self.event_manager.get_focused_node() {
-            if to_remove.binary_search(&focused).is_ok() {
-                self.event_manager.set_focused_node(None);
-            } else {
-                let shift = to_remove.partition_point(|&r| r < focused);
-                self.event_manager.set_focused_node(Some(focused - shift));
-            }
-        }
-
-        // Fix hovered_nodes.
-        self.event_manager
-            .hovered_nodes
-            .retain(|&h| to_remove.binary_search(&h).is_err());
-        for node in &mut self.event_manager.hovered_nodes {
-            let shift = to_remove.partition_point(|&r| r < *node);
-            *node -= shift;
-        }
-
-        // Fix pressed_nodes.
-        self.event_manager
-            .pressed_nodes
-            .retain(|(_, n)| to_remove.binary_search(n).is_err());
-        for (_, node) in &mut self.event_manager.pressed_nodes {
-            *node -= to_remove.partition_point(|&r| r < *node);
-        }
-
-        // Fix Timers: drop the removed ones, shift the others.
-        self.tick_callbacks
-            .retain(|(nid, _)| to_remove.binary_search(nid).is_err());
-        for (nid, _) in &mut self.tick_callbacks {
-            *nid -= to_remove.partition_point(|&r| r < *nid);
-        }
-        self.timer_last_fired = std::mem::take(&mut self.timer_last_fired)
-            .into_iter()
-            .filter(|(nid, _)| to_remove.binary_search(nid).is_err())
-            .map(|(nid, t)| (nid - to_remove.partition_point(|&r| r < nid), t))
-            .collect();
-
-        // The hovered cache holds shifted NodeIds: rebuild it on the next process_events.
-        self.hovered_cache.clear();
+        events.hovered_nodes.retain(|&n| arena.contains(n));
+        events.pressed_nodes.retain(|&(_, n)| arena.contains(n));
+        self.tick_callbacks.retain(|&(n, _)| arena.contains(n));
+        self.timer_last_fired.retain(|&n, _| arena.contains(n));
+        self.hovered_cache.retain(|&n| arena.contains(n));
+        // The layout changed: hit-test again on the next dispatch.
         self.hovered_cache_pos = (u32::MAX, u32::MAX);
     }
 
@@ -1376,12 +1344,13 @@ impl RmlEngine {
     pub fn add_property_to_node(
         &mut self,
         node_id: NodeId,
-        name: PropertyName,
+        name: impl AsRef<str>,
         property_id: PropertyId,
     ) {
+        let name = name.as_ref();
         // Keep z_index_cache and has_overlay_descendant in sync when z_index is set at init time.
         if name == "z_index" {
-            if let Some(z) = self.properties.get(&property_id).map(|p| p.get().to_number().unwrap_or(0.0)) {
+            if let Some(z) = self.properties.get(property_id).map(|p| p.value.to_number().unwrap_or(0.0)) {
                 self.sync_z_index(node_id, z);
             }
         }
@@ -1390,7 +1359,7 @@ impl RmlEngine {
         }
     }
 
-    pub fn create_property(&mut self, node_id: NodeId, name: String, value: AbstractValue) {
+    pub fn create_property(&mut self, node_id: NodeId, name: impl AsRef<str>, value: AbstractValue) {
         let prop = self.add_property(Property::new(value));
         self.add_property_to_node(node_id, name, prop);
     }
@@ -1462,31 +1431,35 @@ impl RmlEngine {
         self.get_prop_nid(nid, prop, default, |v| v.to_color())
     }
 
+    /// Set a property of a node. Returns `false` (and notifies nothing) when the node or the
+    /// property doesn't exist, or when the value doesn't change.
     pub fn set_prop_nid(&mut self, nid: NodeId, prop: &str, value: AbstractValue) -> bool {
-        if let Some(node) = self.arena.get_node_mut(nid) {
-            if let Some(property_id) = node.get_property(prop) {
-                if let Some(property) = self.get_property_mut(property_id) {
-                    if property.get() == value { return false; }
-                    property.set(value.clone());
-                    if let Some(callback_ids) = self.bindings.get(&property_id) {
-                        for &cb_id in callback_ids { self.callbacks_to_eval.push(cb_id); }
-                    }
-                    if prop == "z_index" {
-                        self.sync_z_index(nid, value.to_number().unwrap_or(0.0));
-                    }
-                    // Visibility/position/enabled changes → event system spatial index must be rebuilt.
-                    match prop {
-                        "computed_x" | "computed_y" | "computed_width" | "computed_height"
-                        | "enabled" | "visible" => {
-                            self.hovered_cache_pos = (u32::MAX, u32::MAX);
-                        }
-                        _ => {}
-                    }
-                    return true;
-                }
-            }
+        let Some(property_id) = self.arena.get_node(nid).and_then(|node| node.get_property(prop)) else {
+            return false;
+        };
+        let Some(property) = self.properties.get_mut(property_id) else {
+            return false;
+        };
+        if property.value == value {
+            return false;
         }
-        false
+        let z_index = (prop == "z_index").then(|| value.to_number().unwrap_or(0.0));
+        property.value = value;
+        if let Some(callback_ids) = self.bindings.get(property_id) {
+            self.callbacks_to_eval.extend_from_slice(callback_ids);
+        }
+        // Keep z_index_cache and has_overlay_descendant in sync.
+        if let Some(z) = z_index {
+            self.sync_z_index(nid, z);
+        }
+        // Geometry, visibility and enabled state change what is under the mouse.
+        if matches!(
+            prop,
+            "computed_x" | "computed_y" | "computed_width" | "computed_height" | "enabled" | "visible"
+        ) {
+            self.hovered_cache_pos = (u32::MAX, u32::MAX);
+        }
+        true
     }
 
     pub fn get_number_property_of_node(
@@ -1547,66 +1520,35 @@ impl RmlEngine {
         self.get_string_property_of_node("palette", name, fallback)
     }
 
+    /// Set a property of the node with string id `node_name` (see [`Self::set_prop_nid`]).
     pub fn set_property_of_node(
         &mut self,
         node_name: &str,
         property_name: &str,
         value: AbstractValue,
     ) -> bool {
-        let node_id_opt = self.arena.id_to_node_id.get(node_name).copied();
-        if let Some(node_id) = node_id_opt {
-            if let Some(node) = self.arena.get_node_mut(node_id) {
-                if let Some(property_id) = node.get_property(property_name) {
-                    if let Some(property) = self.get_property_mut(property_id) {
-                        if property.get() == value {
-                            return false;
-                        }
-                        property.set(value.clone());
-
-                        if let Some(callback_ids) = self.bindings.get(&property_id) {
-                            for &cb_id in callback_ids {
-                                self.callbacks_to_eval.push(cb_id);
-                            }
-                        }
-
-                        // Keep z_index_cache and has_overlay_descendant in sync.
-                        if property_name == "z_index" {
-                            self.sync_z_index(node_id, value.to_number().unwrap_or(0.0));
-                        }
-
-                        match property_name {
-                            "computed_x" | "computed_y" | "computed_width" | "computed_height"
-                            | "enabled" | "visible" => {
-                                self.hovered_cache_pos = (u32::MAX, u32::MAX);
-                            }
-                            _ => {}
-                        }
-
-                        return true;
-                    }
-                }
-            }
+        match self.arena.id_to_node_id.get(node_name) {
+            Some(&nid) => self.set_prop_nid(nid, property_name, value),
+            None => false,
         }
-        false
     }
 
     pub fn add_property(&mut self, property: Property) -> PropertyId {
-        let id = self.next_property_id;
-        self.next_property_id += 1;
-        self.properties.insert(id, property);
-        id
+        self.properties.insert(property)
     }
 
     pub fn get_property(&self, id: PropertyId) -> Option<&Property> {
-        self.properties.get(&id)
+        self.properties.get(id)
     }
 
     pub fn get_property_mut(&mut self, id: PropertyId) -> Option<&mut Property> {
-        self.properties.get_mut(&id)
+        self.properties.get_mut(id)
     }
 
+    /// Remove a property and the bindings watching it.
     pub fn remove_property(&mut self, id: PropertyId) {
-        self.properties.remove(&id);
+        self.properties.remove(id);
+        self.bindings.remove(id);
     }
 
     pub fn get_property_by_name(&self, node_id: NodeId, name: &str) -> Option<&Property> {
@@ -1642,7 +1584,10 @@ impl RmlEngine {
     }
 
     pub fn bind_property_to_callback(&mut self, prop_id: PropertyId, callback_id: CallbackId) {
-        self.bindings.entry(prop_id).or_default().push(callback_id);
+        // `entry` is `None` for a removed property: nothing to watch.
+        if let Some(entry) = self.bindings.entry(prop_id) {
+            entry.or_default().push(callback_id);
+        }
     }
 
     pub fn bind_node_property_to_callback(
@@ -1740,8 +1685,7 @@ impl RmlEngine {
         // Unfocus all other TextInputs so at most one is focused at a time
         let others: Vec<String> = self
             .arena
-            .nodes
-            .iter()
+            .nodes()
             .filter(|n| n.node_type == ItemTypeEnum::TextInput && n.id != node_id_str)
             .map(|n| n.id.clone())
             .collect();
@@ -1791,7 +1735,7 @@ impl RmlEngine {
                 self.handle_system_event(&SystemEvent::MouseEnter { node_id: node });
             }
             if let Some(consume) = self.get_property_by_name(node, "consume_mouse_enter") {
-                self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
+                self.current_event_consumed = consume.value.to_bool().unwrap_or(false);
                 if self.current_event_consumed {
                     break;
                 }
@@ -1848,15 +1792,13 @@ impl RmlEngine {
                     // is preserved. set_focused_node() will unfocus it if a new field is focused.
                     let any_dragging = self
                         .arena
-                        .nodes
-                        .iter()
+                        .nodes()
                         .filter(|n| n.node_type == ItemTypeEnum::MouseArea)
                         .any(|n| self.get_bool_property_of_node(&n.id, "is_dragging", false));
 
                     let all_text_input_ids: Vec<String> = self
                         .arena
-                        .nodes
-                        .iter()
+                        .nodes()
                         .filter(|n| n.node_type == ItemTypeEnum::TextInput)
                         .map(|n| n.id.clone())
                         .collect();
@@ -1906,8 +1848,7 @@ impl RmlEngine {
                     // the drag-preserve-focus logic above doesn't persist indefinitely.
                     let mouse_area_ids: Vec<String> = self
                         .arena
-                        .nodes
-                        .iter()
+                        .nodes()
                         .filter(|n| n.node_type == ItemTypeEnum::MouseArea)
                         .map(|n| n.id.clone())
                         .collect();
@@ -2051,7 +1992,7 @@ impl RmlEngine {
                 self.handle_system_event(&SystemEvent::MouseLeave { node_id });
             }
             if let Some(consume) = self.get_property_by_name(node_id, "consume_mouse_leave") {
-                self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
+                self.current_event_consumed = consume.value.to_bool().unwrap_or(false);
                 if self.current_event_consumed {
                     break;
                 }
@@ -2148,7 +2089,7 @@ impl RmlEngine {
             tick_idx += 1;
             let running = self
                 .get_property_by_name(node_id, "running")
-                .map(|p| p.get().to_bool().unwrap_or(true))
+                .map(|p| p.value.to_bool().unwrap_or(true))
                 .unwrap_or(true);
             if !running {
                 continue;
@@ -2156,7 +2097,7 @@ impl RmlEngine {
 
             let interval = self
                 .get_property_by_name(node_id, "interval")
-                .map(|p| p.get().to_number().unwrap_or(0.0))
+                .map(|p| p.value.to_number().unwrap_or(0.0))
                 .unwrap_or(0.0);
 
             let should_fire = if interval <= 0.0 {
@@ -2205,7 +2146,7 @@ impl RmlEngine {
     fn consumes(&mut self, node: NodeId, flag: &str) -> bool {
         match self.get_property_by_name(node, flag) {
             Some(consume) => {
-                self.current_event_consumed = consume.get().to_bool().unwrap_or(false);
+                self.current_event_consumed = consume.value.to_bool().unwrap_or(false);
                 self.current_event_consumed
             }
             None => false,
@@ -2280,23 +2221,19 @@ impl RmlEngine {
     }
 
     fn get_mouse_area_nodes_at_position(&self, x: f32, y: f32) -> Vec<NodeId> {
-        let mut nodes: Vec<(usize, i64, NodeId)> = Vec::new();
+        let mut nodes: Vec<(u64, i64, NodeId)> = Vec::new();
 
-        for (arena_idx, node) in self.arena.nodes.iter().enumerate() {
-            if node.node_type == ItemTypeEnum::MouseArea
-                || node.node_type == ItemTypeEnum::TextInput
+        for (node_id, node) in self.arena.iter() {
+            if (node.node_type == ItemTypeEnum::MouseArea
+                || node.node_type == ItemTypeEnum::TextInput)
+                && self.is_point_inside_node(node_id, x, y)
             {
-                if let Some(&node_id) = self.arena.id_to_node_id.get(&node.id) {
-                    if self.is_point_inside_node(node_id, x, y) {
-                        let z = self.effective_z_index(node_id);
-                        nodes.push((arena_idx, z, node_id));
-                    }
-                }
+                nodes.push((node.seq, self.effective_z_index(node_id), node_id));
             }
         }
 
         // Primary: highest effective z_index first (overlay nodes above regular nodes).
-        // Secondary: highest arena index first (last-created wins within same z level).
+        // Secondary: most recently created first (last-created wins within same z level).
         nodes.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
         nodes.into_iter().map(|(_, _, nid)| nid).collect()
     }

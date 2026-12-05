@@ -210,6 +210,8 @@ fn property_ids_never_collide() {
     engine.remove_property(p0);
     let p2 = engine.add_property(Property::new(AbstractValue::Number(3.0)));
     assert_ne!(p2, p1, "new property reuses the id of a live one");
+    assert_ne!(p2, p0, "new property gets the id of a removed one");
+    assert!(engine.get_property(p0).is_none(), "a stale id resolves to nothing");
 }
 
 // ---------------------------------------------------------------------------
@@ -351,22 +353,22 @@ fn place(engine: &mut RmlEngine, id: &str, x: f32, y: f32, w: f32, h: f32) {
 
 fn press(engine: &mut RmlEngine, button: MouseButton, x: f32, y: f32) {
     engine.set_mouse_position(x, y);
-    engine.dispatch_events(&[SystemEvent::MouseDown { node_id: 0, button, x, y }]);
+    engine.dispatch_events(&[SystemEvent::MouseDown { node_id: NodeId::default(), button, x, y }]);
     engine.run_callbacks();
 }
 
 fn release(engine: &mut RmlEngine, button: MouseButton, x: f32, y: f32) {
     engine.set_mouse_position(x, y);
     engine.dispatch_events(&[
-        SystemEvent::MouseUp { node_id: 0, button, x, y },
-        SystemEvent::Click { node_id: 0, button, x, y },
+        SystemEvent::MouseUp { node_id: NodeId::default(), button, x, y },
+        SystemEvent::Click { node_id: NodeId::default(), button, x, y },
     ]);
     engine.run_callbacks();
 }
 
 fn move_to(engine: &mut RmlEngine, x: f32, y: f32) {
     engine.set_mouse_position(x, y);
-    engine.dispatch_events(&[SystemEvent::MouseMove { node_id: 0, x, y, delta_x: 1.0, delta_y: 0.0 }]);
+    engine.dispatch_events(&[SystemEvent::MouseMove { node_id: NodeId::default(), x, y, delta_x: 1.0, delta_y: 0.0 }]);
     engine.run_callbacks();
 }
 
@@ -447,7 +449,7 @@ fn wheel_goes_to_the_hovered_node_only() {
     // The wheel used to be sent to every enabled MouseArea: all lists scrolled together.
     let mut engine = two_areas();
     engine.set_mouse_position(50.0, 50.0);
-    engine.dispatch_events(&[SystemEvent::MouseWheel { node_id: 0, delta_x: 0.0, delta_y: 1.0 }]);
+    engine.dispatch_events(&[SystemEvent::MouseWheel { node_id: NodeId::default(), delta_x: 0.0, delta_y: 1.0 }]);
     engine.run_callbacks();
     assert_eq!(num(&engine, "a_wheel"), 1.0);
     assert_eq!(num(&engine, "b_wheel"), 0.0);
@@ -478,8 +480,8 @@ fn consume_flag_does_not_leak_to_the_next_event() {
     place(&mut engine, "b", 10.0, 10.0, 100.0, 100.0);
     engine.set_mouse_position(50.0, 50.0);
     engine.dispatch_events(&[
-        SystemEvent::MouseMove { node_id: 0, x: 50.0, y: 50.0, delta_x: 1.0, delta_y: 0.0 },
-        SystemEvent::MouseDown { node_id: 0, button: MouseButton::Left, x: 50.0, y: 50.0 },
+        SystemEvent::MouseMove { node_id: NodeId::default(), x: 50.0, y: 50.0, delta_x: 1.0, delta_y: 0.0 },
+        SystemEvent::MouseDown { node_id: NodeId::default(), button: MouseButton::Left, x: 50.0, y: 50.0 },
     ]);
     engine.run_callbacks();
     assert_eq!(num(&engine, "a_downs"), 1.0);
@@ -510,4 +512,68 @@ fn removed_nodes_free_their_properties() {
     assert!(engine.get_property(child_width).is_none(), "child property leaked");
     assert!(engine.get_property(parent_x).is_none(), "parent property leaked");
     assert_eq!(engine.get_number_property_of_node("kept", "width", -1.0), 20.0);
+}
+
+#[test]
+fn node_ids_are_stable_and_never_reused() {
+    // Removing a node used to shift the ids of every node created after it.
+    let mut engine = rml!(
+        Node {
+            id: root
+            Rectangle { id: a  width: 1 }
+            Rectangle { id: b  width: 2 }
+            Rectangle { id: c  width: 3 }
+        }
+    );
+    let a = engine.get_node_id("a").unwrap();
+    let c = engine.get_node_id("c").unwrap();
+    engine.remove_node(a);
+    assert_eq!(engine.get_node(c).map(|n| n.id.as_str()), Some("c"), "c kept its id");
+    assert!(engine.get_node(a).is_none(), "a stale id resolves to nothing");
+    let d = engine
+        .add_node("d".to_string(), ItemTypeEnum::Rectangle, Default::default())
+        .unwrap();
+    assert_ne!(d, a, "the id of a removed node is not given to a new node");
+    assert!(engine.get_node(a).is_none());
+}
+
+#[test]
+fn handler_removing_a_hovered_node_mid_dispatch() {
+    // The list of hovered nodes is computed before the handlers run. When a handler
+    // removed a node, the shifted ids made the next deliveries hit the wrong nodes
+    // (here `killer` ran twice).
+    let mut engine = rml!(
+        Node {
+            id: root
+            number b: 0
+            number v: 0
+            number k: 0
+            MouseArea {
+                id: bystander
+                on_mouse_down: { $.root.b += 1.0; }
+            }
+            MouseArea {
+                id: victim
+                on_mouse_down: { $.root.v += 1.0; }
+            }
+            MouseArea {
+                id: killer
+                on_mouse_down: {
+                    $.root.k += 1.0;
+                    if let Some(n) = engine.get_node_id("victim") {
+                        engine.remove_node(n);
+                    }
+                }
+            }
+        }
+    );
+    engine.run_callbacks();
+    for id in ["bystander", "victim", "killer"] {
+        place(&mut engine, id, 10.0, 10.0, 100.0, 100.0);
+    }
+    // The last created node is on top: killer, then victim, then bystander.
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    assert_eq!(num(&engine, "k"), 1.0, "killer once");
+    assert_eq!(num(&engine, "v"), 0.0, "victim removed before its turn");
+    assert_eq!(num(&engine, "b"), 1.0, "bystander still reached");
 }

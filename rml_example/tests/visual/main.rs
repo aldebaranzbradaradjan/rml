@@ -28,10 +28,11 @@ const BG: Color = Color::new(0.12, 0.12, 0.12, 1.0); // dark background for cont
 
 /// Default tolerance for pure-geometry tests (must be pixel-perfect).
 const GEO_TOLERANCE: f64 = 0.0001;
-/// Relaxed tolerance for tests containing Text nodes: macroquad's font atlas
-/// uses HashMap internally (random seed per run) which shifts glyph positions
-/// slightly, causing small antialiasing differences between process invocations.
-const TEXT_TOLERANCE: f64 = 0.08;
+/// Tolerance for tests containing Text nodes: a small margin for glyph antialiasing.
+/// It used to be 8 %, which hid the fact that goldens were compared upside down (see
+/// `flip_vertically`); identical renders now give 0 %, and moving a single line break
+/// already gives about 0.2 %.
+const TEXT_TOLERANCE: f64 = 0.001;
 
 fn conf() -> Conf {
     Conf {
@@ -70,16 +71,29 @@ fn pixel_diff(a: &Image, b: &Image) -> f64 {
     sum as f64 / (a.bytes.len() as f64 * 255.0)
 }
 
-/// Save an amplified difference image to help diagnose failures.
+/// `Image::export_png` flips the rows (render-target data is stored bottom-up) and
+/// `Image::from_file_with_format` doesn't flip them back: a golden read from disk must be
+/// flipped to have the orientation of a capture.
+fn flip_vertically(img: Image) -> Image {
+    let row = img.width as usize * 4;
+    let bytes = img.bytes.chunks_exact(row).rev().flatten().copied().collect();
+    Image { bytes, width: img.width, height: img.height }
+}
+
+/// Save an amplified difference image (opaque, black where identical) to help diagnose
+/// failures.
 fn save_diff_image(a: &Image, b: &Image, path: &Path) {
     if a.width != b.width || a.height != b.height {
         return;
     }
     let bytes: Vec<u8> = a
         .bytes
-        .iter()
-        .zip(b.bytes.iter())
-        .map(|(&p, &q)| (p as i32 - q as i32).unsigned_abs().saturating_mul(8) as u8)
+        .chunks_exact(4)
+        .zip(b.bytes.chunks_exact(4))
+        .flat_map(|(p, q)| {
+            let d = |i: usize| ((p[i] as i32 - q[i] as i32).unsigned_abs() * 8).min(255) as u8;
+            [d(0), d(1), d(2), 255]
+        })
         .collect();
     let diff = Image { bytes, width: a.width, height: a.height };
     diff.export_png(path.to_str().unwrap());
@@ -722,7 +736,7 @@ async fn main() {
                     continue;
                 }
             };
-            match Image::from_file_with_format(&golden_bytes, None) {
+            match Image::from_file_with_format(&golden_bytes, None).map(flip_vertically) {
                 Ok(golden) => {
                     let diff = pixel_diff(&snap.image, &golden);
                     if diff <= snap.tolerance {

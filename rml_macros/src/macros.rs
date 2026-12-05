@@ -798,7 +798,7 @@ fn gen_repeater_functions(
                         _ => return None,
                     };
                     return Some(quote! {
-                        engine.create_property(#r_child_node_var, #field_str.to_string(), #default_av);
+                        engine.create_property(#r_child_node_var, #field_str, #default_av);
                     });
                 }
             }
@@ -818,12 +818,12 @@ fn gen_repeater_functions(
             #r_child_code;
             engine.add_child(repeater_node, #r_child_node);
             let prop = engine.add_property(Property::new(AbstractValue::Number(index as f32)));
-            engine.add_property_to_node(#r_child_node, "index".to_string(), prop);
+            engine.add_property_to_node(#r_child_node, "index", prop);
             // `row` holds the actual data-model row currently displayed in this slot.
             // virtual_list_scroll updates it via set_property_of_node, which requires the
             // property to already exist on the node.
             let prop_row = engine.add_property(Property::new(AbstractValue::Number(index as f32)));
-            engine.add_property_to_node(#r_child_node, "row".to_string(), prop_row);
+            engine.add_property_to_node(#r_child_node, "row", prop_row);
             #model_field_props_code
 
             #r_child_initializer
@@ -1211,7 +1211,7 @@ impl RmlNode {
                     // Signal declaration - create a signal property
                     quote! {
                         let prop_id = engine.add_property(Property::new(AbstractValue::Null));
-                        engine.add_property_to_node(#temp_node, stringify!(#k_ident).to_string(), prop_id);
+                        engine.add_property_to_node(#temp_node, stringify!(#k_ident), prop_id);
                     }
                 } else if k_string.starts_with("on_") && k_string.ends_with("_changed") {
                     let observed = k_string.trim_start_matches("on_").trim_end_matches("_changed");
@@ -1332,7 +1332,7 @@ impl RmlNode {
                         Value::Block(_block) => {
                             quote! {
                                 let prop_id = engine.add_property(Property::new( AbstractValue::Null ));
-                                engine.add_property_to_node(#temp_node, stringify!(#k_ident).to_string() , prop_id);
+                                engine.add_property_to_node(#temp_node, stringify!(#k_ident), prop_id);
                                 // we set the property to null for now, we will set it later in the initializer
                             }
                         }
@@ -1340,7 +1340,7 @@ impl RmlNode {
                             let value = value_to_abstract_value(v);
                             quote! {
                                 let prop_id = engine.add_property(Property::new( #value ));
-                                engine.add_property_to_node(#temp_node, stringify!(#k_ident).to_string() , prop_id);
+                                engine.add_property_to_node(#temp_node, stringify!(#k_ident), prop_id);
                             }   
                         }
                     }
@@ -1360,7 +1360,7 @@ impl RmlNode {
                     },
                     _ => quote! { AbstractValue::Null },
                 };
-                quote! { engine.create_property(#temp_node, #name.to_string(), #value_tokens); }
+                quote! { engine.create_property(#temp_node, #name, #value_tokens); }
             })
             .collect();
 
@@ -1380,7 +1380,7 @@ impl RmlNode {
                     },
                     _ => quote! { AbstractValue::Null },
                 };
-                quote! { engine.create_property(#temp_node, #name.to_string(), #value_tokens); }
+                quote! { engine.create_property(#temp_node, #name, #value_tokens); }
             })
             .collect();
 
@@ -1388,11 +1388,11 @@ impl RmlNode {
             let #temp_node = engine.add_node(
                 #id.to_string(),
                 #node_type,
-                HashMap::new(),
+                Default::default(),
             ).unwrap();
 
-            engine.create_property(#temp_node, "node_name".to_string(), AbstractValue::String(#node_type_str.to_string()));
-            engine.create_property(#temp_node, "node_id".to_string(),   AbstractValue::String(#id.to_string()));
+            engine.create_property(#temp_node, "node_name", AbstractValue::String(#node_type_str.to_string()));
+            engine.create_property(#temp_node, "node_id",   AbstractValue::String(#id.to_string()));
             // common default properties (from node_common_props)
             #(#common_props_code)*
             // type-specific default properties (from node_type_specific_props)

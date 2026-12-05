@@ -8,3 +8,5 @@ quote = "1.0"
 proc-macro2 = "1.0"
 macroquad = { version = "0.4.16" }
 indexmap = "2.9.0"
+slotmap = "1.1"
+foldhash = "0.1"

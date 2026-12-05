@@ -2,7 +2,6 @@
 
 use macroquad::prelude::*;
 
-use std::collections::HashMap;
 use rml_core::prelude::*; 
 use rml_macros::rml;
 
