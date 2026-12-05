@@ -838,3 +838,34 @@ fn removed_rows_free_their_bindings_and_callbacks() {
     assert_eq!(engine.callback_count(), callbacks, "callbacks");
     assert_eq!(shown_names(&engine).len(), 3);
 }
+
+#[test]
+fn a_component_in_a_repeater_signals_its_own_item() {
+    // The Button's MouseArea emits `click` on the Button (`emit(engine, $.root_btn_template.id, ..)`):
+    // in a delegate, that id is the item's (`btn_1`), not the template's (`btn`).
+    let mut engine = rml!(
+        import "components"
+        Node {
+            id: root
+            number clicked: -1
+            Repeater {
+                id: rep
+                item_count: 3
+                Button {
+                    id: btn
+                    on_click: { $.root.clicked = $.btn.index; }
+                }
+            }
+        }
+    );
+    engine.run_callbacks();
+    for i in 0..3 {
+        // The Button's children: its Text, then its MouseArea.
+        let children = engine.get_children_str_ids_by_id(&format!("btn_{i}")).expect("an item per index");
+        let area = children.last().expect("the Button's MouseArea").clone();
+        place(&mut engine, &area, 0.0, 50.0 * i as f32, 100.0, 40.0);
+    }
+    press(&mut engine, MouseButton::Left, 10.0, 60.0);
+    release(&mut engine, MouseButton::Left, 10.0, 60.0);
+    assert_eq!(num(&engine, "clicked"), 1.0);
+}

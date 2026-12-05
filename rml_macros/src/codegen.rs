@@ -35,7 +35,8 @@ fn check_block_syntax(block_ts: &proc_macro2::TokenStream, context: &str) -> Opt
     if contains_dollar(block_ts) {
         return None;
     }
-    let wrapped = quote! { { #block_ts } };
+    let plain = strip_id_markers(block_ts.clone());
+    let wrapped = quote! { { #plain } };
     if let Err(e) = syn::parse2::<syn::Block>(wrapped) {
         let msg = format!("{} — in rml block: {}", e, context);
         Some(syn::Error::new(e.span(), msg).to_compile_error())
@@ -109,26 +110,11 @@ fn gen_repeater_functions(
     let r_child_initializer = transform_dollar_tokens(child.init.clone(), &r_child_node_id, id, &pm, node_hierarchy);
     let r_child_code     = transform_dollar_tokens(child.node.clone(), &r_child_node_id, id, &pm, node_hierarchy);
 
-    // Diversify all ids in the child code so each repeater instance gets unique node ids.
-    let mut replacement_map = Vec::new();
-    collect_children(node_hierarchy, id, &mut replacement_map);
-
-    let mut r_child_code_string = r_child_code.to_string();
-    let mut r_child_initializer_string = r_child_initializer.to_string();
-    for child_id in &replacement_map {
-        let fmt_expr = format!("format!(\"{child_id}_{{}}\", &*new_id)");
-        let pat_sp   = format!("\"{}\" . to_string ()", child_id);
-        let pat_ns   = format!("\"{}\".to_string()", child_id);
-        let ref_pat  = format!("\"{}\"", child_id);
-        let ref_rep  = format!("(&{})", fmt_expr);
-        for s in [&mut r_child_code_string, &mut r_child_initializer_string] {
-            *s = s.replace(&pat_sp,  &fmt_expr);
-            *s = s.replace(&pat_ns,  &fmt_expr);
-            *s = s.replace(&ref_pat, &ref_rep);
-        }
-    }
-    let r_child_code: proc_macro2::TokenStream = r_child_code_string.parse().unwrap();
-    let r_child_initializer: proc_macro2::TokenStream = r_child_initializer_string.parse().unwrap();
+    // Each item gets its own ids: those of the delegate's nodes, suffixed by the item's.
+    let mut per_item = Vec::new();
+    collect_children(node_hierarchy, id, &mut per_item);
+    let r_child_code = diversify_ids(r_child_code, &per_item);
+    let r_child_initializer = diversify_ids(r_child_initializer, &per_item);
 
     let create_fn_name     = format_ident!("{}_create_item", id);
     let delete_fn_name     = format_ident!("{}_delete_item", id);
@@ -388,18 +374,22 @@ pub fn generate(
             None
         }).collect();
 
+        let id_tok = NodeId(&id);
+        let tmpl_root_tok = NodeId(tmpl_root);
+        // The model is named after the Repeater by default: per item, in a delegate.
+        let model_name_tok = if model_name == id { quote! { #id_tok } } else { quote! { #model_name } };
         quote! {
             // If the Repeater has an explicit `model_name` prop set at init time, use it.
             // This lets a component forward a caller-supplied model name via a reactive binding.
             {
-                let _mn = engine.get_string_property_of_node(#id, "model_name", #model_name.to_string());
-                let _mn = if _mn.is_empty() { #model_name.to_string() } else { _mn };
+                let _mn = engine.get_string_property_of_node(#id_tok, "model_name", #model_name_tok.to_string());
+                let _mn = if _mn.is_empty() { #model_name_tok.to_string() } else { _mn };
                 // Collect declared model.X role names for notify support.
                 let _roles: &[&str] = &[ #(#role_names),* ];
-                engine.model_attach(&_mn, #tmpl_root, #repeater_create_fn, #repeater_delete_fn, _roles);
+                engine.model_attach(&_mn, #tmpl_root_tok, #repeater_create_fn, #repeater_delete_fn, _roles);
             }
             {
-                let _r_count = engine.get_number_property_of_node(#id, "item_count", 0.0) as u32;
+                let _r_count = engine.get_number_property_of_node(#id_tok, "item_count", 0.0) as u32;
                 for _r_i in 0 .. _r_count {
                     #repeater_create_fn(engine, _r_i);
                 }
@@ -464,7 +454,8 @@ pub fn generate(
                 let observed = k_string.trim_start_matches("on_").trim_end_matches("_changed");
                 if let Value::Block(oblock) = v {
                     let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
-                    let binding = quote! { engine.bind_node_property_to_callback(#id, #observed, cb_id); };
+                    let id_tok = NodeId(&id);
+                    let binding = quote! { engine.bind_node_property_to_callback(#id_tok, #observed, cb_id); };
                     let ctx = format!("on_{}_changed in node '{}'", observed, id);
                     gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx)
                 } else {
@@ -481,7 +472,8 @@ pub fn generate(
                 if is_custom_signal {
                     if let Value::Block(oblock) = v {
                         let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
-                        let binding = quote! { engine.bind_node_property_to_callback(#id, #event_name, cb_id); };
+                        let id_tok = NodeId(&id);
+                        let binding = quote! { engine.bind_node_property_to_callback(#id_tok, #event_name, cb_id); };
                         let ctx = format!("on_{} in node '{}'", event_name, id);
                         gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx)
                     } else {
@@ -569,7 +561,8 @@ pub fn generate(
                     
                     if let Value::Block(oblock) = v {
                         let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
-                        let binding = quote! { engine.add_event_handler(#event_type, #id, cb_id); };
+                        let id_tok = NodeId(&id);
+                        let binding = quote! { engine.add_event_handler(#event_type, #id_tok, cb_id); };
                         let ctx = format!("on_{} in node '{}'", event_name, id);
                         gen_callback_binding(block_ts, binding, ancestor_is_repeater, &ctx)
                     } else {
@@ -587,7 +580,14 @@ pub fn generate(
                         }
                     }
                     _ => {
-                        let value = value_to_abstract_value(v);
+                        // The `id` property holds the node's id (per item, in a delegate).
+                        let value = if k_string == "id" {
+                            let id_tok = NodeId(&id);
+                            quote! { AbstractValue::String(#id_tok.to_string()) }
+                        } else {
+                            let value = value_to_abstract_value(v);
+                            quote! { #value }
+                        };
                         quote! {
                             let prop_id = engine.add_property(Property::new( #value ));
                             engine.add_property_to_node(#temp_node, stringify!(#k_ident), prop_id);
@@ -634,15 +634,16 @@ pub fn generate(
         })
         .collect();
 
+    let id_tok = NodeId(&id);
     let node_code = quote! {
         let #temp_node = engine.add_node(
-            #id.to_string(),
+            #id_tok.to_string(),
             #node_type,
             Default::default(),
         ).unwrap();
 
         engine.create_property(#temp_node, "node_name", AbstractValue::String(#node_type_str.to_string()));
-        engine.create_property(#temp_node, "node_id",   AbstractValue::String(#id.to_string()));
+        engine.create_property(#temp_node, "node_id",   AbstractValue::String(#id_tok.to_string()));
         // common default properties (from node_common_props)
         #(#common_props_code)*
         // type-specific default properties (from node_type_specific_props)
@@ -669,6 +670,7 @@ fn gen_fn(
     impure: &HashSet<String>,
 ) -> TokenStream {
     let tokens = transform_dollar_tokens(sf.f.tokens(), &sf.this_id, &sf.parent_id, properties_mapping, node_hierarchy);
+    let tokens = strip_id_markers(tokens);
     if contains_unresolved_dollar(&tokens) {
         return tokens; // reported by `unresolved_dollars`
     }

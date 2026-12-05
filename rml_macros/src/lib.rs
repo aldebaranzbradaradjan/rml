@@ -40,6 +40,12 @@ fn expand_rml(input: proc_macro2::TokenStream) -> syn::Result<proc_macro2::Token
     let (properties_mapping, node_hierarchy) = expand::type_map(&tree, &impure);
 
     let generated = codegen::generate(&tree, &properties_mapping, &node_hierarchy, &impure, "", false, false);
+    let generated = NodeCode {
+        node: format::strip_id_markers(generated.node),
+        fns: format::strip_id_markers(generated.fns),
+        init: format::strip_id_markers(generated.init),
+        ..generated
+    };
 
     // A `$.node.prop` left unresolved: unknown node or property, or a property without type.
     let declared = expand::declared_props(&tree);

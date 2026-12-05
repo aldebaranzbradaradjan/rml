@@ -107,7 +107,7 @@ Rectangle {
                         $.root_combo.selected = $.root_combo_rep.model.label;
                         $.root_combo.selected_index = $.this.index;
                         $.root_combo.open = false;
-                        emit(engine, "root_combo", "change");
+                        emit(engine, $.root_combo.id, "change");
                     }
                 }
             }

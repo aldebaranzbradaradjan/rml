@@ -181,7 +181,7 @@ The parts listed below barely works for some.
 
 * Optional scoped IDs: isolate ID usage per file (limited to root node of a file) ✅
 
-* Component ids: in a component file, every id is the root's id or starts with it followed by `_` (`root_slider`, `root_slider_track`); each instance renames them after its own id (`volume`, `volume_track`) ✅
+* Component ids: in a component file, every id is the root's id or starts with it followed by `_` (`root_slider`, `root_slider_track`); each instance renames them after its own id (`volume`, `volume_track`). Where code needs a node's id, write `$.root_slider.id` rather than the string `"root_slider"`, as in `emit(engine, $.root_slider.id, "change")`: in a Repeater's delegate, the nodes of each item have their own ids, and only `$.x.id` follows them ✅
 
 * Compile errors instead of panics, at the place of the mistake: unknown node or property in `$.x.y` (with a suggestion), property without a type used with `$`, two nodes with the same id, a Repeater without exactly one delegate, a component property redeclared with another type ✅
 

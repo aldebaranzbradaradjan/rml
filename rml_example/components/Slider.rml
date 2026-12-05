@@ -69,7 +69,7 @@ Rectangle {
                     let tw = $.root_slider.computed_width;
                     let ratio = ((mx - tx) / tw).max(0.0_f32).min(1.0_f32);
                     $.root_slider.value = $.root_slider.min + ratio * ($.root_slider.max - $.root_slider.min);
-                    emit(engine, "root_slider", "change");
+                    emit(engine, $.root_slider.id, "change");
                 } else {
                     $.root_slider.dragging = false;
                 }

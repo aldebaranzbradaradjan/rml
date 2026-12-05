@@ -50,7 +50,7 @@ Rectangle {
 
     fn focus() {
         $.text_field_root_input.focused = true;
-        engine.set_focused_node("text_field_root_input");
+        engine.set_focused_node($.text_field_root_input.id);
         let len = $.text_field_root_input.text.chars().count() as f32;
         $.text_field_root_input.cursor_pos = len;
         $.text_field_root_input.selection_anchor = len;
@@ -128,7 +128,7 @@ Rectangle {
         on_text_changed: { $.text_field_root.text = $.text_field_root_input.text.clone(); }
         on_submit: {
             $.text_field_root.text = $.text_field_root_input.text.clone();
-            emit(engine, "text_field_root", "submit");
+            emit(engine, $.text_field_root.id, "submit");
         }
         on_key_down: {
             use macroquad::prelude::{KeyCode, is_key_down, is_key_pressed, get_time};
@@ -250,7 +250,7 @@ Rectangle {
 
             // Escape cancels editing
             if macroquad::prelude::is_key_pressed(KeyCode::Escape) {
-                emit(engine, "text_field_root", "cancel");
+                emit(engine, $.text_field_root.id, "cancel");
             }
         }
         on_char_input: {
@@ -400,7 +400,7 @@ Rectangle {
             if is_mouse_button_pressed(MouseButton::Left) {
                 $.text_field_root_focus_area.is_dragging = true;
                 $.text_field_root_input.focused = true;
-                engine.set_focused_node("text_field_root_input");
+                engine.set_focused_node($.text_field_root_input.id);
                 $.text_field_root.cursor_blink = true;
                 let (mx, _my) = engine.get_mouse_position();
                 let fx = $.text_field_root.computed_x;
@@ -448,7 +448,7 @@ Rectangle {
                 Some(rml_core::SystemEvent::Click { button, .. }) if button == macroquad::prelude::MouseButton::Right
             );
             $.text_field_root_input.focused = true;
-            engine.set_focused_node("text_field_root_input");
+            engine.set_focused_node($.text_field_root_input.id);
             $.text_field_root.cursor_blink = true;
             if is_right {
                 let fx = $.text_field_root.computed_x;

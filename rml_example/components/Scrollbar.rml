@@ -42,11 +42,11 @@ Rectangle {
             if pos < thumb_start {
                 let new_v = ($.scrollbar_root.value - $.scrollbar_root.page_size).max(0.0);
                 $.scrollbar_root.value = new_v;
-                emit(engine, "scrollbar_root", "value_changed");
+                emit(engine, $.scrollbar_root.id, "value_changed");
             } else if pos > thumb_start + thumb_len {
                 let new_v = ($.scrollbar_root.value + $.scrollbar_root.page_size).min($.scrollbar_root._max);
                 $.scrollbar_root.value = new_v;
-                emit(engine, "scrollbar_root", "value_changed");
+                emit(engine, $.scrollbar_root.id, "value_changed");
             }
         }
     }
@@ -109,7 +109,7 @@ Rectangle {
                 let new_v = ($.scrollbar_root._drag_start_value + delta / travel * $.scrollbar_root._max)
                     .clamp(0.0, $.scrollbar_root._max);
                 $.scrollbar_root.value = new_v;
-                emit(engine, "scrollbar_root", "value_changed");
+                emit(engine, $.scrollbar_root.id, "value_changed");
             }
         }
         on_mouse_up: {

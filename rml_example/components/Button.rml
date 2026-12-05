@@ -34,7 +34,7 @@ Rectangle {
 
     MouseArea {
         anchors: fill
-        on_click: { emit(engine, "root_btn_template", "click"); }
+        on_click: { emit(engine, $.root_btn_template.id, "click"); }
         on_mouse_down: { $.root_btn_template.pushed = true; }
         on_mouse_up: { $.root_btn_template.pushed = false; }
         on_mouse_enter: { $.root_btn_template.hovered = true; }

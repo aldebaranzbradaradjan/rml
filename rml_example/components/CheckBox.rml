@@ -41,7 +41,7 @@ Rectangle {
     MouseArea {
         id: root_checkbox_ma
         anchors: fill
-        on_click: { emit(engine, "root_checkbox", "change"); }
+        on_click: { emit(engine, $.root_checkbox.id, "change"); }
         on_mouse_enter: { $.root_checkbox.hovered = true; }
         on_mouse_leave: { $.root_checkbox.hovered = false; }
     }

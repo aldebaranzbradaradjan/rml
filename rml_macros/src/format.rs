@@ -307,6 +307,8 @@ fn try_dollar(
         }
     }
 
+    let id_tok = NodeId(&node_id);
+
     // --- special built-in virtual properties ---
     // Skip when node_id is empty (unresolved $.this / $.parent in the global pre-pass);
     // they'll be handled later by the per-node transform with the actual ids.
@@ -315,7 +317,7 @@ fn try_dollar(
     }
 
     if prop == "children_count" {
-        let ts = quote! { engine.get_children_count_by_id(#node_id) };
+        let ts = quote! { engine.get_children_count_by_id(#id_tok) };
         return Some((ts, 5));
     }
 
@@ -325,12 +327,12 @@ fn try_dollar(
     // flat_children_count / flat_childrens: same as children_count / childrens but
     // Repeater children are expanded in-place (shows instances, not the Repeater container).
     if prop == "flat_children_count" {
-        let ts = quote! { engine.get_flat_children_count_by_id(#node_id) };
+        let ts = quote! { engine.get_flat_children_count_by_id(#id_tok) };
         return Some((ts, 5));
     }
 
     if prop == "id" {
-        let ts = quote! { #node_id };
+        let ts = quote! { #id_tok };
         return Some((ts, 5));
     }
 
@@ -427,6 +429,7 @@ fn try_childrens(
     let prop = as_ident(t.get(i + 7)?)?;
 
     let idx_ts = idx_group.stream();
+    let id_tok = NodeId(node_id);
     let after = i + 8;
 
     let children: &[String] = nh
@@ -451,9 +454,9 @@ fn try_childrens(
     // For flat=true, Repeater children are expanded in-place via get_nth_flat_child_str_id.
     if prop == "id" {
         let ts = if flat {
-            quote! { engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize) }
+            quote! { engine.get_nth_flat_child_str_id(#id_tok, (#idx_ts) as usize) }
         } else {
-            quote! { engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize) }
+            quote! { engine.get_nth_child_str_id(#id_tok, (#idx_ts) as usize) }
         };
         return Some((ts, 8));
     }
@@ -463,19 +466,19 @@ fn try_childrens(
     let getter = if flat {
         match pm.get(&key)? {
             AbstractValue::Number(_) => quote! {{
-                let _rml_cid = engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize);
+                let _rml_cid = engine.get_nth_flat_child_str_id(#id_tok, (#idx_ts) as usize);
                 engine.get_number_property_of_node(&_rml_cid, #prop, 0.0)
             }},
             AbstractValue::String(_) => quote! {{
-                let _rml_cid = engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize);
+                let _rml_cid = engine.get_nth_flat_child_str_id(#id_tok, (#idx_ts) as usize);
                 engine.get_string_property_of_node(&_rml_cid, #prop, "".to_string())
             }},
             AbstractValue::Bool(_) => quote! {{
-                let _rml_cid = engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize);
+                let _rml_cid = engine.get_nth_flat_child_str_id(#id_tok, (#idx_ts) as usize);
                 engine.get_bool_property_of_node(&_rml_cid, #prop, false)
             }},
             AbstractValue::Color(_) => quote! {{
-                let _rml_cid = engine.get_nth_flat_child_str_id(#node_id, (#idx_ts) as usize);
+                let _rml_cid = engine.get_nth_flat_child_str_id(#id_tok, (#idx_ts) as usize);
                 engine.get_color_property_of_node(&_rml_cid, #prop, RED)
             }},
             _ => return None,
@@ -483,19 +486,19 @@ fn try_childrens(
     } else {
         match pm.get(&key)? {
             AbstractValue::Number(_) => quote! {{
-                let _rml_cid = engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize);
+                let _rml_cid = engine.get_nth_child_str_id(#id_tok, (#idx_ts) as usize);
                 engine.get_number_property_of_node(&_rml_cid, #prop, 0.0)
             }},
             AbstractValue::String(_) => quote! {{
-                let _rml_cid = engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize);
+                let _rml_cid = engine.get_nth_child_str_id(#id_tok, (#idx_ts) as usize);
                 engine.get_string_property_of_node(&_rml_cid, #prop, "".to_string())
             }},
             AbstractValue::Bool(_) => quote! {{
-                let _rml_cid = engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize);
+                let _rml_cid = engine.get_nth_child_str_id(#id_tok, (#idx_ts) as usize);
                 engine.get_bool_property_of_node(&_rml_cid, #prop, false)
             }},
             AbstractValue::Color(_) => quote! {{
-                let _rml_cid = engine.get_nth_child_str_id(#node_id, (#idx_ts) as usize);
+                let _rml_cid = engine.get_nth_child_str_id(#id_tok, (#idx_ts) as usize);
                 engine.get_color_property_of_node(&_rml_cid, #prop, RED)
             }},
             _ => return None,
@@ -519,6 +522,7 @@ fn try_childrens_assign(
     keep: bool,
 ) -> Option<(TokenStream, usize)> {
     let setter = setter_method(keep);
+    let id_tok = NodeId(node_id);
     let nth_fn: TokenStream = if flat {
         quote! { get_nth_flat_child_str_id }
     } else {
@@ -538,22 +542,22 @@ fn try_childrens_assign(
             let ts = match av {
                 AbstractValue::Number(_) => quote! {{
                     let _rml_tmp = #val_ts;
-                    let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                    let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                     engine.#setter(&_rml_cid, #prop, AbstractValue::Number(_rml_tmp));
                 }},
                 AbstractValue::String(_) => quote! {{
                     let _rml_tmp = (#val_ts).to_string();
-                    let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                    let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                     engine.#setter(&_rml_cid, #prop, AbstractValue::String(_rml_tmp));
                 }},
                 AbstractValue::Bool(_) => quote! {{
                     let _rml_tmp = #val_ts;
-                    let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                    let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                     engine.#setter(&_rml_cid, #prop, AbstractValue::Bool(_rml_tmp));
                 }},
                 AbstractValue::Color(_) => quote! {{
                     let _rml_tmp = #val_ts;
-                    let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                    let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                     engine.#setter(&_rml_cid, #prop, AbstractValue::Color(_rml_tmp));
                 }},
                 _ => quote! { compile_error!("Cannot set property: unsupported type") },
@@ -571,13 +575,13 @@ fn try_childrens_assign(
                 let op_ts = Punct::new(op, Spacing::Alone);
                 let ts = match av {
                     AbstractValue::Number(_) => quote! {{
-                        let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                        let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                         engine.#setter(&_rml_cid, #prop, AbstractValue::Number(
                             engine.get_number_property_of_node(&_rml_cid, #prop, 0.0) #op_ts (#val_ts)
                         ));
                     }},
                     AbstractValue::String(_) if op == '+' => quote! {{
-                        let _rml_cid = engine.#nth_fn(#node_id, (#idx_ts) as usize);
+                        let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                         engine.#setter(&_rml_cid, #prop, AbstractValue::String(
                             format!("{}{}", engine.get_string_property_of_node(&_rml_cid, #prop, "".to_string()), #val_ts)
                         ));
@@ -651,18 +655,19 @@ fn make_getter(
     pm: &HashMap<String, AbstractValue>,
     span: Span,
 ) -> Option<TokenStream> {
+    let id_tok = NodeId(node_id);
     match pm.get(key)? {
         AbstractValue::Number(_) => {
-            Some(quote_spanned! { span => engine.get_number_property_of_node(#node_id, #prop, 0.0) })
+            Some(quote_spanned! { span => engine.get_number_property_of_node(#id_tok, #prop, 0.0) })
         }
         AbstractValue::String(_) => {
-            Some(quote_spanned! { span => engine.get_string_property_of_node(#node_id, #prop, "".to_string()) })
+            Some(quote_spanned! { span => engine.get_string_property_of_node(#id_tok, #prop, "".to_string()) })
         }
         AbstractValue::Bool(_) => {
-            Some(quote_spanned! { span => engine.get_bool_property_of_node(#node_id, #prop, false) })
+            Some(quote_spanned! { span => engine.get_bool_property_of_node(#id_tok, #prop, false) })
         }
         AbstractValue::Color(_) => {
-            Some(quote_spanned! { span => engine.get_color_property_of_node(#node_id, #prop, RED) })
+            Some(quote_spanned! { span => engine.get_color_property_of_node(#id_tok, #prop, RED) })
         }
         _ => Some(quote_spanned! { span => }),
     }
@@ -680,22 +685,23 @@ fn setter_method(keep: bool) -> TokenStream {
 
 fn make_setter(node_id: &str, prop: &str, av: &AbstractValue, value: TokenStream, keep: bool) -> TokenStream {
     let setter = setter_method(keep);
+    let id_tok = NodeId(node_id);
     match av {
         AbstractValue::Number(_) => quote! {{
             let _rml_tmp = #value;
-            engine.#setter(#node_id, #prop, AbstractValue::Number(_rml_tmp));
+            engine.#setter(#id_tok, #prop, AbstractValue::Number(_rml_tmp));
         }},
         AbstractValue::String(_) => quote! {{
             let _rml_tmp = (#value).to_string();
-            engine.#setter(#node_id, #prop, AbstractValue::String(_rml_tmp));
+            engine.#setter(#id_tok, #prop, AbstractValue::String(_rml_tmp));
         }},
         AbstractValue::Bool(_) => quote! {{
             let _rml_tmp = #value;
-            engine.#setter(#node_id, #prop, AbstractValue::Bool(_rml_tmp));
+            engine.#setter(#id_tok, #prop, AbstractValue::Bool(_rml_tmp));
         }},
         AbstractValue::Color(_) => quote! {{
             let _rml_tmp = #value;
-            engine.#setter(#node_id, #prop, AbstractValue::Color(_rml_tmp));
+            engine.#setter(#id_tok, #prop, AbstractValue::Color(_rml_tmp));
         }},
         _ => quote! { compile_error!(concat!("Cannot set property '", #node_id, ".", #prop, "': unsupported type")) },
     }
@@ -710,20 +716,21 @@ fn make_compound_setter(
     keep: bool,
 ) -> TokenStream {
     let setter = setter_method(keep);
+    let id_tok = NodeId(node_id);
     let op_ts = Punct::new(op, Spacing::Alone);
     match av {
         AbstractValue::Number(_) => quote! {
             engine.#setter(
-                #node_id, #prop,
+                #id_tok, #prop,
                 AbstractValue::Number(
-                    engine.get_number_property_of_node(#node_id, #prop, 0.0) #op_ts (#value)
+                    engine.get_number_property_of_node(#id_tok, #prop, 0.0) #op_ts (#value)
                 )
             );
         },
         AbstractValue::String(_) if op == '+' => quote! {
             engine.#setter(
-                #node_id, #prop,
-                AbstractValue::String(format!("{}{}", engine.get_string_property_of_node(#node_id, #prop, "".to_string()), #value))
+                #id_tok, #prop,
+                AbstractValue::String(format!("{}{}", engine.get_string_property_of_node(#id_tok, #prop, "".to_string()), #value))
             );
         },
         _ => quote! { compile_error!("Compound assignment not supported for this type") },
@@ -765,6 +772,93 @@ fn as_ident(tt: &TokenTree) -> Option<String> {
     } else {
         None
     }
+}
+
+// ---------------------------------------------------------------------------
+// Node ids in the generated code
+// ---------------------------------------------------------------------------
+
+/// Placed before each node id literal of the generated code: the ids of the nodes of a
+/// Repeater's delegate are made per item (`{id}_{index}`), and only these literals are
+/// node ids (a string of the user's that happens to equal an id is not one).
+const ID_MARKER: &str = "__rml_id";
+
+/// A node id in the generated code: a marked string literal (see [`ID_MARKER`]).
+pub struct NodeId<'a>(pub &'a str);
+
+impl quote::ToTokens for NodeId<'_> {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend([
+            TokenTree::Ident(proc_macro2::Ident::new(ID_MARKER, Span::call_site())),
+            TokenTree::Literal(proc_macro2::Literal::string(self.0)),
+        ]);
+    }
+}
+
+/// The node id marked at `i`, if any.
+fn marked_id(tokens: &[TokenTree], i: usize) -> Option<String> {
+    match (tokens.get(i), tokens.get(i + 1)) {
+        (Some(TokenTree::Ident(m)), Some(TokenTree::Literal(lit))) if m == ID_MARKER => {
+            syn::parse2::<syn::LitStr>(TokenTree::Literal(lit.clone()).into()).ok().map(|s| s.value())
+        }
+        _ => None,
+    }
+}
+
+/// In the code of a Repeater's delegate, the ids `per_item` become the item's:
+/// `format!("{id}_{}", new_id)`.
+pub fn diversify_ids(ts: TokenStream, per_item: &[&str]) -> TokenStream {
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        if let Some(id) = marked_id(&tokens, i).filter(|id| per_item.contains(&id.as_str())) {
+            let span = tokens[i + 1].span();
+            let pattern = format!("{}_{{}}", id);
+            let item_id = quote_spanned! { span => format!(#pattern, &*new_id) };
+            // `"id".to_string()` → the String; `"id"` → a `&String`.
+            let to_string = matches!(tokens.get(i + 2), Some(TokenTree::Punct(p)) if p.as_char() == '.')
+                && matches!(tokens.get(i + 3), Some(TokenTree::Ident(m)) if m == "to_string")
+                && matches!(tokens.get(i + 4), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis && g.stream().is_empty());
+            if to_string {
+                out.extend(item_id);
+                i += 5;
+            } else {
+                out.extend(quote_spanned! { span => (&#item_id) });
+                i += 2;
+            }
+            continue;
+        }
+        match &tokens[i] {
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), diversify_ids(g.stream(), per_item));
+                group.set_span(g.span());
+                out.push(TokenTree::Group(group));
+            }
+            other => out.push(other.clone()),
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
+/// The generated code with plain node id literals: the markers removed.
+pub fn strip_id_markers(ts: TokenStream) -> TokenStream {
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::with_capacity(tokens.len());
+    for (i, t) in tokens.iter().enumerate() {
+        match t {
+            // A marker is followed by its literal (a user's ident of that name is kept).
+            TokenTree::Ident(m) if m == ID_MARKER && matches!(tokens.get(i + 1), Some(TokenTree::Literal(_))) => {}
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), strip_id_markers(g.stream()));
+                group.set_span(g.span());
+                out.push(TokenTree::Group(group));
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    out.into_iter().collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,3 +1106,38 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+
+    fn squash(ts: TokenStream) -> String {
+        ts.to_string().chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    #[test]
+    fn only_marked_ids_are_made_per_item() {
+        let (row, other) = (NodeId("row"), NodeId("other"));
+        let code = quote! {
+            engine.add_node(#row.to_string());
+            engine.get_number_property_of_node(#row, "x", 0.0);
+            engine.get_number_property_of_node(#other, "x", 0.0);
+            emit(engine, "row", "click");
+        };
+        let code = strip_id_markers(diversify_ids(code, &["row"]));
+        assert_eq!(
+            squash(code),
+            squash(quote! {
+                engine.add_node(format!("row_{}", &*new_id));
+                engine.get_number_property_of_node((&format!("row_{}", &*new_id)), "x", 0.0);
+                engine.get_number_property_of_node("other", "x", 0.0);
+                emit(engine, "row", "click");
+            })
+        );
+    }
+
+    #[test]
+    fn a_user_ident_named_like_the_marker_is_kept() {
+        let code = quote! { let __rml_id = 1; f(__rml_id) };
+        assert_eq!(squash(strip_id_markers(code.clone())), squash(code));
+    }
+}
