@@ -69,9 +69,9 @@ impl ArenaNode {
     }
 
     /// Register property `id` under `name` in the node's property map. If a property with
-    /// the same name already exists, it is replaced.
-    pub fn add_property(&mut self, name: &str, id: PropertyId) {
-        self.properties.insert(name, id);
+    /// the same name already exists, it is replaced: its id is returned.
+    pub fn add_property(&mut self, name: &str, id: PropertyId) -> Option<PropertyId> {
+        self.properties.insert(name, id)
     }
 
     pub fn get_property(&self, name: &str) -> Option<PropertyId> {

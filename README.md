@@ -108,8 +108,8 @@ async fn main() {
                 // Because internally, properties are stored as AbstractValue enum, and can be retyped at runtime.
                 
                 color color: { invert_color($.background_panel.color, 1.0) }
-                number font_size: { compute_font_size() } // <= will generate a callback and an initialiser
-                // if a property binding is detected in the callback, it is binded and re-evaluated when the property changes
+                number font_size: { compute_font_size() } // <= a binding: evaluated now, and again whenever
+                // a property it read changes, including the ones read by the functions it calls
             }
 
             // Button
@@ -217,10 +217,9 @@ The parts listed below barely works for some.
 
 ## Planned Features / TODO (not order by interest)
 
-* Add the ability to bind a property to a callback at runtime
-    Like qml Qt.binding : `$.this.children[i].top_margin = Rml.binding(fn() { return $.this.margins; })`
-    That will set the property and setup and register a callback that will be evaluated when the detected property changes
-    Like actual callback in initializer but at runtime. All other callback related to this property must be deleted.
+* Bind a property at runtime ✅ : `engine.bind_property_of_node("box", "width", |engine| ($.root.w * 2.0).into());`
+    in a handler replaces the property's previous binding (`unbind_property_of_node` removes it).
+    Still to do: a `$` syntax for it, like qml Qt.binding : `$.box.width = Rml.binding(...)`
 
 * Add more tests
 

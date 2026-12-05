@@ -1,4 +1,5 @@
 pub mod arena;
+mod binding;
 pub mod color;
 pub mod draw;
 pub mod events;
@@ -9,6 +10,8 @@ pub mod properties;
 use arena::ArenaNodeId;
 pub use arena::{ArenaNode, ArenaTree, ItemTypeEnum, NodeId, PropertyName};
 pub use names::{PropName, PropertyMap};
+pub use binding::BindingId;
+use binding::{Bindings, Job};
 pub use events::{EventManager, EventType, SystemEvent};
 pub use model::RmlTableModel;
 use model::{FixedCountModel, ModelView, StoredModel, VirtualView};
@@ -28,7 +31,6 @@ slotmap::new_key_type! {
     /// afterwards: a stale id resolves to nothing.
     pub struct PropertyId;
 }
-pub type BindingId = usize;
 //pub type Closure = Box<dyn Fn(&mut RmlEngine) + Send + Sync>;
 type Callback = Arc<dyn Fn(&mut RmlEngine) + Send + Sync>;
 
@@ -151,11 +153,20 @@ pub struct RmlEngine {
     properties: SlotMap<PropertyId, Property>,
 
     callbacks: HashMap<CallbackId, Callback>,
-    bindings: SecondaryMap<PropertyId, Vec<CallbackId>>,
-    callbacks_to_eval: Vec<CallbackId>,
+    /// Callbacks watching each property (`on_<prop>_changed`, signal handlers).
+    watchers: SecondaryMap<PropertyId, Vec<CallbackId>>,
+    /// Callbacks attached to each node (handlers, watchers, timer ticks), freed with it.
+    node_callbacks: SecondaryMap<NodeId, Vec<CallbackId>>,
+    /// Number of nodes each attached callback is attached to.
+    callback_attachments: HashMap<CallbackId, u32>,
+    /// Property bindings, with what they read.
+    binds: Bindings,
+    /// Work queued by changes: watchers to call, bindings to evaluate again.
+    jobs: Vec<Job>,
     // Callback ids are never reused (a removed id may still be referenced by a handler).
     next_callback_id: CallbackId,
-    binding_loop_reported: bool,
+    /// Report of the first binding loop met.
+    binding_loop: Option<String>,
 
     tick_callbacks: Vec<(NodeId, CallbackId)>,
     timer_last_fired: HashMap<NodeId, f64>,
@@ -209,10 +220,13 @@ impl RmlEngine {
             arena: ArenaTree::new(),
             properties: SlotMap::with_key(),
             callbacks: HashMap::new(),
-            bindings: SecondaryMap::new(),
-            callbacks_to_eval: Vec::new(),
+            watchers: SecondaryMap::new(),
+            node_callbacks: SecondaryMap::new(),
+            callback_attachments: HashMap::new(),
+            binds: Bindings::default(),
+            jobs: Vec::new(),
             next_callback_id: 0,
-            binding_loop_reported: false,
+            binding_loop: None,
             tick_callbacks: Vec::new(),
             timer_last_fired: HashMap::new(),
             event_manager: EventManager::new(),
@@ -351,6 +365,7 @@ impl RmlEngine {
 
     pub fn register_tick_callback(&mut self, node_id: NodeId, callback_id: CallbackId) {
         self.tick_callbacks.push((node_id, callback_id));
+        self.attach_callback(node_id, callback_id);
     }
 
     pub fn is_node_enabled(&self, node_id: NodeId) -> bool {
@@ -385,15 +400,21 @@ impl RmlEngine {
         node_type: ItemTypeEnum,
         properties: PropertyMap,
     ) -> Option<NodeId> {
+        // Bindings may be waiting for a node with this id.
+        let name = self.binds.waits_for_names().then(|| id.clone());
         let result = self.arena.add_node(node_type, id, properties);
         if result.is_some() {
             self.hovered_cache_pos = (u32::MAX, u32::MAX); // invalidate the hovered cache
+            if let Some(name) = name {
+                self.binds.notify_name(&name, &mut self.jobs);
+            }
         }
         result
     }
 
     pub fn add_child(&mut self, parent_id: NodeId, child_id: NodeId) {
         self.arena.add_child(parent_id, child_id);
+        self.binds.notify_node(parent_id, &mut self.jobs);
         // The subtree's effective z (max along the ancestor chain) may have changed.
         self.hovered_cache_pos = (u32::MAX, u32::MAX);
     }
@@ -413,7 +434,9 @@ impl RmlEngine {
     }
 
     pub fn get_node_by_id(&self, id: &str) -> Option<&ArenaNode> {
-        self.arena.get_node_by_id(id)
+        let node_id = self.lookup(id)?;
+        self.binds.track_node(node_id);
+        self.arena.get_node(node_id)
     }
 
     pub fn get_node_mut_by_id(&mut self, id: &str) -> Option<&mut ArenaNode> {
@@ -428,36 +451,39 @@ impl RmlEngine {
         self.arena.get_node_mut(node_id)
     }
 
+    // Reading the children of a node inside a binding makes them a dependency.
+
     pub fn get_children_count_by_id(&self, node_id_str: &str) -> usize {
-        if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
-            self.arena.get_childrens_ids(*node_id).len()
-        } else {
-            0
+        match self.lookup(node_id_str) {
+            Some(node_id) => {
+                self.binds.track_node(node_id);
+                self.arena.get_node(node_id).map_or(0, |node| node.children.len())
+            }
+            None => 0,
         }
     }
 
     pub fn get_children(&self, node_id: NodeId) -> Vec<&ArenaNode> {
+        self.binds.track_node(node_id);
         self.arena.get_children(node_id)
     }
 
     pub fn get_children_by_id(&self, node_id_str: &str) -> Option<Vec<&ArenaNode>> {
-        self.arena.get_children_by_id(node_id_str)
+        let node_id = self.lookup(node_id_str)?;
+        Some(self.get_children(node_id))
     }
 
     pub fn get_childrens_ids(&self, node_id_str: &str) -> Vec<NodeId> {
-        if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
-            self.arena.get_childrens_ids(*node_id)
-        } else {
-            Vec::new()
-        }
+        self.get_childrens_id(node_id_str).unwrap_or_default()
     }
 
     pub fn get_children_str_ids(&self, node_id: NodeId) -> Vec<ArenaNodeId> {
+        self.binds.track_node(node_id);
         self.arena.get_childrens_ids_str(node_id)
     }
 
     pub fn get_children_str_ids_by_id(&self, node_id_str: &str) -> Option<Vec<ArenaNodeId>> {
-        self.arena.id_to_node_id.get(node_id_str).map(|node_id| self.arena.get_childrens_ids_str(*node_id))
+        self.lookup(node_id_str).map(|node_id| self.get_children_str_ids(node_id))
     }
 
     pub fn get_nth_child_str_id(&self, node_id_str: &str, n: usize) -> String {
@@ -499,7 +525,9 @@ impl RmlEngine {
     }
 
     pub fn get_childrens_id(&self, node_id_str: &str) -> Option<Vec<NodeId>> {
-        self.arena.id_to_node_id.get(node_id_str).map(|node_id| self.arena.get_childrens_ids(*node_id))
+        let node_id = self.lookup(node_id_str)?;
+        self.binds.track_node(node_id);
+        Some(self.arena.get_childrens_ids(node_id))
     }
 
     pub fn get_parent_by_id(&self, node_id_str: &str) -> Option<&ArenaNode> {
@@ -511,11 +539,8 @@ impl RmlEngine {
     }
 
     pub fn get_parent_id(&self, node_id_str: &str) -> Option<NodeId> {
-        if let Some(node_id) = self.arena.id_to_node_id.get(node_id_str) {
-            self.arena.get_node(*node_id).and_then(|node| node.parent)
-        } else {
-            None
-        }
+        let node_id = self.lookup(node_id_str)?;
+        self.arena.get_node(node_id).and_then(|node| node.parent)
     }
 
     /// Remove a node and its subtree, with everything they own. Node ids are stable (the
@@ -535,13 +560,30 @@ impl RmlEngine {
             }
         }
 
+        // Bindings that read the parent's children, a removed node or one of its properties
+        // are evaluated again.
+        if let Some(parent) = self.arena.get_node(node_id).and_then(|node| node.parent) {
+            self.binds.notify_node(parent, &mut self.jobs);
+        }
+        for &nid in &removed {
+            self.binds.notify_node(nid, &mut self.jobs);
+        }
+        for &pid in &owned_props {
+            self.binds.notify_prop(pid, &mut self.jobs);
+        }
+
         self.arena.remove_node(node_id);
 
-        // Free their properties, the bindings watching them, and their render targets.
-        // The callbacks themselves stay: a callback isn't owned by a node yet.
+        // Free their properties with their bindings and watchers, their callbacks and their
+        // render targets.
         for pid in owned_props {
             self.properties.remove(pid);
-            self.bindings.remove(pid);
+            self.watchers.remove(pid);
+            self.binds.forget_prop(pid);
+        }
+        for &nid in &removed {
+            self.binds.forget_node(nid);
+            self.detach_callbacks(nid);
         }
         for sid in &owned_str_ids {
             self.clip_render_targets.remove(sid);
@@ -573,7 +615,53 @@ impl RmlEngine {
         }
     }
     pub fn get_node_id(&self, id: &str) -> Option<NodeId> {
-        self.arena.id_to_node_id.get(id).copied()
+        self.lookup(id)
+    }
+
+    /// The node with string id `name`. Inside a binding, a miss is recorded: the binding is
+    /// evaluated again when a node with this id is created.
+    fn lookup(&self, name: &str) -> Option<NodeId> {
+        let found = self.arena.id_to_node_id.get(name).copied();
+        if found.is_none() {
+            self.binds.track_name(name);
+        }
+        found
+    }
+
+    /// Id of property `name` of `node`. Inside a binding, a missing property is recorded:
+    /// the binding is evaluated again when the node's properties change.
+    fn property_id(&self, node: NodeId, name: &str) -> Option<PropertyId> {
+        let found = self.arena.get_node(node)?.get_property(name);
+        if found.is_none() {
+            self.binds.track_node(node);
+        }
+        found
+    }
+
+    /// Attach a callback to a node: it is freed when the node (and every other node it is
+    /// attached to) is removed.
+    fn attach_callback(&mut self, node: NodeId, callback_id: CallbackId) {
+        if let Some(entry) = self.node_callbacks.entry(node) {
+            entry.or_default().push(callback_id);
+            *self.callback_attachments.entry(callback_id).or_default() += 1;
+        }
+    }
+
+    fn detach_callbacks(&mut self, node: NodeId) {
+        for callback_id in self.node_callbacks.remove(node).unwrap_or_default() {
+            if let Some(count) = self.callback_attachments.get_mut(&callback_id) {
+                *count -= 1;
+                if *count == 0 {
+                    self.callback_attachments.remove(&callback_id);
+                    self.callbacks.remove(&callback_id);
+                }
+            }
+        }
+    }
+
+    /// Number of registered callbacks.
+    pub fn callback_count(&self) -> usize {
+        self.callbacks.len()
     }
 
     // ── Model wiring (called by macro-generated code) ─────────────────────────
@@ -615,7 +703,8 @@ impl RmlEngine {
             .unwrap_or_default();
         if !old_keys.is_empty() {
             let views = self.models[name].views.clone();
-            for key in &old_keys {
+            // Last row first: removing a node shifts the siblings that follow it.
+            for key in old_keys.iter().rev() {
                 for view in &views {
                     (view.delete_fn)(self, *key);
                 }
@@ -754,7 +843,8 @@ impl RmlEngine {
             };
             (entry.views.clone(), entry.keys.clone())
         };
-        for key in &old_keys {
+        // Last row first: removing a node shifts the siblings that follow it.
+        for key in old_keys.iter().rev() {
             for view in &views {
                 (view.delete_fn)(self, *key);
             }
@@ -1355,7 +1445,12 @@ impl RmlEngine {
             }
         }
         if let Some(node) = self.arena.get_node_mut(node_id) {
-            node.add_property(name, property_id);
+            let replaced = node.add_property(name, property_id);
+            // Bindings that missed this property, or read the one it replaces, see a change.
+            self.binds.notify_node(node_id, &mut self.jobs);
+            if let Some(replaced) = replaced.filter(|&old| old != property_id) {
+                self.binds.notify_prop(replaced, &mut self.jobs);
+            }
         }
     }
 
@@ -1371,11 +1466,8 @@ impl RmlEngine {
         default_value: T,
         convert: impl Fn(&AbstractValue) -> Option<T>,
     ) -> T {
-        self.arena
-            .id_to_node_id
-            .get(node_name)
-            .and_then(|node_id| self.arena.get_node(*node_id))
-            .and_then(|node| node.get_property(property_name))
+        self.lookup(node_name)
+            .and_then(|node_id| self.property_id(node_id, property_name))
             .and_then(|prop_id| self.get_property(prop_id))
             .and_then(|property| convert(&property.value))
             .unwrap_or(default_value)
@@ -1386,11 +1478,8 @@ impl RmlEngine {
         node_name: &str,
         property_name: &str,
     ) -> Option<PropertyId> {
-        self.arena
-            .id_to_node_id
-            .get(node_name)
-            .and_then(|node_id| self.arena.get_node(*node_id))
-            .and_then(|node| node.get_property(property_name))
+        self.lookup(node_name)
+            .and_then(|node_id| self.property_id(node_id, property_name))
     }
 
     // ── NodeId-based accessors (bypass id_to_node_id string lookup) ──────────
@@ -1404,9 +1493,7 @@ impl RmlEngine {
         default_value: T,
         convert: impl Fn(&AbstractValue) -> Option<T>,
     ) -> T {
-        self.arena
-            .get_node(nid)
-            .and_then(|node| node.get_property(property_name))
+        self.property_id(nid, property_name)
             .and_then(|prop_id| self.get_property(prop_id))
             .and_then(|property| convert(&property.value))
             .unwrap_or(default_value)
@@ -1445,9 +1532,12 @@ impl RmlEngine {
         }
         let z_index = (prop == "z_index").then(|| value.to_number().unwrap_or(0.0));
         property.value = value;
-        if let Some(callback_ids) = self.bindings.get(property_id) {
-            self.callbacks_to_eval.extend_from_slice(callback_ids);
+        // Watchers first, then the bindings that read it (the order callbacks had when the
+        // bindings were callbacks too: watchers are registered before bindings).
+        if let Some(callback_ids) = self.watchers.get(property_id) {
+            self.jobs.extend(callback_ids.iter().map(|&id| Job::Callback(id)));
         }
+        self.binds.notify_prop(property_id, &mut self.jobs);
         // Keep z_index_cache and has_overlay_descendant in sync.
         if let Some(z) = z_index {
             self.sync_z_index(nid, z);
@@ -1537,27 +1627,30 @@ impl RmlEngine {
         self.properties.insert(property)
     }
 
+    /// Property `id`. Inside a binding, reading it makes it a dependency.
     pub fn get_property(&self, id: PropertyId) -> Option<&Property> {
-        self.properties.get(id)
+        let property = self.properties.get(id);
+        if property.is_some() {
+            self.binds.track_prop(id);
+        }
+        property
     }
 
     pub fn get_property_mut(&mut self, id: PropertyId) -> Option<&mut Property> {
         self.properties.get_mut(id)
     }
 
-    /// Remove a property and the bindings watching it.
+    /// Remove a property with its binding and its watchers. The bindings that read it are
+    /// evaluated again.
     pub fn remove_property(&mut self, id: PropertyId) {
+        self.binds.notify_prop(id, &mut self.jobs);
         self.properties.remove(id);
-        self.bindings.remove(id);
+        self.watchers.remove(id);
+        self.binds.forget_prop(id);
     }
 
     pub fn get_property_by_name(&self, node_id: NodeId, name: &str) -> Option<&Property> {
-        if let Some(node) = self.arena.get_node(node_id) {
-            if let Some(property_id) = node.get_property(name) {
-                return self.get_property(property_id);
-            }
-        }
-        None
+        self.property_id(node_id, name).and_then(|id| self.get_property(id))
     }
 
     pub fn get_property_by_name_mut(
@@ -1583,56 +1676,93 @@ impl RmlEngine {
         id
     }
 
+    /// Call `callback_id` each time property `prop_id` changes (a watcher).
     pub fn bind_property_to_callback(&mut self, prop_id: PropertyId, callback_id: CallbackId) {
         // `entry` is `None` for a removed property: nothing to watch.
-        if let Some(entry) = self.bindings.entry(prop_id) {
+        if let Some(entry) = self.watchers.entry(prop_id) {
             entry.or_default().push(callback_id);
         }
     }
 
+    /// Call `callback_id` each time property `property_name` of node `node_name` changes.
+    /// The callback belongs to that node: it is freed with it.
     pub fn bind_node_property_to_callback(
         &mut self,
         node_name: &str,
         property_name: &str,
         callback_id: CallbackId,
     ) {
-        if let Some(node_id) = self.arena.id_to_node_id.get(node_name) {
-            if let Some(node) = self.arena.get_node(*node_id) {
-                if let Some(prop_id) = node.get_property(property_name) {
-                    self.bind_property_to_callback(prop_id, callback_id);
-                }
-            }
+        let Some(&node_id) = self.arena.id_to_node_id.get(node_name) else {
+            return;
+        };
+        if let Some(prop_id) = self.arena.get_node(node_id).and_then(|n| n.get_property(property_name)) {
+            self.bind_property_to_callback(prop_id, callback_id);
+            self.attach_callback(node_id, callback_id);
         }
     }
 
-    /// Run the pending property-change callbacks (bindings, `on_<prop>_changed` watchers,
-    /// signal handlers) until none is pending, so that a chain of bindings settles within a
-    /// single call instead of advancing one level per frame.
+    /// Do the work queued by property changes until none is left: evaluate the bindings
+    /// again, call the `on_<prop>_changed` watchers and signal handlers. A chain of bindings
+    /// settles within a single call instead of advancing one level per frame.
     ///
-    /// A callback queued N times runs N times (each signal emission is delivered). A binding
+    /// A binding is evaluated once per pass however many of its dependencies changed; a
+    /// watcher queued N times runs N times (each signal emission is delivered). A binding
     /// loop is cut after `MAX_CALLBACK_PASSES` passes: what is still pending is kept for the
-    /// next call, i.e. the next frame, and the loop is reported once on stderr.
+    /// next call, i.e. the next frame, and the loop is reported once on stderr (see
+    /// [`Self::binding_loop`]).
     pub fn run_callbacks(&mut self) {
-        for _ in 0..MAX_CALLBACK_PASSES {
-            if self.callbacks_to_eval.is_empty() {
+        // The jobs of the last passes, to name the bindings of a loop: they take turns, so
+        // the pending ones alone may be only part of it.
+        const TRACED_PASSES: usize = 10;
+        let mut traced: Vec<Job> = Vec::new();
+        for pass in 0..MAX_CALLBACK_PASSES {
+            if self.jobs.is_empty() {
                 return;
             }
-            let to_eval = std::mem::take(&mut self.callbacks_to_eval);
-            for cb_id in to_eval {
-                if let Some(callback) = self.callbacks.get(&cb_id).cloned() {
-                    callback(self);
+            let jobs = std::mem::take(&mut self.jobs);
+            if pass + TRACED_PASSES >= MAX_CALLBACK_PASSES && self.binding_loop.is_none() {
+                traced.extend_from_slice(&jobs);
+            }
+            for job in jobs {
+                match job {
+                    Job::Callback(id) => {
+                        if let Some(callback) = self.callbacks.get(&id).cloned() {
+                            callback(self);
+                        }
+                    }
+                    Job::Binding(id) => self.evaluate_binding(id),
                 }
             }
         }
-        if !self.callbacks_to_eval.is_empty() && !self.binding_loop_reported {
-            self.binding_loop_reported = true;
-            eprintln!(
-                "rml: property bindings did not settle after {} passes (binding loop?); \
-                 {} pending callbacks deferred to the next frame",
-                MAX_CALLBACK_PASSES,
-                self.callbacks_to_eval.len()
-            );
+        if !self.jobs.is_empty() && self.binding_loop.is_none() {
+            traced.extend_from_slice(&self.jobs);
+            let names = self.binding_names(&traced);
+            let report = if names.is_empty() {
+                format!(
+                    "binding loop: {} callbacks still pending after {} passes, deferred to the next frame",
+                    self.jobs.len(),
+                    MAX_CALLBACK_PASSES
+                )
+            } else {
+                const SHOWN: usize = 8;
+                let mut list = names.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
+                if names.len() > SHOWN {
+                    list.push_str(&format!(" and {} more", names.len() - SHOWN));
+                }
+                format!(
+                    "binding loop: {list} still changing after {MAX_CALLBACK_PASSES} passes, \
+                     deferred to the next frame"
+                )
+            };
+            eprintln!("rml: {report}");
+            self.binding_loop = Some(report);
         }
+    }
+
+    /// The first binding loop met by [`Self::run_callbacks`], if any: which properties kept
+    /// changing.
+    pub fn binding_loop(&self) -> Option<&str> {
+        self.binding_loop.as_deref()
     }
 
     pub fn get_node_type(&self, node_id: &str) -> Option<ItemTypeEnum> {
@@ -1651,6 +1781,7 @@ impl RmlEngine {
         if let Some(node_id) = self.get_node_id(node_id_str) {
             self.event_manager
                 .add_event_handler(event_type, node_id, callback_id);
+            self.attach_callback(node_id, callback_id);
         }
     }
 

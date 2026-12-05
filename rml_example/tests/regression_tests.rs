@@ -46,6 +46,29 @@ fn binding_loop_does_not_hang() {
     engine.run_callbacks();
     engine.set_property_of_node("root", "a", AbstractValue::Number(0.0));
     engine.run_callbacks();
+    // The report names the properties involved.
+    let report = engine.binding_loop().expect("loop reported");
+    assert!(report.contains("root.a") && report.contains("root.b"), "{report}");
+}
+
+#[test]
+fn binding_created_at_runtime() {
+    // A handler can bind a property; `$` works inside the closure.
+    let mut engine = rml!(
+        Node {
+            id: root
+            number w: 10
+            number v: 0
+            on_ready: {
+                engine.bind_property_of_node("root", "v", |engine| ($.root.w * 2.0).into());
+            }
+        }
+    );
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "v", -1.0), 20.0);
+    engine.set_property_of_node("root", "w", AbstractValue::Number(7.0));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "v", -1.0), 14.0);
 }
 
 #[test]
@@ -76,7 +99,6 @@ fn repeater_template_root_binding_is_reactive() {
 }
 
 #[test]
-#[ignore = "bug: `childrens[i]` reads are not registered as binding dependencies (phase 4)"]
 fn childrens_index_binding_is_reactive() {
     let mut engine = rml!(
         Node {
@@ -308,7 +330,6 @@ fn impure_fn_in_binding_compiles() {
 }
 
 #[test]
-#[ignore = "bug: properties read inside a fn called by a binding are not dependencies (phase 4)"]
 fn binding_through_fn_is_reactive() {
     let mut engine = rml!(
         Node {
@@ -662,4 +683,69 @@ fn model_rows_inserted_and_removed() {
     assert_eq!(shown_names(&engine), names(&["c", "d"]));
     // Each row is a Rectangle and a Text: one row added, two removed, nothing left behind.
     assert_eq!(engine.get_arena().len(), nodes_before + 2 - 4);
+}
+
+#[test]
+fn binding_waits_for_a_node_created_later() {
+    // `names_0` (the first row) doesn't exist when the binding is created: the binding is
+    // evaluated again when it appears, then follows its property, then its removal.
+    let mut engine = rml!(
+        Node {
+            id: root
+            string first: { engine.get_string_property_of_node("names_row_0", "name", "none".to_string()) }
+            Repeater {
+                id: names
+                model: names_model
+                model.name: string
+                Rectangle { id: names_row }
+            }
+        }
+    );
+    let first = |engine: &RmlEngine| engine.get_string_property_of_node("root", "first", "?".to_string());
+    engine.run_callbacks();
+    assert_eq!(first(&engine), "none");
+    let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    engine.attach_table_model("names_model", Box::new(Names(names(&["a", "b"]))));
+    engine.run_callbacks();
+    assert_eq!(first(&engine), "a");
+    engine.model_remove_row("names_model", 0);
+    engine.run_callbacks();
+    assert_eq!(first(&engine), "none", "row 0 removed (the next row keeps its own id)");
+}
+
+#[test]
+fn removed_rows_free_their_bindings_and_callbacks() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            Repeater {
+                id: names
+                model: names_model
+                model.name: string
+                Rectangle {
+                    id: row
+                    Text {
+                        id: row_label
+                        text: { $.names.model.name.clone() }
+                    }
+                    MouseArea {
+                        id: row_area
+                        on_click: { println!("{}", $.names.model.name); }
+                    }
+                }
+            }
+        }
+    );
+    let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    engine.attach_table_model("names_model", Box::new(Names(names(&["a", "b", "c"]))));
+    engine.run_callbacks();
+    let (bindings, callbacks) = (engine.binding_count(), engine.callback_count());
+    for i in 0..5 {
+        engine.model_insert_row("names_model", &[("name", AbstractValue::String(format!("n{i}")))]);
+        engine.model_remove_row("names_model", 0);
+        engine.run_callbacks();
+    }
+    assert_eq!(engine.binding_count(), bindings, "bindings");
+    assert_eq!(engine.callback_count(), callbacks, "callbacks");
+    assert_eq!(shown_names(&engine).len(), 3);
 }

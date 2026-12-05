@@ -1008,47 +1008,24 @@ impl RmlNode {
                                 return err;
                             }
 
-                            let block_string = block_ts.to_string();
-                            let related_property = find_related_property_for_binding(id.clone(), k_string, block_string);
-                            let binding_calls: Vec<proc_macro2::TokenStream> = related_property.iter().map(|(node, prop)| {
-                                quote! {
-                                    engine.bind_node_property_to_callback(#node, #prop, cb_id);
-                                }
-                            }).collect();
-
+                            // The engine evaluates the binding now, records what it reads, and
+                            // evaluates it again when one of those changes.
                             let temp_node_copy = temp_node.clone();
-
+                            let bind = quote! {
+                                engine.bind_property(#temp_node_copy, stringify!(#k_ident), move |engine: &mut RmlEngine| -> AbstractValue {
+                                    { #block_ts }.into()
+                                });
+                            };
                             if ancestor_is_repeater {
+                                // The closure takes a clone: `new_id` stays available after it.
                                 quote! {
                                     {
-                                        let new_id_b = new_id.clone();
                                         let new_id = new_id.clone();
-                                        let value: AbstractValue = { #block_ts } .into();
-                                        let node_name = engine.get_node(#temp_node_copy).map(|n| n.id.clone()).unwrap_or_default();
-                                        engine.set_property_of_node(&node_name, stringify!(#k_ident), value);
-
-                                        let captured_node_str: String = node_name.clone();
-                                        let cb_id = engine.add_callback( move |engine| {
-                                            let value: AbstractValue = { #block_ts } .into();
-                                            engine.set_property_of_node(&captured_node_str, stringify!(#k_ident), value);
-                                        });
-                                        let new_id = new_id_b.clone();
-                                        #(#binding_calls)*
+                                        #bind
                                     }
                                 }
                             } else {
-                                quote! {
-                                    let value: AbstractValue = { #block_ts } .into();
-                                    let node_name = engine.get_node(#temp_node_copy).map(|n| n.id.clone()).unwrap_or_default();
-                                    engine.set_property_of_node(&node_name, stringify!(#k_ident), value);
-
-                                    let captured_node_str: String = node_name.clone();
-                                    let cb_id = engine.add_callback( move |engine| {
-                                        let value: AbstractValue = { #block_ts } .into();
-                                        engine.set_property_of_node(&captured_node_str, stringify!(#k_ident), value);
-                                    });
-                                    #(#binding_calls)*
-                                }
+                                bind
                             }
                         }
                         _ => { quote! {} }
