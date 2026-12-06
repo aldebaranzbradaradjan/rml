@@ -25,6 +25,8 @@ Node {
         id: root_wheel_ma
         anchors: fill
         z_index: 10
+        // Wheel only: the clicks go to the delegates below.
+        accepted_buttons: none
         on_mouse_wheel: {
             use ::macroquad::input::KeyCode;
             let (_, dy) = ::macroquad::input::mouse_wheel();

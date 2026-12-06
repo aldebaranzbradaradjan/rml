@@ -119,6 +119,12 @@ async fn main() {
                 border_color: rgba(100, 100, 180, 255)
                 radius: 8
 
+                // Takes the clicks on the dialog: they don't reach the canvas below.
+                MouseArea {
+                    id: adj_block_ma
+                    anchors: fill
+                }
+
                 Text {
                     id: adj_title
                     anchors: horizontal_center | top

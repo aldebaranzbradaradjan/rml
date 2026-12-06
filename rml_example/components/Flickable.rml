@@ -52,11 +52,13 @@ Rectangle {
     }
 
     // Wheel area — defined last so it's topmost among the flickable's own nodes;
-    // consume_mouse_wheel prevents content children from handling the wheel too.
+    // consume_mouse_wheel prevents content children from handling the wheel too, and
+    // `accepted_buttons: none` lets the clicks go to the content and the scrollbars.
     MouseArea {
         id: flickable_root_wheel_area
         anchors: fill
         consume_mouse_wheel: true
+        accepted_buttons: none
         on_mouse_wheel: {
             let dy = get_mouse_wheel_delta_y!(engine);
             let dx = get_mouse_wheel_delta_x!(engine);

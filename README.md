@@ -221,6 +221,8 @@ The parts listed below barely works for some.
 
 * Bindings follow what they read at run time: a property, the children of a node, a node created later, including through the functions they call ✅
 
+* Mouse events as in QML: the MouseArea on top takes the presses, releases and clicks of the buttons it accepts (`accepted_buttons`, default `left`); the areas below don't get them. `consume_mouse_down: false` lets them through, and an area for the wheel or the hovering only declares `accepted_buttons: none`. Moves, wheel, enter and leave go to every area under the mouse, unless one stops them (`consume_mouse_wheel: true`...) ✅
+
 * As in QML, an assignment in RML code (`$.box.width = 50;`, `+=`...) replaces the binding of the property. The engine's setters (`engine.set_property_of_node`) keep it, and so do the assignments written in a component file: a component updates its own state (a Slider's value, a TextField's text) without removing a binding its user put there ✅
 
 ## Planned Features / TODO (not order by interest)

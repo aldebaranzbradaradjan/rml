@@ -568,7 +568,7 @@ fn wheel_goes_to_the_hovered_node_only() {
 #[test]
 fn consume_flag_does_not_leak_to_the_next_event() {
     // A node consuming one kind of event (here the mouse moves) must not stop the next
-    // event of the same frame at a node that has no `consume_*` flag for that event.
+    // event of the same frame at a node that lets that event through (`b`, on top of `a`).
     let mut engine = rml!(
         Node {
             id: root
@@ -581,6 +581,7 @@ fn consume_flag_does_not_leak_to_the_next_event() {
             }
             MouseArea {
                 id: b
+                consume_mouse_down: false
                 on_mouse_down: { $.root.b_downs += 1.0; }
             }
         }
@@ -651,7 +652,8 @@ fn node_ids_are_stable_and_never_reused() {
 fn handler_removing_a_hovered_node_mid_dispatch() {
     // The list of hovered nodes is computed before the handlers run. When a handler
     // removed a node, the shifted ids made the next deliveries hit the wrong nodes
-    // (here `killer` ran twice).
+    // (here `killer` ran twice). `killer` and `victim` let the press through to the nodes
+    // below them.
     let mut engine = rml!(
         Node {
             id: root
@@ -664,10 +666,12 @@ fn handler_removing_a_hovered_node_mid_dispatch() {
             }
             MouseArea {
                 id: victim
+                consume_mouse_down: false
                 on_mouse_down: { $.root.v += 1.0; }
             }
             MouseArea {
                 id: killer
+                consume_mouse_down: false
                 on_mouse_down: {
                     $.root.k += 1.0;
                     if let Some(n) = engine.get_node_id("victim") {
@@ -868,4 +872,81 @@ fn a_component_in_a_repeater_signals_its_own_item() {
     press(&mut engine, MouseButton::Left, 10.0, 60.0);
     release(&mut engine, MouseButton::Left, 10.0, 60.0);
     assert_eq!(num(&engine, "clicked"), 1.0);
+}
+
+#[test]
+fn the_mouse_area_on_top_takes_the_click() {
+    // As in QML: an area over another one (the OK button of the circles' dialog over the
+    // canvas) takes the press and the click; the area below gets neither. It used to get
+    // both: OK also added a circle.
+    let mut engine = rml!(
+        Node {
+            id: root
+            number below_downs: 0
+            number below_clicks: 0
+            number above_clicks: 0
+            MouseArea {
+                id: below
+                on_mouse_down: { $.root.below_downs += 1.0; }
+                on_click: { $.root.below_clicks += 1.0; }
+            }
+            MouseArea {
+                id: above
+                on_click: { $.root.above_clicks += 1.0; }
+            }
+        }
+    );
+    engine.run_callbacks();
+    place(&mut engine, "below", 0.0, 0.0, 300.0, 300.0);
+    place(&mut engine, "above", 10.0, 10.0, 100.0, 100.0);
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    release(&mut engine, MouseButton::Left, 50.0, 50.0);
+    assert_eq!(num(&engine, "above_clicks"), 1.0);
+    assert_eq!(num(&engine, "below_downs"), 0.0);
+    assert_eq!(num(&engine, "below_clicks"), 0.0);
+    // Outside the area on top, the area below gets the click.
+    press(&mut engine, MouseButton::Left, 200.0, 200.0);
+    release(&mut engine, MouseButton::Left, 200.0, 200.0);
+    assert_eq!(num(&engine, "below_downs"), 1.0);
+    assert_eq!(num(&engine, "below_clicks"), 1.0);
+}
+
+#[test]
+fn an_area_can_let_the_clicks_through() {
+    // `consume_mouse_down: false` lets the press and the click through; an area for the
+    // wheel only declares `accepted_buttons: none` (ListView, TableView, Flickable).
+    let mut engine = rml!(
+        Node {
+            id: root
+            number below_clicks: 0
+            number through_clicks: 0
+            number wheel: 0
+            MouseArea {
+                id: below
+                on_click: { $.root.below_clicks += 1.0; }
+            }
+            MouseArea {
+                id: through
+                consume_mouse_down: false
+                on_click: { $.root.through_clicks += 1.0; }
+            }
+            MouseArea {
+                id: wheel_only
+                accepted_buttons: none
+                consume_mouse_wheel: true
+                on_mouse_wheel: { $.root.wheel += 1.0; }
+            }
+        }
+    );
+    engine.run_callbacks();
+    for id in ["below", "through", "wheel_only"] {
+        place(&mut engine, id, 0.0, 0.0, 100.0, 100.0);
+    }
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    release(&mut engine, MouseButton::Left, 50.0, 50.0);
+    assert_eq!(num(&engine, "through_clicks"), 1.0);
+    assert_eq!(num(&engine, "below_clicks"), 1.0);
+    engine.dispatch_events(&[SystemEvent::MouseWheel { node_id: NodeId::default(), delta_x: 0.0, delta_y: 1.0 }]);
+    engine.run_callbacks();
+    assert_eq!(num(&engine, "wheel"), 1.0);
 }

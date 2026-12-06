@@ -2286,15 +2286,36 @@ impl RmlEngine {
             .any(|t| t == name || t == "all")
     }
 
-    /// Whether `node` consumes the event (its `consume_*` flag; no flag → not consumed). When
-    /// the flag exists, it is also recorded in `current_event_consumed`.
+    /// Whether `node` stops the event, so that the nodes below don't get it: its `consume_*`
+    /// flag, or [`Self::consumed_by_default`] when it has none. Recorded in
+    /// `current_event_consumed`.
     fn consumes(&mut self, node: NodeId, flag: &str) -> bool {
-        match self.get_property_by_name(node, flag) {
-            Some(consume) => {
-                self.current_event_consumed = consume.value.to_bool().unwrap_or(false);
-                self.current_event_consumed
+        self.current_event_consumed = match self.get_property_by_name(node, flag) {
+            Some(consume) => consume.value.to_bool().unwrap_or(false),
+            None => self.consumed_by_default(node, flag),
+        };
+        self.current_event_consumed
+    }
+
+    /// As in QML, the MouseArea on top takes the presses, releases and clicks of the buttons
+    /// it accepts: the nodes below don't get them. It lets them through with
+    /// `consume_mouse_down: false` (the release and the click too, unless `consume_mouse_up`
+    /// or `consume_mouse_click` say otherwise). An area for the wheel or the hovering only
+    /// declares `accepted_buttons: none`. Other events, and other nodes (TextInput), go
+    /// through.
+    fn consumed_by_default(&self, node: NodeId, flag: &str) -> bool {
+        let is_mouse_area = self
+            .get_node(node)
+            .is_some_and(|n| n.node_type == ItemTypeEnum::MouseArea);
+        match flag {
+            "consume_mouse_down" => is_mouse_area,
+            "consume_mouse_up" | "consume_mouse_click" => {
+                match self.get_property_by_name(node, "consume_mouse_down") {
+                    Some(down) => down.value.to_bool().unwrap_or(false),
+                    None => is_mouse_area,
+                }
             }
-            None => false,
+            _ => false,
         }
     }
 
