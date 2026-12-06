@@ -950,3 +950,116 @@ fn an_area_can_let_the_clicks_through() {
     engine.run_callbacks();
     assert_eq!(num(&engine, "wheel"), 1.0);
 }
+
+// ---------------------------------------------------------------------------
+// Keyboard (dispatched without a window: the events of one frame by hand)
+// ---------------------------------------------------------------------------
+
+fn text_field() -> RmlEngine {
+    let mut engine = rml!(
+        import "components"
+        Node {
+            id: root
+            TextField { id: field }
+        }
+    );
+    engine.run_callbacks();
+    engine
+}
+
+fn set_text(engine: &mut RmlEngine, text: &str, cursor: f32) {
+    engine.set_property_of_node("field_input", "text", AbstractValue::String(text.into()));
+    engine.set_property_of_node("field_input", "cursor_pos", AbstractValue::Number(cursor));
+    engine.set_property_of_node("field_input", "selection_anchor", AbstractValue::Number(cursor));
+    engine.run_callbacks();
+    engine.set_focused_node("field_input");
+}
+
+/// The events of a key pressed in this frame, with the modifiers held at its press.
+fn key_press(key: KeyCode, mods: KeyMods) -> [SystemEvent; 2] {
+    [
+        SystemEvent::KeyPressed { node_id: NodeId::default(), key, mods },
+        SystemEvent::KeyDown { node_id: NodeId::default(), key, mods },
+    ]
+}
+
+fn field_text(engine: &RmlEngine) -> String {
+    engine.get_string_property_of_node("field", "text", "?".to_string())
+}
+
+#[test]
+fn quick_ctrl_a_backspace_then_typing() {
+    // In the cells editor, Ctrl+A, Backspace, 9 gave "a9": a key pressed and released
+    // within one frame had no KeyDown (Backspace lost), and Ctrl was read once released
+    // (no select all, and the 'a' typed). Each key down of the frame now has a KeyDown,
+    // with the modifiers held at its press.
+    let mut engine = text_field();
+    set_text(&mut engine, "12", 2.0);
+    let ctrl = KeyMods { ctrl: true, ..Default::default() };
+    let mut frame = Vec::new();
+    frame.extend(key_press(KeyCode::LeftControl, KeyMods::default()));
+    frame.extend(key_press(KeyCode::A, ctrl));
+    engine.dispatch_events(&frame);
+    engine.run_callbacks();
+    engine.dispatch_events(&key_press(KeyCode::Backspace, KeyMods::default()));
+    engine.run_callbacks();
+    engine.dispatch_events(&[SystemEvent::CharInput { node_id: NodeId::default(), ch: '9' }]);
+    engine.run_callbacks();
+    assert_eq!(field_text(&engine), "9");
+}
+
+#[test]
+fn shift_left_selects_one_character() {
+    // The key handler of TextField runs once per key down; it handled every key at each
+    // run: with Shift held, Shift+Left moved twice (and Ctrl+V pasted twice).
+    let mut engine = text_field();
+    set_text(&mut engine, "abc", 3.0);
+    let shift = KeyMods { shift: true, ..Default::default() };
+    let mut frame = vec![SystemEvent::KeyDown { node_id: NodeId::default(), key: KeyCode::LeftShift, mods: shift }];
+    frame.extend(key_press(KeyCode::Left, shift));
+    engine.dispatch_events(&frame);
+    engine.run_callbacks();
+    let num = |prop| engine.get_number_property_of_node("field_input", prop, -1.0);
+    assert_eq!((num("cursor_pos"), num("selection_anchor")), (2.0, 3.0));
+}
+
+#[test]
+fn text_goes_to_the_focused_text_input_only() {
+    // The characters typed and Enter go to the focused TextInput when it is enabled.
+    let mut engine = rml!(
+        Node {
+            id: root
+            string typed: ""
+            number submits: 0
+            TextInput {
+                id: input
+                on_char_input: {
+                    if let Some(SystemEvent::CharInput { ch, .. }) = engine.current_event {
+                        $.root.typed = format!("{}{}", $.root.typed, ch);
+                    }
+                }
+                on_submit: { $.root.submits += 1.0; }
+            }
+            Node { id: other }
+        }
+    );
+    engine.run_callbacks();
+    let typed = |engine: &RmlEngine| engine.get_string_property_of_node("root", "typed", "?".to_string());
+    let frame = [
+        SystemEvent::CharInput { node_id: NodeId::default(), ch: 'x' },
+        SystemEvent::Submit { node_id: NodeId::default() },
+    ];
+    // No focus: dropped.
+    engine.dispatch_events(&frame);
+    engine.run_callbacks();
+    assert_eq!((typed(&engine).as_str(), num(&engine, "submits")), ("", 0.0));
+    engine.set_focused_node("input");
+    engine.dispatch_events(&frame);
+    engine.run_callbacks();
+    assert_eq!((typed(&engine).as_str(), num(&engine, "submits")), ("x", 1.0));
+    // Disabled: dropped.
+    engine.set_property_of_node("input", "enabled", AbstractValue::Bool(false));
+    engine.dispatch_events(&frame);
+    engine.run_callbacks();
+    assert_eq!((typed(&engine).as_str(), num(&engine, "submits")), ("x", 1.0));
+}

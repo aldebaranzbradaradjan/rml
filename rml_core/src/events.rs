@@ -1,5 +1,8 @@
+use macroquad::input::utils::{register_input_subscriber, repeat_all_miniquad_input};
+use macroquad::miniquad::{self, KeyMods};
 use macroquad::prelude::*;
 use std::collections::HashSet;
+use std::sync::Mutex;
 use crate::{CallbackId, NodeId};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -18,10 +21,11 @@ pub enum SystemEvent {
     WindowFocus { node_id: NodeId },
     WindowLostFocus { node_id: NodeId },
 
-    // Keyboard events
-    KeyDown { node_id: NodeId, key: KeyCode },
-    KeyUp { node_id: NodeId, key: KeyCode },
-    KeyPressed { node_id: NodeId, key: KeyCode },
+    // Keyboard events. `mods`: the modifiers held when the key went down (KeyUp: when it
+    // went up).
+    KeyDown { node_id: NodeId, key: KeyCode, mods: KeyMods },
+    KeyUp { node_id: NodeId, key: KeyCode, mods: KeyMods },
+    KeyPressed { node_id: NodeId, key: KeyCode, mods: KeyMods },
 
     // TextInput events
     Submit { node_id: NodeId },
@@ -99,6 +103,55 @@ pub struct EventManager {
     
     // Window state
     window_size: (f32, f32),
+
+    // Macroquad input subscriber giving the keys and characters with their modifiers
+    // (registered at the first frame).
+    input_subscriber: Option<usize>,
+}
+
+/// The key presses and the characters of a frame, in order, each with the modifiers held
+/// when it came: a Ctrl+A pressed and released within one frame is still a Ctrl+A.
+#[derive(Default)]
+struct FrameKeys {
+    presses: Vec<(KeyCode, KeyMods)>,
+    chars: Vec<(char, KeyMods)>,
+}
+
+impl miniquad::EventHandler for FrameKeys {
+    fn update(&mut self) {}
+    fn draw(&mut self) {}
+    fn key_down_event(&mut self, key: KeyCode, mods: KeyMods, repeat: bool) {
+        if !repeat {
+            self.presses.push((key, mods));
+        }
+    }
+    fn char_event(&mut self, ch: char, mods: KeyMods, _repeat: bool) {
+        self.chars.push((ch, mods));
+    }
+}
+
+/// The event of a character typed: Enter submits; a character typed with Ctrl is a
+/// shortcut, not text (unless with Alt too: AltGr is Ctrl+Alt on Windows).
+fn text_event(ch: char, mods: KeyMods) -> Option<SystemEvent> {
+    if ch == '\r' || ch == '\n' {
+        Some(SystemEvent::Submit { node_id: NodeId::default() })
+    } else if !ch.is_control() && !(mods.ctrl && !mods.alt) {
+        Some(SystemEvent::CharInput { node_id: NodeId::default(), ch })
+    } else {
+        None
+    }
+}
+
+/// Input subscribers of the dropped event managers: macroquad can't remove one, so the next
+/// event manager takes it over instead of registering another.
+static FREE_SUBSCRIBERS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+impl Drop for EventManager {
+    fn drop(&mut self) {
+        if let (Some(id), Ok(mut free)) = (self.input_subscriber.take(), FREE_SUBSCRIBERS.lock()) {
+            free.push(id);
+        }
+    }
 }
 
 impl EventManager {
@@ -112,7 +165,25 @@ impl EventManager {
             pressed_nodes: Vec::new(),
             focused_node: None,
             window_size: (800.0, 600.0),
+            input_subscriber: None,
         }
+    }
+
+    fn input_subscriber(&mut self) -> usize {
+        if let Some(id) = self.input_subscriber {
+            return id;
+        }
+        let reused = FREE_SUBSCRIBERS.lock().ok().and_then(|mut free| free.pop());
+        let id = match reused {
+            Some(id) => {
+                // Without the input that came since its event manager was dropped.
+                repeat_all_miniquad_input(&mut FrameKeys::default(), id);
+                id
+            }
+            None => register_input_subscriber(),
+        };
+        self.input_subscriber = Some(id);
+        id
     }
     
     pub fn add_event_handler(&mut self, event_type: EventType, node_id: NodeId, callback_id: CallbackId) {
@@ -218,18 +289,42 @@ impl EventManager {
             events.push(SystemEvent::MouseWheel { node_id: NodeId::default(), delta_x: wheel_x, delta_y: wheel_y });
         }
         
-        // Check keyboard events
-        for key in get_keys_pressed() {
-            events.push(SystemEvent::KeyPressed { node_id: NodeId::default(), key });
+        // Keyboard: the presses and the characters of the frame, in order, with the
+        // modifiers held at each.
+        let mut keys = FrameKeys::default();
+        repeat_all_miniquad_input(&mut keys, self.input_subscriber());
+        // The characters come from `keys`; macroquad's queue is emptied, not to grow.
+        while get_char_pressed().is_some() {}
+        let held = KeyMods {
+            shift: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift),
+            ctrl: is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl),
+            alt: is_key_down(KeyCode::LeftAlt) || is_key_down(KeyCode::RightAlt),
+            logo: is_key_down(KeyCode::LeftSuper) || is_key_down(KeyCode::RightSuper),
+        };
+        // A key pressed in this frame has the modifiers of its press, a key held since
+        // before those held now.
+        let mods_of = |key: KeyCode| {
+            keys.presses.iter().rev().find(|(k, _)| *k == key).map_or(held, |(_, m)| *m)
+        };
+        for &(key, mods) in &keys.presses {
+            events.push(SystemEvent::KeyPressed { node_id: NodeId::default(), key, mods });
         }
-        
-        for key in get_keys_down() {
-            events.push(SystemEvent::KeyDown { node_id: NodeId::default(), key });
+        // A key pressed and released within the frame was down too.
+        let mut down: Vec<KeyCode> = get_keys_down().into_iter().collect();
+        for &(key, _) in &keys.presses {
+            if !down.contains(&key) {
+                down.push(key);
+            }
         }
-        
+        for key in down {
+            events.push(SystemEvent::KeyDown { node_id: NodeId::default(), key, mods: mods_of(key) });
+        }
         for key in get_keys_released() {
-            events.push(SystemEvent::KeyUp { node_id: NodeId::default(), key });
+            events.push(SystemEvent::KeyUp { node_id: NodeId::default(), key, mods: held });
         }
+
+        // Text typed, for the focused TextInput.
+        events.extend(keys.chars.into_iter().filter_map(|(ch, mods)| text_event(ch, mods)));
         
         // Check window resize
         let current_size = (screen_width(), screen_height());
@@ -243,5 +338,23 @@ impl EventManager {
         }
         
         events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn characters_typed_with_ctrl_are_shortcuts() {
+        let mods = |ctrl, alt| KeyMods { ctrl, alt, ..Default::default() };
+        let ch = |c| Some(SystemEvent::CharInput { node_id: NodeId::default(), ch: c });
+        assert_eq!(text_event('a', mods(false, false)), ch('a'));
+        // Ctrl+A: select all, not an 'a'.
+        assert_eq!(text_event('a', mods(true, false)), None);
+        // AltGr+0 on Windows (Ctrl+Alt): the '@' of a French keyboard.
+        assert_eq!(text_event('@', mods(true, true)), ch('@'));
+        assert_eq!(text_event('\r', mods(false, false)), Some(SystemEvent::Submit { node_id: NodeId::default() }));
+        assert_eq!(text_event('\u{8}', mods(false, false)), None);
     }
 }

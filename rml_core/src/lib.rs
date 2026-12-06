@@ -13,6 +13,7 @@ pub use names::{PropName, PropertyMap};
 pub use binding::BindingId;
 use binding::{Bindings, Job};
 pub use events::{EventManager, EventType, SystemEvent};
+pub use macroquad::miniquad::KeyMods;
 pub use model::RmlTableModel;
 use model::{FixedCountModel, ModelView, StoredModel, VirtualView};
 pub use properties::{AbstractValue, Property};
@@ -191,6 +192,12 @@ pub struct RmlEngine {
     pub clipboard: String,
     // key_repeat_state: (first_press_time, last_fire_time)
     key_repeat_state: HashMap<u32, (f64, f64)>,
+    // The keys of the events being dispatched (pressed in this frame; down, i.e. held or
+    // pressed in this frame), and the time of the frame: the keyboard state the handlers
+    // see, also without a window (tests).
+    frame_keys_pressed: Vec<macroquad::prelude::KeyCode>,
+    frame_keys_down: Vec<macroquad::prelude::KeyCode>,
+    now: f64,
 
     // ── Event-list cache ───────────────────────────────────────────────────────
     // Nodes under the mouse, rebuilt only when the mouse moves or something that affects
@@ -242,6 +249,9 @@ impl RmlEngine {
             clip_stack: Vec::new(),
             clipboard: String::new(),
             key_repeat_state: HashMap::new(),
+            frame_keys_pressed: Vec::new(),
+            frame_keys_down: Vec::new(),
+            now: 0.0,
             hovered_cache: Vec::new(),
             hovered_cache_pos: (u32::MAX, u32::MAX),
             t_ev_input: 0, t_ev_enter: 0, t_ev_events: 0, t_ev_callbacks: 0,
@@ -258,17 +268,41 @@ impl RmlEngine {
         r
     }
 
-    // Returns true on first press and then repeatedly after repeat_delay, every repeat_rate seconds.
+    /// The modifiers (shift, ctrl, alt, logo) of the key event being handled: those held
+    /// when its key went down, even when released within the same frame (a quick Ctrl+A).
+    /// None outside a key handler.
+    pub fn key_modifiers(&self) -> KeyMods {
+        match &self.current_event {
+            Some(SystemEvent::KeyDown { mods, .. })
+            | Some(SystemEvent::KeyUp { mods, .. })
+            | Some(SystemEvent::KeyPressed { mods, .. }) => *mods,
+            _ => KeyMods::default(),
+        }
+    }
+
+    /// The time (s) of the current frame, read from macroquad by `process_events` (0 when
+    /// the events are dispatched without a window).
+    pub fn now(&self) -> f64 {
+        self.now
+    }
+
+    /// Whether `key` was pressed in this frame (its KeyPressed event is being dispatched).
+    pub fn is_key_pressed(&self, key: macroquad::prelude::KeyCode) -> bool {
+        self.frame_keys_pressed.contains(&key)
+    }
+
+    /// Returns true on first press and then repeatedly after repeat_delay, every
+    /// repeat_rate seconds. The state of the key is the one of the events dispatched in this
+    /// frame (see [`Self::is_key_pressed`]); `now` is the time, e.g. [`Self::now`].
     pub fn is_key_active(&mut self, key: macroquad::prelude::KeyCode, now: f64) -> bool {
-        use macroquad::prelude::{is_key_down, is_key_pressed};
         const REPEAT_DELAY: f64 = 0.4;
         const REPEAT_RATE: f64 = 0.04;
         let key_id = key as u32;
-        if is_key_pressed(key) {
+        if self.is_key_pressed(key) {
             self.key_repeat_state.insert(key_id, (now, now));
             return true;
         }
-        if is_key_down(key) {
+        if self.frame_keys_down.contains(&key) {
             if let Some((first, last)) = self.key_repeat_state.get_mut(&key_id) {
                 if now - *first >= REPEAT_DELAY && now - *last >= REPEAT_RATE {
                     *last = now;
@@ -1862,6 +1896,17 @@ impl RmlEngine {
         }
         let hovered_nodes = self.hovered_cache.clone();
 
+        // The keyboard state the key handlers see (is_key_pressed, is_key_active).
+        self.frame_keys_pressed.clear();
+        self.frame_keys_down.clear();
+        for event in events {
+            match event {
+                SystemEvent::KeyPressed { key, .. } => self.frame_keys_pressed.push(*key),
+                SystemEvent::KeyDown { key, .. } => self.frame_keys_down.push(*key),
+                _ => {}
+            }
+        }
+
         let focused_node = self.event_manager.get_focused_node();
         let mut current_hovered_nodes = Vec::new();
         self.current_event_consumed = false;
@@ -1899,28 +1944,44 @@ impl RmlEngine {
                 }
 
                 // key events
-                SystemEvent::KeyUp { node_id: _, key } => {
+                SystemEvent::KeyUp { node_id: _, key, mods } => {
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyUp {
                             node_id,
                             key: *key,
+                            mods: *mods,
                         });
                     }
                 }
-                SystemEvent::KeyDown { node_id: _, key } => {
+                SystemEvent::KeyDown { node_id: _, key, mods } => {
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyDown {
                             node_id,
                             key: *key,
+                            mods: *mods,
                         });
                     }
                 }
-                SystemEvent::KeyPressed { node_id: _, key } => {
+                SystemEvent::KeyPressed { node_id: _, key, mods } => {
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyPressed {
                             node_id,
                             key: *key,
+                            mods: *mods,
                         });
+                    }
+                }
+
+                // Text typed: the TextInput focused when it comes (a click of the same
+                // frame may have moved the focus).
+                SystemEvent::CharInput { node_id: _, ch } => {
+                    if let Some(node_id) = self.focused_text_input() {
+                        self.handle_system_event(&SystemEvent::CharInput { node_id, ch: *ch });
+                    }
+                }
+                SystemEvent::Submit { node_id: _ } => {
+                    if let Some(node_id) = self.focused_text_input() {
+                        self.handle_system_event(&SystemEvent::Submit { node_id });
                     }
                 }
 
@@ -2156,6 +2217,7 @@ impl RmlEngine {
 
     pub fn process_events(&mut self) -> Vec<SystemEvent> {
         let _t0 = std::time::Instant::now();
+        self.now = macroquad::prelude::get_time();
 
         // Update from macroquad input
         let events = self.event_manager.update_from_macroquad();
@@ -2164,60 +2226,6 @@ impl RmlEngine {
         // Mouse, keyboard and window events → node handlers.
         self.dispatch_events(&events);
 
-        let _t2 = std::time::Instant::now();
-        // TextInput character processing for the focused node.
-        // Always drain the char buffer — if nothing is focused the chars are
-        // discarded so they don't accumulate and burst into the next focused field.
-        let focused_is_text_input = self
-            .event_manager
-            .get_focused_node()
-            .and_then(|id| self.get_node(id))
-            .map(|n| n.node_type == ItemTypeEnum::TextInput)
-            .unwrap_or(false)
-            && self
-                .event_manager
-                .get_focused_node()
-                .map(|id| self.is_node_enabled(id))
-                .unwrap_or(true);
-        if !focused_is_text_input {
-            while macroquad::prelude::get_char_pressed().is_some() {}
-        }
-        if let Some(focused_id) = self.event_manager.get_focused_node() {
-            if self
-                .get_node(focused_id)
-                .map(|n| n.node_type == ItemTypeEnum::TextInput)
-                .unwrap_or(false)
-            {
-                use macroquad::prelude::{get_char_pressed, is_key_down, KeyCode};
-                let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
-
-                // Drain char buffer: fire CharInput for printable chars, Submit for Enter.
-                // All text/cursor/selection management is handled by the component via
-                // on_char_input and on_key_down callbacks.
-                let mut chars_to_fire: Vec<(bool, char)> = Vec::new(); // (is_submit, ch)
-                while let Some(ch) = get_char_pressed() {
-                    if ch == '\r' || ch == '\n' {
-                        chars_to_fire.push((true, ch));
-                    } else if !ch.is_control() && !ctrl {
-                        chars_to_fire.push((false, ch));
-                    }
-                }
-                for (is_submit, ch) in chars_to_fire {
-                    if is_submit {
-                        self.handle_system_event(&SystemEvent::Submit {
-                            node_id: focused_id,
-                        });
-                    } else {
-                        self.handle_system_event(&SystemEvent::CharInput {
-                            node_id: focused_id,
-                            ch,
-                        });
-                    }
-                }
-            }
-        }
-
-        self.t_ev_events += _t2.elapsed().as_micros() as u64;
         let _t3 = std::time::Instant::now();
 
         // Run any property change callbacks that might have been triggered by a property set
@@ -2268,6 +2276,15 @@ impl RmlEngine {
 
         self.t_ev_callbacks += _t3.elapsed().as_micros() as u64;
         events
+    }
+
+    /// The focused node when it is an enabled TextInput: the one that gets the text typed
+    /// (CharInput, Submit). The text typed while no TextInput has the focus is dropped.
+    fn focused_text_input(&self) -> Option<NodeId> {
+        self.event_manager.get_focused_node().filter(|&id| {
+            self.get_node(id).is_some_and(|n| n.node_type == ItemTypeEnum::TextInput)
+                && self.is_node_enabled(id)
+        })
     }
 
     /// Mouse buttons a node reacts to (`accepted_buttons: left | right`, `all`; default
@@ -2534,6 +2551,7 @@ pub mod prelude {
         AbstractValue,
         EventType,
         ItemTypeEnum,
+        KeyMods,
         NodeId,
         Property,
         RmlEngine,
