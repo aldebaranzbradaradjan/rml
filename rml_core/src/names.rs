@@ -137,6 +137,30 @@ impl fmt::Debug for PropertyMap {
     }
 }
 
+macro_rules! known_names {
+    ($($name:ident),* $(,)?) => {
+        /// The names read by the engine at each frame (layout, drawing, hit-testing),
+        /// interned once: reading a property by its interned name skips the name table.
+        pub(crate) struct Names {
+            $(pub(crate) $name: PropName,)*
+        }
+
+        /// See [`Names`].
+        pub(crate) fn names() -> &'static Names {
+            static NAMES: OnceLock<Names> = OnceLock::new();
+            NAMES.get_or_init(|| Names { $($name: PropName::intern(stringify!($name)),)* })
+        }
+    };
+}
+
+known_names!(
+    x, y, width, height, anchors, margins, top_margin, bottom_margin, left_margin, right_margin,
+    spacing, visible, enabled, clip, radius, z_index, color, border_width, border_color,
+    text, font, font_size, max_width, line_height, rendering, debug, debug_color, source,
+    keep_aspect_ratio, computed_x, computed_y, computed_width, computed_height,
+    implicit_width, implicit_height,
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +190,11 @@ mod tests {
         assert_eq!(map.len(), 2);
         assert_eq!(map.remove("names_test_y"), Some(y));
         assert_eq!(map.keys().collect::<Vec<_>>(), vec!["names_test_x"]);
+    }
+
+    #[test]
+    fn known_names_are_the_interned_names() {
+        assert_eq!(names().computed_width, PropName::intern("computed_width"));
+        assert_eq!(names().x.as_str(), "x");
     }
 }

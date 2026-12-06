@@ -4,6 +4,7 @@ use std::collections::{HashMap};
 use indexmap::IndexSet;
 use slotmap::SlotMap;
 
+use crate::layout::{Anchor, Geometry, Positioned, TextCache};
 use crate::PropertyId;
 pub use crate::names::PropertyMap;
 
@@ -39,6 +40,15 @@ pub struct ArenaNode {
     pub has_overlay_descendant: bool,
     /// Creation order: among nodes at the same z, a later node is above an earlier one.
     pub seq: u64,
+    /// The absolute geometry computed by the last layout, in window coordinates (also in
+    /// the `computed_*` properties, for the bindings).
+    pub geometry: Geometry,
+    /// The `anchors` property, parsed when it is set.
+    pub(crate) anchors: Box<[Anchor]>,
+    /// The place given by a Row or Column parent, instead of the node's own anchors.
+    pub(crate) positioned: Option<Positioned>,
+    /// A Text's lines and sizes, kept until its text, font or width change.
+    pub(crate) text: Option<Box<TextCache>>,
 }
 
 impl ArenaNode {
@@ -52,6 +62,10 @@ impl ArenaNode {
             z_index_cache: 0.0,
             has_overlay_descendant: false,
             seq: 0,
+            geometry: Geometry::default(),
+            anchors: Box::default(),
+            positioned: None,
+            text: None,
         }
     }
 
@@ -100,6 +114,10 @@ impl ArenaTree {
             z_index_cache: 0.0,
             has_overlay_descendant: false,
             seq,
+            geometry: Geometry::default(),
+            anchors: Box::default(),
+            positioned: None,
+            text: None,
         });
         self.id_to_node_id.insert(id, node_id);
         self.root.get_or_insert(node_id);

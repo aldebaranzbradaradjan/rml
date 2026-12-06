@@ -273,8 +273,8 @@ Rectangle {
     }
 
     // Transparent measurement nodes for cursor/anchor pixel positions.
-    // implicit_width is set by the draw code after actual rendering (draw_text_ex),
-    // so it carries the exact kerning-accurate width. scroll_offset is updated here
+    // implicit_width is set by the layout, before drawing: the sum of the advances of
+    // the characters, where the next one is drawn. scroll_offset is updated here
     // in the same frame the width changes, keeping cursor/scroll always consistent.
     Text {
         id: text_field_root_cursor_measure

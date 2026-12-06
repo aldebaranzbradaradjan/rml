@@ -1063,3 +1063,148 @@ fn text_goes_to_the_focused_text_input_only() {
     engine.run_callbacks();
     assert_eq!((typed(&engine).as_str(), num(&engine, "submits")), ("x", 1.0));
 }
+
+// ---------------------------------------------------------------------------
+// Layout (without a window: no Text, measured with macroquad's fonts)
+// ---------------------------------------------------------------------------
+
+fn geometry(engine: &RmlEngine, id: &str) -> (f32, f32, f32, f32) {
+    let get = |prop| engine.get_number_property_of_node(id, prop, f32::NAN);
+    (get("computed_x"), get("computed_y"), get("computed_width"), get("computed_height"))
+}
+
+#[test]
+fn layout_places_by_anchors_and_margins() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            anchors: fill
+            Rectangle {
+                id: filled
+                anchors: fill
+                margins: 10
+            }
+            Rectangle {
+                id: corner
+                anchors: right | bottom
+                width: 50
+                height: 20
+                right_margin: 5
+                bottom_margin: 5
+            }
+            Rectangle {
+                id: centered
+                anchors: center
+                width: 100
+                height: 40
+                margins: 7
+            }
+        }
+    );
+    engine.run_callbacks();
+    engine.layout((400.0, 300.0));
+    assert_eq!(geometry(&engine, "root"), (0.0, 0.0, 400.0, 300.0));
+    assert_eq!(geometry(&engine, "filled"), (10.0, 10.0, 380.0, 280.0));
+    assert_eq!(geometry(&engine, "corner"), (345.0, 275.0, 50.0, 20.0));
+    // `center` alone: no margin.
+    assert_eq!(geometry(&engine, "centered"), (150.0, 130.0, 100.0, 40.0));
+    // The window grows: laid out again.
+    engine.layout((500.0, 300.0));
+    assert_eq!(geometry(&engine, "corner"), (445.0, 275.0, 50.0, 20.0));
+}
+
+#[test]
+fn anchors_set_at_run_time_are_followed() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            anchors: fill
+            Rectangle {
+                id: box1
+                width: 50
+                height: 20
+            }
+        }
+    );
+    engine.run_callbacks();
+    engine.layout((400.0, 300.0));
+    assert_eq!(geometry(&engine, "box1"), (0.0, 0.0, 50.0, 20.0));
+    engine.set_property_of_node("box1", "anchors", AbstractValue::String("right__bottom".into()));
+    engine.layout((400.0, 300.0));
+    assert_eq!(geometry(&engine, "box1"), (350.0, 280.0, 50.0, 20.0));
+}
+
+#[test]
+fn a_column_stacks_its_children() {
+    // The size of a Column comes from the last geometry of its children: it settles at the
+    // next frames, the children being centered in it.
+    let mut engine = rml!(
+        Node {
+            id: root
+            anchors: fill
+            Column {
+                id: col
+                spacing: 5
+                Rectangle { id: first  width: 40 height: 10 }
+                Rectangle { id: second width: 20 height: 30 }
+            }
+        }
+    );
+    engine.run_callbacks();
+    for _ in 0..4 {
+        engine.layout((400.0, 300.0));
+    }
+    assert_eq!(geometry(&engine, "col"), (0.0, 0.0, 40.0, 45.0));
+    assert_eq!(geometry(&engine, "first"), (0.0, 0.0, 40.0, 10.0));
+    assert_eq!(geometry(&engine, "second"), (10.0, 15.0, 20.0, 30.0));
+    // A Column positions its children without rewriting their anchors.
+    assert_eq!(engine.get_string_property_of_node("second", "anchors", "?".into()), "");
+}
+
+#[test]
+fn a_binding_on_a_geometry_settles_in_the_same_layout() {
+    // `computed_*` are written by the layout; the bindings that read them are evaluated
+    // before drawing, and the tree laid out again: no frame shows the old value.
+    let mut engine = rml!(
+        Node {
+            id: root
+            anchors: fill
+            Rectangle {
+                id: a
+                anchors: fill
+                margins: 10
+            }
+            Rectangle {
+                id: b
+                height: 10
+                width: { $.a.computed_width / 2.0 }
+                x: { $.a.computed_x + $.a.computed_width - $.b.computed_width }
+            }
+        }
+    );
+    engine.run_callbacks();
+    engine.layout((400.0, 300.0));
+    assert_eq!(geometry(&engine, "b"), (200.0, 0.0, 190.0, 10.0));
+    assert!(engine.layout_loop().is_none());
+}
+
+#[test]
+fn a_layout_that_never_settles_is_reported() {
+    // The width of `w` follows its own computed width, plus one: it grows at each layout.
+    let mut engine = rml!(
+        Node {
+            id: root
+            anchors: fill
+            Rectangle {
+                id: w
+                height: 10
+                width: { $.w.computed_width + 1.0 }
+            }
+        }
+    );
+    engine.run_callbacks();
+    for _ in 0..3 {
+        engine.layout((400.0, 300.0));
+    }
+    assert!(engine.layout_loop().is_some_and(|report| report.contains("layout loop")));
+}

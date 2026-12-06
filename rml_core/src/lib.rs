@@ -3,6 +3,7 @@ mod binding;
 pub mod color;
 pub mod draw;
 pub mod events;
+pub mod layout;
 pub mod model;
 pub mod names;
 pub mod properties;
@@ -10,6 +11,8 @@ pub mod properties;
 use arena::ArenaNodeId;
 pub use arena::{ArenaNode, ArenaTree, ItemTypeEnum, NodeId, PropertyName};
 pub use names::{PropName, PropertyMap};
+use names::names;
+pub use layout::Geometry;
 pub use binding::BindingId;
 use binding::{Bindings, Job};
 pub use events::{EventManager, EventType, SystemEvent};
@@ -206,6 +209,24 @@ pub struct RmlEngine {
     hovered_cache: Vec<NodeId>,
     hovered_cache_pos: (u32, u32), // bit-cast f32 so PartialEq is exact
 
+    // ── Layout (see `layout`) ──────────────────────────────────────────────────
+    /// Counts what can change the layout: property values, nodes and properties added or
+    /// removed, fonts.
+    changes: u64,
+    /// `changes` when the last layout started: equal when that layout changed nothing and
+    /// nothing changed since, so that laying out again would give the same result.
+    layout_seen: u64,
+    /// The window size of the last layout.
+    layout_window: Option<(f32, f32)>,
+    /// The DPI scale during a layout (read when a text is measured).
+    pass_dpi: Option<f32>,
+    /// Bumped when the fonts change: the texts are measured again.
+    fonts_generation: u32,
+    /// Frames in a row whose layout didn't settle (see `layout::LOOP_FRAMES`).
+    unsettled_frames: u32,
+    /// Report of the first layout loop met.
+    layout_loop: Option<String>,
+
     // ── Perf timing accumulators (μs, reset by take_timing()) ─────────────────
     pub t_ev_input:    u64, // update_from_macroquad + cache rebuild
     pub t_ev_enter:    u64, // mouse enter/leave loop
@@ -213,6 +234,7 @@ pub struct RmlEngine {
     pub t_ev_callbacks:u64, // run_callbacks + timers
     pub t_draw_pass1:  u64,
     pub t_draw_pass2:  u64,
+    pub t_layout:      u64, // layout, with the bindings it triggers
 }
 
 impl Default for RmlEngine {
@@ -254,17 +276,25 @@ impl RmlEngine {
             now: 0.0,
             hovered_cache: Vec::new(),
             hovered_cache_pos: (u32::MAX, u32::MAX),
+            changes: 0,
+            layout_seen: u64::MAX,
+            layout_window: None,
+            pass_dpi: None,
+            fonts_generation: 0,
+            unsettled_frames: 0,
+            layout_loop: None,
             t_ev_input: 0, t_ev_enter: 0, t_ev_events: 0, t_ev_callbacks: 0,
-            t_draw_pass1: 0, t_draw_pass2: 0,
+            t_draw_pass1: 0, t_draw_pass2: 0, t_layout: 0,
         }
     }
 
-    /// Take and reset all timing accumulators. Returns (input, enter, events, callbacks, pass1, pass2) in μs.
+    /// Take and reset all timing accumulators. Returns (input, enter, events, callbacks, pass1, pass2) in μs;
+    /// the layout time (`t_layout`) is reset too.
     pub fn take_timing(&mut self) -> (u64,u64,u64,u64,u64,u64) {
         let r = (self.t_ev_input, self.t_ev_enter, self.t_ev_events, self.t_ev_callbacks,
                  self.t_draw_pass1, self.t_draw_pass2);
         self.t_ev_input = 0; self.t_ev_enter = 0; self.t_ev_events = 0; self.t_ev_callbacks = 0;
-        self.t_draw_pass1 = 0; self.t_draw_pass2 = 0;
+        self.t_draw_pass1 = 0; self.t_draw_pass2 = 0; self.t_layout = 0;
         r
     }
 
@@ -438,6 +468,7 @@ impl RmlEngine {
         let name = self.binds.waits_for_names().then(|| id.clone());
         let result = self.arena.add_node(node_type, id, properties);
         if result.is_some() {
+            self.changes += 1;
             self.hovered_cache_pos = (u32::MAX, u32::MAX); // invalidate the hovered cache
             if let Some(name) = name {
                 self.binds.notify_name(&name, &mut self.jobs);
@@ -462,6 +493,7 @@ impl RmlEngine {
 
     pub fn add_child(&mut self, parent_id: NodeId, child_id: NodeId) {
         self.arena.add_child(parent_id, child_id);
+        self.changes += 1;
         self.binds.notify_node(parent_id, &mut self.jobs);
         // The subtree's effective z (max along the ancestor chain) may have changed.
         self.hovered_cache_pos = (u32::MAX, u32::MAX);
@@ -621,6 +653,7 @@ impl RmlEngine {
         }
 
         self.arena.remove_node(node_id);
+        self.changes += 1;
 
         // Free their properties with their bindings and watchers, their callbacks and their
         // render targets.
@@ -1486,18 +1519,16 @@ impl RmlEngine {
         property_id: PropertyId,
     ) {
         let name = name.as_ref();
-        // Keep z_index_cache and has_overlay_descendant in sync when z_index is set at init time.
-        if name == "z_index" {
-            if let Some(z) = self.properties.get(property_id).map(|p| p.value.to_number().unwrap_or(0.0)) {
-                self.sync_z_index(node_id, z);
-            }
-        }
         if let Some(node) = self.arena.get_node_mut(node_id) {
             let replaced = node.add_property(name, property_id);
+            self.changes += 1;
             // Bindings that missed this property, or read the one it replaces, see a change.
             self.binds.notify_node(node_id, &mut self.jobs);
             if let Some(replaced) = replaced.filter(|&old| old != property_id) {
                 self.binds.notify_prop(replaced, &mut self.jobs);
+            }
+            if let Some(name) = PropName::lookup(name) {
+                self.sync_derived(node_id, name, property_id);
             }
         }
     }
@@ -1569,7 +1600,14 @@ impl RmlEngine {
     /// Set a property of a node. Returns `false` (and notifies nothing) when the node or the
     /// property doesn't exist, or when the value doesn't change.
     pub fn set_prop_nid(&mut self, nid: NodeId, prop: &str, value: AbstractValue) -> bool {
-        let Some(property_id) = self.arena.get_node(nid).and_then(|node| node.get_property(prop)) else {
+        // A name never interned is the name of no property.
+        PropName::lookup(prop).is_some_and(|name| self.set_prop_interned(nid, name, value))
+    }
+
+    /// [`Self::set_prop_nid`] with an interned name.
+    pub(crate) fn set_prop_interned(&mut self, nid: NodeId, name: PropName, value: AbstractValue) -> bool {
+        let Some(property_id) = self.arena.get_node(nid).and_then(|node| node.properties.get_interned(name))
+        else {
             return false;
         };
         let Some(property) = self.properties.get_mut(property_id) else {
@@ -1578,26 +1616,87 @@ impl RmlEngine {
         if property.value == value {
             return false;
         }
-        let z_index = (prop == "z_index").then(|| value.to_number().unwrap_or(0.0));
         property.value = value;
+        self.changes += 1;
         // Watchers first, then the bindings that read it (the order callbacks had when the
         // bindings were callbacks too: watchers are registered before bindings).
         if let Some(callback_ids) = self.watchers.get(property_id) {
             self.jobs.extend(callback_ids.iter().map(|&id| Job::Callback(id)));
         }
         self.binds.notify_prop(property_id, &mut self.jobs);
-        // Keep z_index_cache and has_overlay_descendant in sync.
-        if let Some(z) = z_index {
+        self.sync_derived(nid, name, property_id);
+        true
+    }
+
+    /// Keep what the engine derives from property `name` of node `nid` (`property_id`) in
+    /// sync with its value: the z-index cache and overlay flags, the parsed anchors, the
+    /// geometry (`computed_*`). Geometry, visibility and enabled state change what is under
+    /// the mouse.
+    fn sync_derived(&mut self, nid: NodeId, name: PropName, property_id: PropertyId) {
+        let n = names();
+        let Some(value) = self.properties.get(property_id).map(|p| &p.value) else {
+            return;
+        };
+        if name == n.z_index {
+            let z = value.to_number().unwrap_or(0.0);
             self.sync_z_index(nid, z);
-        }
-        // Geometry, visibility and enabled state change what is under the mouse.
-        if matches!(
-            prop,
-            "computed_x" | "computed_y" | "computed_width" | "computed_height" | "enabled" | "visible"
-        ) {
+        } else if name == n.anchors {
+            let anchors = layout::anchors_of(value);
+            if let Some(node) = self.arena.get_node_mut(nid) {
+                node.anchors = anchors;
+            }
+        } else if [n.computed_x, n.computed_y, n.computed_width, n.computed_height].contains(&name) {
+            let v = value.to_number().unwrap_or(0.0);
+            if let Some(node) = self.arena.get_node_mut(nid) {
+                let g = &mut node.geometry;
+                let field = if name == n.computed_x {
+                    &mut g.x
+                } else if name == n.computed_y {
+                    &mut g.y
+                } else if name == n.computed_width {
+                    &mut g.width
+                } else {
+                    &mut g.height
+                };
+                *field = v;
+            }
+            self.hovered_cache_pos = (u32::MAX, u32::MAX);
+        } else if name == n.enabled || name == n.visible {
             self.hovered_cache_pos = (u32::MAX, u32::MAX);
         }
-        true
+    }
+
+    // ── Interned-name readers (layout, drawing, hit-testing) ─────────────────
+    // Not recorded as binding dependencies: they are not meant for binding code.
+
+    #[inline]
+    pub(crate) fn value_of(&self, nid: NodeId, name: PropName) -> Option<&AbstractValue> {
+        let id = self.arena.get_node(nid)?.properties.get_interned(name)?;
+        self.properties.get(id).map(|p| &p.value)
+    }
+
+    #[inline]
+    pub(crate) fn number_of(&self, nid: NodeId, name: PropName, default: f32) -> f32 {
+        self.value_of(nid, name).and_then(AbstractValue::to_number).unwrap_or(default)
+    }
+
+    #[inline]
+    pub(crate) fn bool_of(&self, nid: NodeId, name: PropName, default: bool) -> bool {
+        self.value_of(nid, name).and_then(AbstractValue::to_bool).unwrap_or(default)
+    }
+
+    #[inline]
+    pub(crate) fn color_of(&self, nid: NodeId, name: PropName, default: Color) -> Color {
+        self.value_of(nid, name).and_then(AbstractValue::to_color).unwrap_or(default)
+    }
+
+    /// The value as text (`text: 5` shows "5"); `None` when absent or null.
+    pub(crate) fn str_of(&self, nid: NodeId, name: PropName) -> Option<std::borrow::Cow<'_, str>> {
+        match self.value_of(nid, name)? {
+            AbstractValue::String(s) => Some(std::borrow::Cow::Borrowed(s)),
+            AbstractValue::Null => None,
+            other => Some(std::borrow::Cow::Owned(other.to_string())),
+        }
     }
 
     pub fn get_number_property_of_node(
@@ -1684,6 +1783,8 @@ impl RmlEngine {
         property
     }
 
+    /// Property `id`, to change its value without notifying anything: neither the bindings
+    /// that read it nor the layout see the change ([`Self::set_prop_nid`] notifies them).
     pub fn get_property_mut(&mut self, id: PropertyId) -> Option<&mut Property> {
         self.properties.get_mut(id)
     }
@@ -1691,6 +1792,7 @@ impl RmlEngine {
     /// Remove a property with its binding and its watchers. The bindings that read it are
     /// evaluated again.
     pub fn remove_property(&mut self, id: PropertyId) {
+        self.changes += 1;
         self.binds.notify_prop(id, &mut self.jobs);
         self.properties.remove(id);
         self.watchers.remove(id);
@@ -2442,43 +2544,27 @@ impl RmlEngine {
     }
 
     fn is_point_inside_node(&self, node_id: NodeId, x: f32, y: f32) -> bool {
-        // Use pre-computed absolute geometry from draw phase
-        let node = match self.arena.get_node(node_id) {
-            Some(n) => n,
-            None => return false,
+        // The geometry of the last layout.
+        let n = names();
+        let Some(node) = self.arena.get_node(node_id) else {
+            return false;
         };
         // Invisible nodes (and children of invisible ancestors) don't receive events
-        if !self.get_bool_property_of_node(&node.id, "visible", true) {
-            return false;
-        }
-        let cx = self.get_number_property_of_node(&node.id, "computed_x", 0.0);
-        let cy = self.get_number_property_of_node(&node.id, "computed_y", 0.0);
-        let cw = self.get_number_property_of_node(&node.id, "computed_width", 0.0);
-        let ch = self.get_number_property_of_node(&node.id, "computed_height", 0.0);
-        if !(x >= cx && x <= cx + cw && y >= cy && y <= cy + ch) {
+        if !self.bool_of(node_id, n.visible, true) || !node.geometry.contains(x, y) {
             return false;
         }
         // Also clip against every ancestor with clip: true; skip if any ancestor is invisible
         let mut parent_id = node.parent;
         while let Some(pid) = parent_id {
-            if let Some(parent) = self.arena.get_node(pid) {
-                if !self.get_bool_property_of_node(&parent.id, "visible", true) {
-                    return false;
-                }
-                let clip = self.get_bool_property_of_node(&parent.id, "clip", false);
-                if clip {
-                    let px = self.get_number_property_of_node(&parent.id, "computed_x", 0.0);
-                    let py = self.get_number_property_of_node(&parent.id, "computed_y", 0.0);
-                    let pw = self.get_number_property_of_node(&parent.id, "computed_width", 0.0);
-                    let ph = self.get_number_property_of_node(&parent.id, "computed_height", 0.0);
-                    if !(x >= px && x <= px + pw && y >= py && y <= py + ph) {
-                        return false;
-                    }
-                }
-                parent_id = parent.parent;
-            } else {
+            let Some(parent) = self.arena.get_node(pid) else {
                 break;
+            };
+            if !self.bool_of(pid, n.visible, true)
+                || (self.bool_of(pid, n.clip, false) && !parent.geometry.contains(x, y))
+            {
+                return false;
             }
+            parent_id = parent.parent;
         }
         true
     }
@@ -2489,11 +2575,19 @@ impl RmlEngine {
 
     pub fn add_font(&mut self, name: String, font: macroquad::text::Font) {
         self.fonts.insert(name, font);
+        self.fonts_changed();
     }
 
     pub fn add_font_nearest(&mut self, name: String, mut font: macroquad::text::Font) {
         font.set_filter(macroquad::miniquad::FilterMode::Nearest);
         self.fonts.insert(name, font);
+        self.fonts_changed();
+    }
+
+    /// The texts are measured again at the next layout.
+    fn fonts_changed(&mut self) {
+        self.fonts_generation = self.fonts_generation.wrapping_add(1);
+        self.changes += 1;
     }
 
     pub fn set_fonts_filter_nearest(&mut self) {
@@ -2505,6 +2599,7 @@ impl RmlEngine {
     /// Set the global fallback font used when a node has no explicit `font` property.
     pub fn set_default_font(&mut self, name: &str) {
         self.default_font = Some(name.to_string());
+        self.fonts_changed();
     }
 
     pub fn get_font(&self, name: &str) -> Option<&macroquad::text::Font> {
