@@ -1,6 +1,7 @@
 use macroquad::input::utils::{register_input_subscriber, repeat_all_miniquad_input};
 use macroquad::miniquad::{self, KeyMods};
 use macroquad::prelude::*;
+use slotmap::SecondaryMap;
 use std::collections::HashSet;
 use std::sync::Mutex;
 use crate::{CallbackId, NodeId};
@@ -32,7 +33,7 @@ pub enum SystemEvent {
     CharInput { node_id: NodeId, ch: char },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventType {
     KeyDown,
     KeyUp,
@@ -49,6 +50,13 @@ pub enum EventType {
     WindowLostFocus,
     Submit,
     CharInput,
+}
+
+impl EventType {
+    /// Events of the window, given to all their handlers whatever their node.
+    pub fn is_window_event(self) -> bool {
+        matches!(self, EventType::WindowResize | EventType::WindowFocus | EventType::WindowLostFocus)
+    }
 }
 
 impl SystemEvent {
@@ -82,8 +90,10 @@ pub struct EventHandler {
 
 #[derive(Debug, Default)]
 pub struct EventManager {
-    // Single list of all event handlers
-    pub handlers: Vec<EventHandler>,
+    /// The handlers of each node, in the order they were added.
+    handlers: SecondaryMap<NodeId, Vec<EventHandler>>,
+    /// The handlers of the window events, in the order they were added.
+    window_handlers: Vec<EventHandler>,
     
     // Current mouse state
     mouse_position: (f32, f32),
@@ -157,7 +167,8 @@ impl Drop for EventManager {
 impl EventManager {
     pub fn new() -> Self {
         Self {
-            handlers: Vec::new(),
+            handlers: SecondaryMap::new(),
+            window_handlers: Vec::new(),
             mouse_position: (0.0, 0.0),
             previous_mouse_position: (0.0, 0.0),
             mouse_buttons_pressed: HashSet::new(),
@@ -192,7 +203,21 @@ impl EventManager {
             event_type,
             node_id,
         };
-        self.handlers.push(handler);
+        if event_type.is_window_event() {
+            self.window_handlers.push(handler.clone());
+        }
+        if let Some(handlers) = self.handlers.entry(node_id) {
+            handlers.or_default().push(handler);
+        }
+    }
+
+    /// Forget the handlers of a removed node.
+    pub fn remove_handlers(&mut self, node_id: NodeId) {
+        if self.handlers.remove(node_id).is_some_and(|handlers| {
+            handlers.iter().any(|h| h.event_type.is_window_event())
+        }) {
+            self.window_handlers.retain(|h| h.node_id != node_id);
+        }
     }
     
     pub fn set_focused_node(&mut self, node_id: Option<NodeId>) {
@@ -221,14 +246,21 @@ impl EventManager {
     }
 
     pub fn get_handlers_for_node(&self, node_id: NodeId, event_type: &EventType) -> Vec<&EventHandler> {
-        self.handlers.iter()
-            .filter(|h| h.node_id == node_id && h.event_type == *event_type)
-            .collect()
+        self.handlers
+            .get(node_id)
+            .map(|handlers| handlers.iter().filter(|h| h.event_type == *event_type).collect())
+            .unwrap_or_default()
     }
 
+    /// The handlers of an event type, whatever their node: for a window event
+    /// (`WindowResize`, `WindowFocus`, `WindowLostFocus`) in the order they were added,
+    /// otherwise grouped by node.
     pub fn get_handlers_for_event(&self, event_type: &EventType) -> Vec<&EventHandler> {
-        self.handlers.iter().filter(|h| h.event_type == *event_type)
-        .collect()
+        if event_type.is_window_event() {
+            self.window_handlers.iter().filter(|h| h.event_type == *event_type).collect()
+        } else {
+            self.handlers.values().flatten().filter(|h| h.event_type == *event_type).collect()
+        }
     }
     
     // Update internal state based on macroquad input

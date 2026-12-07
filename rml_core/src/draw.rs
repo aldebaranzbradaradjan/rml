@@ -1,12 +1,10 @@
 //! Drawing: the nodes laid out by [`RmlEngine::layout`], with the geometry and the text
-//! lines it computed.
-//!
-//! Two passes: the nodes with `z_index` 0, then those above 0 (overlays) with their
-//! subtrees, in tree order. An overlay escapes the clipping of its ancestors.
+//! lines it computed, in the order of the paint list ([`crate::paint_list`]).
 
 use crate::arena::NodeId;
 use crate::layout::{Geometry, TextLines};
 use crate::names::names;
+use crate::paint_list::PaintOp;
 use crate::{ItemTypeEnum, RmlEngine};
 use macroquad::prelude::*;
 
@@ -26,11 +24,19 @@ pub fn draw_root(engine: &mut RmlEngine) {
     let color = engine.color_of(root, names().color, RED);
     draw_rectangle(g.x, g.y, g.width, g.height, color);
 
+    engine.refresh_paint_list();
+    let (overlays, end) = (engine.paint.overlays_start, engine.paint.ops.len());
+    let mut rounded = Vec::new();
+    // Drawing runs no user code: the list doesn't change while it is drawn.
     let t_pass1 = std::time::Instant::now();
-    paint_children(engine, root, false);
+    for i in 0..overlays {
+        paint_op(engine, engine.paint.ops[i], &mut rounded);
+    }
     engine.t_draw_pass1 += t_pass1.elapsed().as_micros() as u64;
     let t_pass2 = std::time::Instant::now();
-    paint_children(engine, root, true);
+    for i in overlays..end {
+        paint_op(engine, engine.paint.ops[i], &mut rounded);
+    }
     engine.t_draw_pass2 += t_pass2.elapsed().as_micros() as u64;
 }
 
@@ -41,68 +47,51 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
         return;
     };
     engine.layout_subtree(nid, parent_pos);
-    paint_children(engine, nid, false);
-    paint_children(engine, nid, true);
+    let mut ops = Vec::new();
+    engine.paint_ops(nid, false, &mut ops);
+    engine.paint_ops(nid, true, &mut ops);
+    let mut rounded = Vec::new();
+    for op in ops {
+        paint_op(engine, op, &mut rounded);
+    }
 }
 
-/// Draw the children of `parent` and their subtrees: in the first pass (`overlay` false)
-/// those with z 0; in the second one the overlays (z > 0), found through the nodes that
-/// have one below them.
-fn paint_children(engine: &mut RmlEngine, parent: NodeId, overlay: bool) {
-    let n = names();
-    let count = match engine.arena.get_node(parent) {
-        Some(node) => node.children.len(),
-        None => return,
-    };
-    // Drawing runs no user code: the tree doesn't change during it.
-    for i in 0..count {
-        let Some(nid) = engine.arena.get_node(parent).and_then(|p| p.children.get_index(i).copied())
-        else {
-            break;
-        };
-        let Some(node) = engine.arena.get_node(nid) else {
-            continue;
-        };
-        let (kind, g, z, has_overlay) =
-            (node.node_type, node.geometry, node.z_index_cache, node.has_overlay_descendant);
+/// A rounded clip being drawn: its render target, and the clips around it (put aside while
+/// drawing into the target).
+struct RoundedClip {
+    target: RenderTarget,
+    clips: Vec<(i32, i32, i32, i32)>,
+}
 
-        if !engine.bool_of(nid, n.visible, true) {
-            continue;
-        }
-        if overlay && z == 0.0 {
-            if has_overlay {
-                paint_children(engine, nid, true);
+/// Do a step of the paint list.
+fn paint_op(engine: &mut RmlEngine, op: PaintOp, rounded: &mut Vec<RoundedClip>) {
+    match op {
+        PaintOp::Node(nid) => {
+            if let Some(node) = engine.arena.get_node(nid) {
+                let (kind, g) = (node.node_type, node.geometry);
+                paint_node(engine, nid, kind, g);
             }
-            continue;
         }
-        if !overlay && z > 0.0 {
-            continue;
-        }
-
-        paint_node(engine, nid, kind, g);
-
-        let clip = engine.bool_of(nid, n.clip, false);
-        let radius = engine.number_of(nid, n.radius, 0.0);
-        if clip && radius > 0.0 {
-            paint_rounded_clip(engine, nid, g, radius);
-        } else if clip {
+        PaintOp::Clip(nid) => {
+            let g = geometry(engine, nid);
             let dpi = screen_dpi_scale();
             push_scissor(engine, (
                 (g.x * dpi) as i32, (g.y * dpi) as i32,
                 (g.width * dpi).ceil() as i32, (g.height * dpi).ceil() as i32,
             ));
-            paint_children(engine, nid, false);
-            if overlay {
-                paint_children(engine, nid, true);
-            }
-            pop_scissor(engine);
-        } else {
-            paint_children(engine, nid, false);
-            if overlay {
-                paint_children(engine, nid, true);
+        }
+        PaintOp::EndClip => pop_scissor(engine),
+        PaintOp::RoundedClip(nid) => rounded.push(begin_rounded_clip(engine, nid)),
+        PaintOp::EndRoundedClip(nid) => {
+            if let Some(clip) = rounded.pop() {
+                end_rounded_clip(engine, nid, clip);
             }
         }
     }
+}
+
+fn geometry(engine: &RmlEngine, nid: NodeId) -> Geometry {
+    engine.arena.get_node(nid).map(|n| n.geometry).unwrap_or_default()
 }
 
 /// Draw the node itself (not its children).
@@ -194,36 +183,43 @@ fn paint_text(lines: &TextLines, x: f32, y: f32, params: &TextParams) {
     }
 }
 
-/// The children of a node with `clip` and a `radius`: drawn into a texture, then drawn with
-/// rounded corners. The overlays among them are not drawn here.
-fn paint_rounded_clip(engine: &mut RmlEngine, nid: NodeId, g: Geometry, radius: f32) {
-    let Geometry { x, y, width, height } = g;
+/// Start drawing the children of a node with `clip` and a `radius` into a texture
+/// ([`PaintOp::RoundedClip`]).
+fn begin_rounded_clip(engine: &mut RmlEngine, nid: NodeId) -> RoundedClip {
+    let Geometry { x, y, width, height } = geometry(engine, nid);
     let dpi = screen_dpi_scale();
     let rt_w = (width * dpi).ceil() as u32;
     let rt_h = (height * dpi).ceil() as u32;
     let str_id = engine.arena.get_node(nid).map(|n| n.id.clone()).unwrap_or_default();
-    let rt = engine.get_or_create_clip_render_target(&str_id, rt_w, rt_h);
+    let target = engine.get_or_create_clip_render_target(&str_id, rt_w, rt_h);
     push_camera_state();
     set_camera(&Camera2D {
-        render_target: Some(rt.clone()),
+        render_target: Some(target.clone()),
         zoom: vec2(2.0 / width, -2.0 / height),
         target: vec2(x + width / 2.0, y + height / 2.0),
         ..Default::default()
     });
     // The scissor rectangles are in window coordinates: not valid in the render target.
-    let saved_clips = std::mem::take(&mut engine.clip_stack);
+    let clips = std::mem::take(&mut engine.clip_stack);
     set_scissor(None);
     clear_background(Color::from_rgba(0, 0, 0, 0));
-    paint_children(engine, nid, false);
+    RoundedClip { target, clips }
+}
+
+/// Draw the texture of a rounded clip in the node's box, with rounded corners
+/// ([`PaintOp::EndRoundedClip`]).
+fn end_rounded_clip(engine: &mut RmlEngine, nid: NodeId, clip: RoundedClip) {
+    let Geometry { x, y, width, height } = geometry(engine, nid);
+    let radius = engine.number_of(nid, names().radius, 0.0);
     pop_camera_state();
-    engine.clip_stack = saved_clips;
+    engine.clip_stack = clip.clips;
     set_scissor(engine.clip_stack.last().copied());
     engine.ensure_clip_material();
     let material = engine.clip_material.clone().unwrap();
     material.set_uniform("u_size", (width, height));
     material.set_uniform("u_radius", radius);
     gl_use_material(&material);
-    draw_texture_ex(&rt.texture, x, y, WHITE,
+    draw_texture_ex(&clip.target.texture, x, y, WHITE,
         DrawTextureParams { dest_size: Some(vec2(width, height)), flip_y: true, ..Default::default() });
     gl_use_default_material();
 }

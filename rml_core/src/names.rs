@@ -158,7 +158,9 @@ known_names!(
     spacing, visible, enabled, clip, radius, z_index, color, border_width, border_color,
     text, font, font_size, max_width, line_height, rendering, debug, debug_color, source,
     keep_aspect_ratio, computed_x, computed_y, computed_width, computed_height,
-    implicit_width, implicit_height,
+    implicit_width, implicit_height, focused, is_dragging, accepted_buttons, consume_mouse_down,
+    consume_mouse_up, consume_mouse_click, consume_mouse_move, consume_mouse_wheel,
+    consume_mouse_enter, consume_mouse_leave,
 );
 
 #[cfg(test)]

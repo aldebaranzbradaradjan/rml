@@ -6,6 +6,7 @@ pub mod events;
 pub mod layout;
 pub mod model;
 pub mod names;
+mod paint_list;
 pub mod properties;
 
 use arena::ArenaNodeId;
@@ -202,12 +203,17 @@ pub struct RmlEngine {
     frame_keys_down: Vec<macroquad::prelude::KeyCode>,
     now: f64,
 
-    // ── Event-list cache ───────────────────────────────────────────────────────
-    // Nodes under the mouse, rebuilt only when the mouse moves or something that affects
-    // hit-testing changes (nodes added/removed, geometry, visibility, enabled, z).
-    // Avoids O(N) traversal + sort every frame when the mouse is idle.
+    // ── Events ─────────────────────────────────────────────────────────────────
+    /// The nodes under the mouse (see `nodes_at`), for the mouse position (bit-cast, for an
+    /// exact comparison) and the `changes` they were found at.
     hovered_cache: Vec<NodeId>,
-    hovered_cache_pos: (u32, u32), // bit-cast f32 so PartialEq is exact
+    hovered_cache_key: Option<((u32, u32), u64)>,
+    /// The MouseAreas and the TextInputs, in creation order: the click and the focus look at
+    /// them without going through the whole tree.
+    mouse_areas: Vec<NodeId>,
+    text_inputs: Vec<NodeId>,
+    /// The drawing order, also used to find the nodes under the mouse.
+    pub(crate) paint: paint_list::PaintList,
 
     // ── Layout (see `layout`) ──────────────────────────────────────────────────
     /// Counts what can change the layout: property values, nodes and properties added or
@@ -275,7 +281,10 @@ impl RmlEngine {
             frame_keys_down: Vec::new(),
             now: 0.0,
             hovered_cache: Vec::new(),
-            hovered_cache_pos: (u32::MAX, u32::MAX),
+            hovered_cache_key: None,
+            mouse_areas: Vec::new(),
+            text_inputs: Vec::new(),
+            paint: Default::default(),
             changes: 0,
             layout_seen: u64::MAX,
             layout_window: None,
@@ -432,14 +441,12 @@ impl RmlEngine {
         self.attach_callback(node_id, callback_id);
     }
 
+    /// Whether the node and all its ancestors are enabled.
     pub fn is_node_enabled(&self, node_id: NodeId) -> bool {
+        let enabled = names().enabled;
         let mut current = node_id;
         loop {
-            let enabled = self
-                .get_property_by_name(current, "enabled")
-                .map(|p| p.value.to_bool().unwrap_or(true))
-                .unwrap_or(true);
-            if !enabled {
+            if !self.bool_of(current, enabled, true) {
                 return false;
             }
             match self.get_node(current).and_then(|n| n.parent) {
@@ -467,9 +474,13 @@ impl RmlEngine {
         // Bindings may be waiting for a node with this id.
         let name = self.binds.waits_for_names().then(|| id.clone());
         let result = self.arena.add_node(node_type, id, properties);
-        if result.is_some() {
+        if let Some(node) = result {
             self.changes += 1;
-            self.hovered_cache_pos = (u32::MAX, u32::MAX); // invalidate the hovered cache
+            match node_type {
+                ItemTypeEnum::MouseArea => self.mouse_areas.push(node),
+                ItemTypeEnum::TextInput => self.text_inputs.push(node),
+                _ => {}
+            }
             if let Some(name) = name {
                 self.binds.notify_name(&name, &mut self.jobs);
             }
@@ -495,8 +506,6 @@ impl RmlEngine {
         self.arena.add_child(parent_id, child_id);
         self.changes += 1;
         self.binds.notify_node(parent_id, &mut self.jobs);
-        // The subtree's effective z (max along the ancestor chain) may have changed.
-        self.hovered_cache_pos = (u32::MAX, u32::MAX);
     }
 
     pub fn get_root_node_id(&self) -> Option<NodeId> {
@@ -673,7 +682,9 @@ impl RmlEngine {
         // Drop the references to the removed nodes.
         let arena = &self.arena;
         let events = &mut self.event_manager;
-        events.handlers.retain(|h| arena.contains(h.node_id));
+        for &nid in &removed {
+            events.remove_handlers(nid);
+        }
         if events.get_focused_node().is_some_and(|f| !arena.contains(f)) {
             events.set_focused_node(None);
         }
@@ -681,9 +692,8 @@ impl RmlEngine {
         events.pressed_nodes.retain(|&(_, n)| arena.contains(n));
         self.tick_callbacks.retain(|&(n, _)| arena.contains(n));
         self.timer_last_fired.retain(|&n, _| arena.contains(n));
-        self.hovered_cache.retain(|&n| arena.contains(n));
-        // The layout changed: hit-test again on the next dispatch.
-        self.hovered_cache_pos = (u32::MAX, u32::MAX);
+        self.mouse_areas.retain(|&n| arena.contains(n));
+        self.text_inputs.retain(|&n| arena.contains(n));
     }
 
     fn collect_subtree_node_ids(&self, node_id: NodeId, ids: &mut Vec<NodeId>) {
@@ -1500,7 +1510,7 @@ impl RmlEngine {
     }
 
     /// Keep `z_index_cache` and the ancestors' `has_overlay_descendant` flags in sync with a
-    /// node's `z_index`, and invalidate the hovered cache (sorted by effective z).
+    /// node's `z_index`.
     fn sync_z_index(&mut self, nid: NodeId, z: f32) {
         match self.arena.get_node_mut(nid) {
             Some(node) if node.z_index_cache != z => node.z_index_cache = z,
@@ -1509,7 +1519,6 @@ impl RmlEngine {
         if z > 0.0 {
             self.arena.mark_overlay_ancestors(nid);
         }
-        self.hovered_cache_pos = (u32::MAX, u32::MAX);
     }
 
     pub fn add_property_to_node(
@@ -1660,9 +1669,6 @@ impl RmlEngine {
                 };
                 *field = v;
             }
-            self.hovered_cache_pos = (u32::MAX, u32::MAX);
-        } else if name == n.enabled || name == n.visible {
-            self.hovered_cache_pos = (u32::MAX, u32::MAX);
         }
     }
 
@@ -1962,19 +1968,23 @@ impl RmlEngine {
         }
     }
 
+    /// Give the keyboard focus to the node with string id `node_id_str`; the other
+    /// TextInputs lose theirs (`focused` false), so that at most one is focused.
     pub fn set_focused_node(&mut self, node_id_str: &str) {
-        // Unfocus all other TextInputs so at most one is focused at a time
-        let others: Vec<String> = self
-            .arena
-            .nodes()
-            .filter(|n| n.node_type == ItemTypeEnum::TextInput && n.id != node_id_str)
-            .map(|n| n.id.clone())
-            .collect();
-        for id in others {
-            self.set_property_of_node(&id, "focused", AbstractValue::Bool(false));
-        }
         let node_id = self.get_node_id(node_id_str);
+        self.unfocus_text_inputs(|input| Some(input) != node_id);
         self.event_manager.set_focused_node(node_id);
+    }
+
+    /// Set `focused` false on the focused TextInputs that `which` selects.
+    fn unfocus_text_inputs(&mut self, which: impl Fn(NodeId) -> bool) {
+        let focused = names().focused;
+        let inputs: Vec<NodeId> = (self.text_inputs.iter().copied())
+            .filter(|&input| which(input) && self.bool_of(input, focused, false))
+            .collect();
+        for input in inputs {
+            self.set_prop_interned(input, focused, AbstractValue::Bool(false));
+        }
     }
 
     /// Deliver input events to the nodes: hit-testing of the MouseAreas under the mouse
@@ -1985,18 +1995,15 @@ impl RmlEngine {
     pub fn dispatch_events(&mut self, events: &[SystemEvent]) {
         let _t0 = std::time::Instant::now();
 
-        // ── hovered_nodes: rebuild only when mouse moved ──────────────────────
-        let mouse_pos = self.event_manager.get_mouse_position();
-        let pos_key = (mouse_pos.0.to_bits(), mouse_pos.1.to_bits());
-        if pos_key != self.hovered_cache_pos {
-            self.hovered_cache = self
-                .get_mouse_area_nodes_under_mouse()
-                .into_iter()
-                .filter(|&n| self.is_node_enabled(n))
-                .collect();
-            self.hovered_cache_pos = pos_key;
+        // The nodes under the mouse, found again when the mouse moved or something changed.
+        let (mx, my) = self.event_manager.get_mouse_position();
+        let key = ((mx.to_bits(), my.to_bits()), self.changes);
+        if self.hovered_cache_key != Some(key) {
+            self.hovered_cache = self.nodes_at(mx, my);
+            self.hovered_cache_key = Some(key);
         }
         let hovered_nodes = self.hovered_cache.clone();
+        let n = names();
 
         // The keyboard state the key handlers see (is_key_pressed, is_key_active).
         self.frame_keys_pressed.clear();
@@ -2026,8 +2033,8 @@ impl RmlEngine {
                 // If the node is not hovered, we trigger MouseEnter
                 self.handle_system_event(&SystemEvent::MouseEnter { node_id: node });
             }
-            if let Some(consume) = self.get_property_by_name(node, "consume_mouse_enter") {
-                self.current_event_consumed = consume.value.to_bool().unwrap_or(false);
+            if let Some(consume) = self.value_of(node, n.consume_mouse_enter) {
+                self.current_event_consumed = consume.to_bool().unwrap_or(false);
                 if self.current_event_consumed {
                     break;
                 }
@@ -2094,37 +2101,13 @@ impl RmlEngine {
                     y,
                     button,
                 } => {
-                    // Unfocus all TextInputs before firing click handlers.
-                    // Exception: if a MouseArea is currently dragging (user released mouse
-                    // outside the field), keep the focused TextInput focused so the selection
-                    // is preserved. set_focused_node() will unfocus it if a new field is focused.
-                    let any_dragging = self
-                        .arena
-                        .nodes()
-                        .filter(|n| n.node_type == ItemTypeEnum::MouseArea)
-                        .any(|n| self.get_bool_property_of_node(&n.id, "is_dragging", false));
-
-                    let all_text_input_ids: Vec<String> = self
-                        .arena
-                        .nodes()
-                        .filter(|n| n.node_type == ItemTypeEnum::TextInput)
-                        .map(|n| n.id.clone())
-                        .collect();
-
-                    let focused_str_id = focused_node
-                        .and_then(|id| self.get_node(id))
-                        .map(|n| n.id.clone());
-
-                    for str_id in &all_text_input_ids {
-                        let is_focused = focused_str_id
-                            .as_ref()
-                            .map(|id| id == str_id)
-                            .unwrap_or(false);
-                        if is_focused && any_dragging {
-                            continue; // preserve focus during drag release outside
-                        }
-                        self.set_property_of_node(str_id, "focused", AbstractValue::Bool(false));
-                    }
+                    // Unfocus the TextInputs before the click handlers. When a MouseArea is
+                    // still dragging (`is_dragging`: the mouse was released outside of it), the
+                    // focused TextInput keeps the focus, and its selection.
+                    // set_focused_node() unfocuses it if another one takes the focus.
+                    let any_dragging =
+                        self.mouse_areas.iter().any(|&area| self.bool_of(area, n.is_dragging, false));
+                    self.unfocus_text_inputs(|input| !(any_dragging && Some(input) == focused_node));
                     if !any_dragging {
                         self.event_manager.set_focused_node(None);
                     }
@@ -2146,28 +2129,19 @@ impl RmlEngine {
                                 y: *y,
                                 button: *button,
                             });
-                            if self.consumes(*node, "consume_mouse_click") {
+                            if self.consumes(*node, n.consume_mouse_click) {
                                 break;
                             }
                         }
                     }
 
-                    // After all click handlers: clear is_dragging on all MouseAreas so that
-                    // the drag-preserve-focus logic above doesn't persist indefinitely.
-                    let mouse_area_ids: Vec<String> = self
-                        .arena
-                        .nodes()
-                        .filter(|n| n.node_type == ItemTypeEnum::MouseArea)
-                        .map(|n| n.id.clone())
+                    // After the click handlers: no MouseArea is dragging any more, so that the
+                    // focus kept above is not kept at the next click.
+                    let dragging: Vec<NodeId> = (self.mouse_areas.iter().copied())
+                        .filter(|&area| self.bool_of(area, n.is_dragging, false))
                         .collect();
-                    for str_id in mouse_area_ids {
-                        if self.get_bool_property_of_node(&str_id, "is_dragging", false) {
-                            self.set_property_of_node(
-                                &str_id,
-                                "is_dragging",
-                                AbstractValue::Bool(false),
-                            );
-                        }
+                    for area in dragging {
+                        self.set_prop_interned(area, n.is_dragging, AbstractValue::Bool(false));
                     }
                 }
                 SystemEvent::MouseDown {
@@ -2188,7 +2162,7 @@ impl RmlEngine {
                             button: *button,
                         });
                         self.event_manager.pressed_nodes.push((*button, *node));
-                        if self.consumes(*node, "consume_mouse_down") {
+                        if self.consumes(*node, n.consume_mouse_down) {
                             break;
                         }
                     }
@@ -2211,7 +2185,7 @@ impl RmlEngine {
                             button: *button,
                         });
                         delivered.push(*node);
-                        if self.consumes(*node, "consume_mouse_up") {
+                        if self.consumes(*node, n.consume_mouse_up) {
                             break;
                         }
                     }
@@ -2261,7 +2235,7 @@ impl RmlEngine {
                             delta_x: *delta_x,
                             delta_y: *delta_y,
                         });
-                        if self.consumes(node, "consume_mouse_move") {
+                        if self.consumes(node, n.consume_mouse_move) {
                             break;
                         }
                     }
@@ -2279,7 +2253,7 @@ impl RmlEngine {
                             delta_x: *delta_x,
                             delta_y: *delta_y,
                         });
-                        if self.consumes(*node, "consume_mouse_wheel") {
+                        if self.consumes(*node, n.consume_mouse_wheel) {
                             break;
                         }
                     }
@@ -2299,8 +2273,8 @@ impl RmlEngine {
                 // If the node was previously hovered but is no longer, trigger MouseLeave
                 self.handle_system_event(&SystemEvent::MouseLeave { node_id });
             }
-            if let Some(consume) = self.get_property_by_name(node_id, "consume_mouse_leave") {
-                self.current_event_consumed = consume.value.to_bool().unwrap_or(false);
+            if let Some(consume) = self.value_of(node_id, n.consume_mouse_leave) {
+                self.current_event_consumed = consume.to_bool().unwrap_or(false);
                 if self.current_event_consumed {
                     break;
                 }
@@ -2400,17 +2374,18 @@ impl RmlEngine {
             MouseButton::Middle => "middle",
             _ => return false,
         };
-        let spec = self.get_string_prop_nid(nid, "accepted_buttons", "left".to_string());
-        spec.split(|c: char| c == '_' || c == '|' || c == ',' || c.is_whitespace())
+        let spec = self.str_of(nid, names().accepted_buttons);
+        (spec.as_deref().unwrap_or("left"))
+            .split(|c: char| c == '_' || c == '|' || c == ',' || c.is_whitespace())
             .any(|t| t == name || t == "all")
     }
 
     /// Whether `node` stops the event, so that the nodes below don't get it: its `consume_*`
     /// flag, or [`Self::consumed_by_default`] when it has none. Recorded in
     /// `current_event_consumed`.
-    fn consumes(&mut self, node: NodeId, flag: &str) -> bool {
-        self.current_event_consumed = match self.get_property_by_name(node, flag) {
-            Some(consume) => consume.value.to_bool().unwrap_or(false),
+    fn consumes(&mut self, node: NodeId, flag: PropName) -> bool {
+        self.current_event_consumed = match self.value_of(node, flag) {
+            Some(consume) => consume.to_bool().unwrap_or(false),
             None => self.consumed_by_default(node, flag),
         };
         self.current_event_consumed
@@ -2422,19 +2397,20 @@ impl RmlEngine {
     /// or `consume_mouse_click` say otherwise). An area for the wheel or the hovering only
     /// declares `accepted_buttons: none`. Other events, and other nodes (TextInput), go
     /// through.
-    fn consumed_by_default(&self, node: NodeId, flag: &str) -> bool {
+    fn consumed_by_default(&self, node: NodeId, flag: PropName) -> bool {
+        let n = names();
         let is_mouse_area = self
             .get_node(node)
-            .is_some_and(|n| n.node_type == ItemTypeEnum::MouseArea);
-        match flag {
-            "consume_mouse_down" => is_mouse_area,
-            "consume_mouse_up" | "consume_mouse_click" => {
-                match self.get_property_by_name(node, "consume_mouse_down") {
-                    Some(down) => down.value.to_bool().unwrap_or(false),
-                    None => is_mouse_area,
-                }
+            .is_some_and(|node| node.node_type == ItemTypeEnum::MouseArea);
+        if flag == n.consume_mouse_down {
+            is_mouse_area
+        } else if flag == n.consume_mouse_up || flag == n.consume_mouse_click {
+            match self.value_of(node, n.consume_mouse_down) {
+                Some(down) => down.to_bool().unwrap_or(false),
+                None => is_mouse_area,
             }
-            _ => false,
+        } else {
+            false
         }
     }
 
@@ -2498,75 +2474,6 @@ impl RmlEngine {
                 self.current_event = None;
             }
         }
-    }
-
-    fn get_mouse_area_nodes_under_mouse(&self) -> Vec<NodeId> {
-        let mouse_pos = self.event_manager.get_mouse_position();
-        self.get_mouse_area_nodes_at_position(mouse_pos.0, mouse_pos.1)
-    }
-
-    fn get_mouse_area_nodes_at_position(&self, x: f32, y: f32) -> Vec<NodeId> {
-        let mut nodes: Vec<(u64, i64, NodeId)> = Vec::new();
-
-        for (node_id, node) in self.arena.iter() {
-            if (node.node_type == ItemTypeEnum::MouseArea
-                || node.node_type == ItemTypeEnum::TextInput)
-                && self.is_point_inside_node(node_id, x, y)
-            {
-                nodes.push((node.seq, self.effective_z_index(node_id), node_id));
-            }
-        }
-
-        // Primary: highest effective z_index first (overlay nodes above regular nodes).
-        // Secondary: most recently created first (last-created wins within same z level).
-        nodes.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
-        nodes.into_iter().map(|(_, _, nid)| nid).collect()
-    }
-
-    // Max z_index along the ancestor chain (own z included). Used for mouse event priority
-    // so that visually overlaid nodes (z>0) intercept events before nodes beneath them,
-    // regardless of creation order (pool items created in on_ready come last).
-    fn effective_z_index(&self, node_id: NodeId) -> i64 {
-        let mut max_z: i64 = 0;
-        let mut current = Some(node_id);
-        while let Some(nid) = current {
-            if let Some(node) = self.arena.get_node(nid) {
-                let z = node.z_index_cache as i64;
-                if z > max_z {
-                    max_z = z;
-                }
-                current = node.parent;
-            } else {
-                break;
-            }
-        }
-        max_z
-    }
-
-    fn is_point_inside_node(&self, node_id: NodeId, x: f32, y: f32) -> bool {
-        // The geometry of the last layout.
-        let n = names();
-        let Some(node) = self.arena.get_node(node_id) else {
-            return false;
-        };
-        // Invisible nodes (and children of invisible ancestors) don't receive events
-        if !self.bool_of(node_id, n.visible, true) || !node.geometry.contains(x, y) {
-            return false;
-        }
-        // Also clip against every ancestor with clip: true; skip if any ancestor is invisible
-        let mut parent_id = node.parent;
-        while let Some(pid) = parent_id {
-            let Some(parent) = self.arena.get_node(pid) else {
-                break;
-            };
-            if !self.bool_of(pid, n.visible, true)
-                || (self.bool_of(pid, n.clip, false) && !parent.geometry.contains(x, y))
-            {
-                return false;
-            }
-            parent_id = parent.parent;
-        }
-        true
     }
 
     pub fn get_mouse_position(&self) -> (f32, f32) {

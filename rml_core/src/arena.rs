@@ -38,7 +38,8 @@ pub struct ArenaNode {
     pub children: IndexSet<NodeId>,
     pub z_index_cache: f32,
     pub has_overlay_descendant: bool,
-    /// Creation order: among nodes at the same z, a later node is above an earlier one.
+    /// Creation order. (Which node is above which is the drawing order: see
+    /// [`crate::RmlEngine::nodes_at`].)
     pub seq: u64,
     /// The absolute geometry computed by the last layout, in window coordinates (also in
     /// the `computed_*` properties, for the bindings).

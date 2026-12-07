@@ -52,6 +52,18 @@ impl Geometry {
         x >= self.x && x <= self.x + self.width && y >= self.y && y <= self.y + self.height
     }
 
+    /// The part of the box inside `other`: a point is in it when it is in both. Boxes that
+    /// don't meet give a negative width or height, which contains no point.
+    pub fn intersection(&self, other: &Geometry) -> Geometry {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        Geometry {
+            x,
+            y,
+            width: (self.x + self.width).min(other.x + other.width) - x,
+            height: (self.y + self.height).min(other.y + other.height) - y,
+        }
+    }
+
     /// Place the box in its parent of size `parent` by its anchors, in their order.
     fn anchor(&mut self, anchors: &[Anchor], (parent_width, parent_height): (f32, f32)) {
         for anchor in anchors {

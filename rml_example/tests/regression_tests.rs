@@ -951,6 +951,160 @@ fn an_area_can_let_the_clicks_through() {
     assert_eq!(num(&engine, "wheel"), 1.0);
 }
 
+/// The string ids of the enabled MouseAreas and TextInputs under the point, the one drawn on
+/// top first.
+fn ids_at(engine: &mut RmlEngine, x: f32, y: f32) -> Vec<String> {
+    let nodes = engine.nodes_at(x, y);
+    nodes.into_iter().filter_map(|n| engine.get_node(n).map(|node| node.id.clone())).collect()
+}
+
+#[test]
+fn the_area_drawn_on_top_gets_the_mouse_first() {
+    // The nodes under the mouse were taken in creation order (and by z): a node created
+    // later but placed earlier in the tree (a Repeater's row, a node added at run time) got
+    // the mouse before the nodes drawn over it. They are now taken in drawing order.
+    let mut engine = rml!(
+        Node {
+            id: root
+            number late_clicks: 0
+            number top_clicks: 0
+            Node { id: early }
+            MouseArea {
+                id: top
+                on_click: { $.root.top_clicks += 1.0; }
+            }
+        }
+    );
+    engine.run_callbacks();
+    // Created after `top`, but in `early`: drawn below `top`.
+    let early = engine.get_node_id("early").unwrap();
+    let late = engine.create_node("late".to_string(), ItemTypeEnum::MouseArea).unwrap();
+    engine.add_child(early, late);
+    let cb = engine.add_callback(|engine| {
+        let clicks = engine.get_number_property_of_node("root", "late_clicks", 0.0);
+        engine.set_property_of_node("root", "late_clicks", AbstractValue::Number(clicks + 1.0));
+    });
+    engine.add_event_handler(EventType::Click, "late", cb);
+    place(&mut engine, "late", 0.0, 0.0, 100.0, 100.0);
+    place(&mut engine, "top", 0.0, 0.0, 100.0, 100.0);
+    assert_eq!(ids_at(&mut engine, 50.0, 50.0), ["top", "late"]);
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    release(&mut engine, MouseButton::Left, 50.0, 50.0);
+    assert_eq!((num(&engine, "top_clicks"), num(&engine, "late_clicks")), (1.0, 0.0));
+}
+
+#[test]
+fn an_overlay_gets_the_mouse_outside_the_clip_of_its_parent() {
+    // An overlay (z_index > 0) is drawn above the rest and outside the clipping of its
+    // ancestors, but its part outside a clipped parent (a popup sticking out of a list)
+    // could not be clicked.
+    let mut engine = rml!(
+        Node {
+            id: root
+            Rectangle {
+                id: clipper
+                clip: true
+                MouseArea { id: inside }
+                Rectangle {
+                    id: popup
+                    z_index: 1
+                    MouseArea { id: in_popup }
+                }
+            }
+            MouseArea { id: after }
+        }
+    );
+    engine.run_callbacks();
+    place(&mut engine, "clipper", 0.0, 0.0, 100.0, 100.0);
+    for id in ["inside", "popup", "in_popup"] {
+        place(&mut engine, id, 50.0, 50.0, 100.0, 100.0);
+    }
+    place(&mut engine, "after", 0.0, 0.0, 200.0, 200.0);
+    assert_eq!(ids_at(&mut engine, 75.0, 75.0), ["in_popup", "after", "inside"]);
+    // Outside the clip, only what is drawn there.
+    assert_eq!(ids_at(&mut engine, 125.0, 125.0), ["in_popup", "after"]);
+}
+
+#[test]
+fn hidden_or_disabled_areas_get_no_mouse() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            Node {
+                id: group
+                MouseArea { id: area }
+            }
+        }
+    );
+    engine.run_callbacks();
+    place(&mut engine, "area", 0.0, 0.0, 100.0, 100.0);
+    assert_eq!(ids_at(&mut engine, 50.0, 50.0), ["area"]);
+    engine.set_property_of_node("group", "visible", AbstractValue::Bool(false));
+    assert!(ids_at(&mut engine, 50.0, 50.0).is_empty(), "hidden parent");
+    engine.set_property_of_node("group", "visible", AbstractValue::Bool(true));
+    engine.set_property_of_node("group", "enabled", AbstractValue::Bool(false));
+    assert!(ids_at(&mut engine, 50.0, 50.0).is_empty(), "disabled parent");
+}
+
+#[test]
+fn a_removed_node_gets_no_more_window_events() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number resizes: 0
+            Node {
+                id: watcher
+                on_window_resize: { $.root.resizes += 1.0; }
+            }
+            Node {
+                id: other
+                on_window_resize: { $.root.resizes += 10.0; }
+            }
+        }
+    );
+    engine.run_callbacks();
+    let resize = [SystemEvent::WindowResize { node_id: NodeId::default(), width: 640.0, height: 480.0 }];
+    engine.dispatch_events(&resize);
+    engine.run_callbacks();
+    assert_eq!(num(&engine, "resizes"), 11.0);
+    let watcher = engine.get_node_id("watcher").unwrap();
+    engine.remove_node(watcher);
+    engine.dispatch_events(&resize);
+    engine.run_callbacks();
+    assert_eq!(num(&engine, "resizes"), 21.0);
+}
+
+#[test]
+fn a_click_unfocuses_the_text_input_except_at_the_end_of_a_drag() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            TextInput { id: input }
+            MouseArea {
+                id: area
+                bool is_dragging: false
+            }
+        }
+    );
+    engine.run_callbacks();
+    place(&mut engine, "area", 0.0, 0.0, 100.0, 100.0);
+    let focused = |engine: &RmlEngine| engine.get_bool_property_of_node("input", "focused", false);
+    engine.set_property_of_node("input", "focused", AbstractValue::Bool(true));
+    engine.set_focused_node("input");
+    // A MouseArea still dragging (the mouse released outside of it): the input keeps the
+    // focus, and nothing is dragging any more.
+    engine.set_property_of_node("area", "is_dragging", AbstractValue::Bool(true));
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    release(&mut engine, MouseButton::Left, 50.0, 50.0);
+    assert!(focused(&engine), "kept at the end of a drag");
+    assert!(!engine.get_bool_property_of_node("area", "is_dragging", true));
+    // A click elsewhere: the input loses the focus.
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    release(&mut engine, MouseButton::Left, 50.0, 50.0);
+    assert!(!focused(&engine));
+    assert_eq!(engine.get_event_manager().get_focused_node(), None);
+}
+
 // ---------------------------------------------------------------------------
 // Keyboard (dispatched without a window: the events of one frame by hand)
 // ---------------------------------------------------------------------------
