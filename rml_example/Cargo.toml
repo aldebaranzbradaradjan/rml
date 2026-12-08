@@ -96,6 +96,11 @@ path = "src/text_rendering_test.rs"
 name = "gallery"
 path = "src/gallery.rs"
 
+[features]
+# The time of each step of a frame, printed by 7guis_cells:
+# cargo run --release --bin 7guis_cells --features timing
+timing = ["rml_core/timing"]
+
 [dependencies]
 rml_core = { path = "../rml_core" }
 rml_macros = { path = "../rml_macros" }

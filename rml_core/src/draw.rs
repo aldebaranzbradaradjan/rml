@@ -5,39 +5,45 @@ use crate::arena::NodeId;
 use crate::layout::{Geometry, TextLines};
 use crate::names::names;
 use crate::paint_list::PaintOp;
+use crate::timing::Stopwatch;
 use crate::{ItemTypeEnum, RmlEngine};
+use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation};
 use macroquad::prelude::*;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
 
 /// Lay out the tree in the window ([`RmlEngine::layout`]), then draw it.
 pub fn draw_root(engine: &mut RmlEngine) {
     // Left non-empty only if a previous frame was interrupted.
     engine.clip_stack.clear();
 
-    let t_layout = std::time::Instant::now();
+    let layout = Stopwatch::start();
+    engine.set_draw_dpi(screen_dpi_scale());
     engine.layout(miniquad::window::screen_size());
-    engine.t_layout += t_layout.elapsed().as_micros() as u64;
+    layout.add_to(&mut engine.t_layout);
 
     let Some(root) = engine.get_root_node_id() else {
         return;
     };
-    let g = engine.arena.get_node(root).map(|n| n.geometry).unwrap_or_default();
+    let g = draw_box(engine, root);
     let color = engine.color_of(root, names().color, RED);
+    let mut painter = Painter::new();
     draw_rectangle(g.x, g.y, g.width, g.height, color);
 
     engine.refresh_paint_list();
     let (overlays, end) = (engine.paint.overlays_start, engine.paint.ops.len());
-    let mut rounded = Vec::new();
     // Drawing runs no user code: the list doesn't change while it is drawn.
-    let t_pass1 = std::time::Instant::now();
+    let pass1 = Stopwatch::start();
     for i in 0..overlays {
-        paint_op(engine, engine.paint.ops[i], &mut rounded);
+        paint_op(engine, engine.paint.ops[i], &mut painter);
     }
-    engine.t_draw_pass1 += t_pass1.elapsed().as_micros() as u64;
-    let t_pass2 = std::time::Instant::now();
+    pass1.add_to(&mut engine.t_draw_pass1);
+    let pass2 = Stopwatch::start();
     for i in overlays..end {
-        paint_op(engine, engine.paint.ops[i], &mut rounded);
+        paint_op(engine, engine.paint.ops[i], &mut painter);
     }
-    engine.t_draw_pass2 += t_pass2.elapsed().as_micros() as u64;
+    pass2.add_to(&mut engine.t_draw_pass2);
+    painter.use_default_material();
 }
 
 /// Lay out the children of `node_id` as if it were at `parent_pos`, then draw them (the
@@ -46,13 +52,41 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
     let Some(&nid) = engine.arena.id_to_node_id.get(node_id) else {
         return;
     };
+    engine.set_draw_dpi(screen_dpi_scale());
     engine.layout_subtree(nid, parent_pos);
     let mut ops = Vec::new();
     engine.paint_ops(nid, false, &mut ops);
     engine.paint_ops(nid, true, &mut ops);
-    let mut rounded = Vec::new();
+    let mut painter = Painter::new();
     for op in ops {
-        paint_op(engine, op, &mut rounded);
+        paint_op(engine, op, &mut painter);
+    }
+    painter.use_default_material();
+}
+
+/// The state of a drawing from one step to the next.
+struct Painter {
+    /// The rounded clips being drawn, the innermost last.
+    rounded_clips: Vec<RoundedClip>,
+    /// Whether the rounded-rect material is in use, instead of macroquad's. It is switched
+    /// only when it changes: what follows with the same one goes in the same draw call, and
+    /// macroquad isn't called before each text.
+    rounded_material: bool,
+}
+
+impl Painter {
+    /// Start drawing, with macroquad's material.
+    fn new() -> Self {
+        gl_use_default_material();
+        Self { rounded_clips: Vec::new(), rounded_material: false }
+    }
+
+    /// Draw with macroquad's material from now on (shapes, texts, textures).
+    fn use_default_material(&mut self) {
+        if self.rounded_material {
+            gl_use_default_material();
+            self.rounded_material = false;
+        }
     }
 }
 
@@ -64,38 +98,44 @@ struct RoundedClip {
 }
 
 /// Do a step of the paint list.
-fn paint_op(engine: &mut RmlEngine, op: PaintOp, rounded: &mut Vec<RoundedClip>) {
+fn paint_op(engine: &mut RmlEngine, op: PaintOp, painter: &mut Painter) {
     match op {
         PaintOp::Node(nid) => {
             if let Some(node) = engine.arena.get_node(nid) {
-                let (kind, g) = (node.node_type, node.geometry);
-                paint_node(engine, nid, kind, g);
+                let (kind, g) = (node.node_type, node.draw_box);
+                paint_node(engine, nid, kind, g, painter);
             }
         }
         PaintOp::Clip(nid) => {
-            let g = geometry(engine, nid);
+            // The pixels the node's box covers when drawn.
             let dpi = screen_dpi_scale();
-            push_scissor(engine, (
-                (g.x * dpi) as i32, (g.y * dpi) as i32,
-                (g.width * dpi).ceil() as i32, (g.height * dpi).ceil() as i32,
-            ));
+            let g = draw_box(engine, nid).on_pixels(dpi);
+            let pixels = |v: f32| (v * dpi).round() as i32;
+            push_scissor(engine, (pixels(g.x), pixels(g.y), pixels(g.width).max(0), pixels(g.height).max(0)));
         }
         PaintOp::EndClip => pop_scissor(engine),
-        PaintOp::RoundedClip(nid) => rounded.push(begin_rounded_clip(engine, nid)),
+        PaintOp::RoundedClip(nid) => {
+            painter.use_default_material();
+            let clip = begin_rounded_clip(engine, nid);
+            painter.rounded_clips.push(clip);
+        }
         PaintOp::EndRoundedClip(nid) => {
-            if let Some(clip) = rounded.pop() {
+            painter.use_default_material();
+            if let Some(clip) = painter.rounded_clips.pop() {
                 end_rounded_clip(engine, nid, clip);
             }
         }
     }
 }
 
-fn geometry(engine: &RmlEngine, nid: NodeId) -> Geometry {
-    engine.arena.get_node(nid).map(|n| n.geometry).unwrap_or_default()
+/// Where `nid` is drawn (see [`crate::layout`]).
+fn draw_box(engine: &RmlEngine, nid: NodeId) -> Geometry {
+    engine.arena.get_node(nid).map(|n| n.draw_box).unwrap_or_default()
 }
 
-/// Draw the node itself (not its children).
-fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry) {
+/// Draw the node itself (not its children). The rectangles with rounded corners have their
+/// own material, the rest macroquad's.
+fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, painter: &mut Painter) {
     let n = names();
     let Geometry { x, y, width, height } = g;
     match kind {
@@ -103,20 +143,17 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry) 
             let color = engine.color_of(nid, n.color, WHITE);
             let radius = engine.number_of(nid, n.radius, 0.0);
             let border_width = engine.number_of(nid, n.border_width, 0.0);
-            if border_width > 0.0 {
-                let border_color = engine.color_of(nid, n.border_color, Color::from_rgba(0, 0, 0, 255));
-                if radius > 0.0 {
-                    draw_round_rect(x, y, width, height, radius, border_color);
-                    let bw = border_width;
-                    draw_round_rect(x + bw, y + bw, (width - 2.0*bw).max(0.0), (height - 2.0*bw).max(0.0), (radius - bw).max(0.0), color);
-                } else {
-                    draw_rectangle(x, y, width, height, color);
+            let border = (border_width > 0.0).then(|| {
+                (border_width, engine.color_of(nid, n.border_color, Color::from_rgba(0, 0, 0, 255)))
+            });
+            if radius > 0.0 {
+                draw_rounded_rect(g, radius, border, color, painter);
+            } else {
+                painter.use_default_material();
+                draw_rectangle(x, y, width, height, color);
+                if let Some((border_width, border_color)) = border {
                     draw_rectangle_lines(x, y, width, height, border_width, border_color);
                 }
-            } else if radius > 0.0 {
-                draw_round_rect(x, y, width, height, radius, color);
-            } else {
-                draw_rectangle(x, y, width, height, color);
             }
         }
         ItemTypeEnum::Text => {
@@ -134,6 +171,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry) 
                 color: engine.color_of(nid, n.color, WHITE),
                 ..Default::default()
             };
+            painter.use_default_material();
             paint_text(lines, x, y, &params);
         }
         ItemTypeEnum::TextInput => {
@@ -142,6 +180,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry) 
         ItemTypeEnum::MouseArea => {
             if engine.bool_of(nid, n.debug, false) {
                 let debug_color = engine.color_of(nid, n.debug_color, Color::from_rgba(255, 0, 0, 50));
+                painter.use_default_material();
                 draw_rectangle(x, y, width, height, debug_color);
             }
         }
@@ -154,6 +193,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry) 
                 tx += (width - tw) / 2.0; ty += (height - th) / 2.0;
             }
             if let Some(texture) = engine.get_texture(&texture_name) {
+                painter.use_default_material();
                 draw_texture_ex(texture, tx, ty, WHITE, DrawTextureParams { dest_size: Some(Vec2::new(tw, th)), ..Default::default() });
             }
         }
@@ -186,12 +226,15 @@ fn paint_text(lines: &TextLines, x: f32, y: f32, params: &TextParams) {
 /// Start drawing the children of a node with `clip` and a `radius` into a texture
 /// ([`PaintOp::RoundedClip`]).
 fn begin_rounded_clip(engine: &mut RmlEngine, nid: NodeId) -> RoundedClip {
-    let Geometry { x, y, width, height } = geometry(engine, nid);
+    // The pixels of the node's box, as its rounded rectangle covers them: a texel per pixel.
     let dpi = screen_dpi_scale();
-    let rt_w = (width * dpi).ceil() as u32;
-    let rt_h = (height * dpi).ceil() as u32;
+    let Geometry { x, y, width, height } = draw_box(engine, nid).on_pixels(dpi);
+    let rt_w = ((width * dpi).round() as u32).max(1);
+    let rt_h = ((height * dpi).round() as u32).max(1);
     let str_id = engine.arena.get_node(nid).map(|n| n.id.clone()).unwrap_or_default();
     let target = engine.get_or_create_clip_render_target(&str_id, rt_w, rt_h);
+    // The size of the texture: the box's, or a pixel when the box covers none.
+    let (width, height) = (rt_w as f32 / dpi, rt_h as f32 / dpi);
     push_camera_state();
     set_camera(&Camera2D {
         render_target: Some(target.clone()),
@@ -209,50 +252,208 @@ fn begin_rounded_clip(engine: &mut RmlEngine, nid: NodeId) -> RoundedClip {
 /// Draw the texture of a rounded clip in the node's box, with rounded corners
 /// ([`PaintOp::EndRoundedClip`]).
 fn end_rounded_clip(engine: &mut RmlEngine, nid: NodeId, clip: RoundedClip) {
-    let Geometry { x, y, width, height } = geometry(engine, nid);
+    let Geometry { x, y, width, height } = draw_box(engine, nid).on_pixels(screen_dpi_scale());
     let radius = engine.number_of(nid, names().radius, 0.0);
     pop_camera_state();
     engine.clip_stack = clip.clips;
     set_scissor(engine.clip_stack.last().copied());
-    engine.ensure_clip_material();
-    let material = engine.clip_material.clone().unwrap();
+    let material = ROUNDED_CLIP.get_or_init(|| {
+        let uniforms = vec![
+            UniformDesc::new("u_size", UniformType::Float2),
+            UniformDesc::new("u_radius", UniformType::Float1),
+        ];
+        load_blended_material(ROUNDED_CLIP_VERTEX, ROUNDED_CLIP_FRAGMENT, uniforms)
+    });
     material.set_uniform("u_size", (width, height));
     material.set_uniform("u_radius", radius);
-    gl_use_material(&material);
+    gl_use_material(material);
     draw_texture_ex(&clip.target.texture, x, y, WHITE,
         DrawTextureParams { dest_size: Some(vec2(width, height)), flip_y: true, ..Default::default() });
     gl_use_default_material();
 }
 
-pub fn draw_round_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    // The radius can't exceed half the smallest side.
-    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
-    if r <= 0.0 {
-        draw_rectangle(x, y, w, h, color);
+/// Draw a box with rounded corners and its border, if any, as one quad of the rounded-rect
+/// material: its shader computes how much of each pixel is inside the box and inside the
+/// border (antialiased corners). A translucent color is blended once everywhere, and the
+/// border doesn't show through the fill.
+fn draw_rounded_rect(g: Geometry, radius: f32, border: Option<(f32, Color)>, fill: Color, painter: &mut Painter) {
+    let dpi = screen_dpi_scale();
+    let Some(vertices) = rounded_rect_quad(g, dpi, radius, border, fill) else {
         return;
+    };
+    let material = ROUNDED_RECT.get_or_init(|| {
+        let uniforms = vec![UniformDesc::new("u_dpi", UniformType::Float1)];
+        load_blended_material(ROUNDED_RECT_VERTEX, ROUNDED_RECT_FRAGMENT, uniforms)
+    });
+    // Given again only when it changes: a uniform changed between two draws ends a draw call.
+    if ROUNDED_RECT_DPI.swap(dpi.to_bits(), Ordering::Relaxed) != dpi.to_bits() {
+        material.set_uniform("u_dpi", dpi);
     }
-    // Non-overlapping pieces, so that a translucent color is blended only once everywhere:
-    // a full-height central band, two side bands, four quarter discs.
-    draw_rectangle(x + r, y, w - 2.0 * r, h, color);
-    draw_rectangle(x, y + r, r, h - 2.0 * r, color);
-    draw_rectangle(x + w - r, y + r, r, h - 2.0 * r, color);
-    let segments = ((r * 0.75) as usize).clamp(5, 32);
-    for (cx, cy, start) in [
-        (x + r, y + r, PI),               // top-left: left → up
-        (x + w - r, y + r, 1.5 * PI),     // top-right: up → right
-        (x + w - r, y + h - r, 0.0),      // bottom-right: right → down
-        (x + r, y + h - r, FRAC_PI_2),    // bottom-left: down → left
-    ] {
-        let center = vec2(cx, cy);
-        let mut prev = vec2(cx + r * start.cos(), cy + r * start.sin());
-        for i in 1..=segments {
-            let a = start + FRAC_PI_2 * i as f32 / segments as f32;
-            let p = vec2(cx + r * a.cos(), cy + r * a.sin());
-            draw_triangle(center, prev, p, color);
-            prev = p;
-        }
+    if !painter.rounded_material {
+        gl_use_material(material);
+        painter.rounded_material = true;
     }
+    // SAFETY: no other reference to macroquad's context is held here.
+    let gl = unsafe { get_internal_gl() }.quad_gl;
+    gl.texture(None);
+    gl.draw_mode(DrawMode::Triangles);
+    gl.geometry(&vertices, &[0, 1, 2, 0, 2, 3]);
+}
+
+/// The quad of a box with rounded corners (see [`ROUNDED_RECT_VERTEX`]), `None` if it covers
+/// no pixel. Its sides are on the pixel edges where a rectangle drawn without antialiasing
+/// stops ([`Geometry::on_pixels`]): they stay sharp, and where they were.
+fn rounded_rect_quad(g: Geometry, dpi: f32, radius: f32, border: Option<(f32, Color)>, fill: Color) -> Option<[Vertex; 4]> {
+    let Geometry { x: x0, y: y0, width, height } = g.on_pixels(dpi);
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let (x1, y1) = (x0 + width, y0 + height);
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    // The radius can't exceed half the smallest side.
+    let radius = radius.min(cx - x0).min(cy - y0);
+    let (border_width, border_color) = border.unwrap_or((0.0, BLANK));
+    let [red, green, blue, alpha]: [u8; 4] = border_color.into();
+    let shape = vec4(
+        radius,
+        border_width,
+        f32::from(red) * 256.0 + f32::from(green),
+        f32::from(blue) * 256.0 + f32::from(alpha),
+    );
+    let corner = |x: f32, y: f32| Vertex {
+        position: vec3(x, y, 0.0),
+        uv: vec2(x - cx, y - cy),
+        color: fill.into(),
+        normal: shape,
+    };
+    Some([corner(x0, y0), corner(x1, y0), corner(x1, y1), corner(x0, y1)])
+}
+
+// The materials are shared by the engines and never dropped: macroquad panics at the end of
+// the frame if a material is dropped while draws using it wait (an engine dropped between its
+// drawing and `next_frame`).
+static ROUNDED_RECT: OnceLock<Material> = OnceLock::new();
+/// The size of the pixels last given to [`ROUNDED_RECT`] (bits of an `f32`, 0 at first).
+static ROUNDED_RECT_DPI: AtomicU32 = AtomicU32::new(0);
+static ROUNDED_CLIP: OnceLock<Material> = OnceLock::new();
+
+/// The vertex shader of the boxes with rounded corners, one quad per box. Each corner has its
+/// position from the center of the box in `texcoord` (so the half size of the box, once its
+/// sign is dropped), the fill color in `color0`, and in `normal` the radius of the corners,
+/// the width of the border and the border color, two bytes in each of z and w.
+const ROUNDED_RECT_VERTEX: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+
+uniform mat4 Model;
+uniform mat4 Projection;
+
+varying vec2 v_pos;
+varying vec4 v_shape;
+varying vec4 v_fill;
+varying vec4 v_border;
+
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    v_pos = texcoord;
+    v_shape = vec4(abs(texcoord), normal.xy);
+    v_fill = color0 / 255.0;
+    vec2 high = floor(normal.zw / 256.0);
+    v_border = vec4(high.x, normal.z - high.x * 256.0, high.y, normal.w - high.y * 256.0) / 255.0;
+}
+"#;
+
+/// The fragment shader of the boxes with rounded corners: the part of the pixel inside the
+/// box and inside the border, from the distance to the edge of the box (`u_dpi`: device
+/// pixels per unit).
+const ROUNDED_RECT_FRAGMENT: &str = r#"#version 100
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+varying vec2 v_pos;
+varying vec4 v_shape;
+varying vec4 v_fill;
+varying vec4 v_border;
+
+uniform float u_dpi;
+
+void main() {
+    // Distance to the edge of the box, in device pixels, negative inside.
+    vec2 q = abs(v_pos) - v_shape.xy + v_shape.z;
+    float d = (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - v_shape.z) * u_dpi;
+    float inside = clamp(0.5 - d, 0.0, 1.0);
+    float inside_border = clamp(0.5 - d - v_shape.w * u_dpi, 0.0, 1.0);
+    float fill = v_fill.a * inside_border;
+    float border = v_border.a * (inside - inside_border);
+    float alpha = fill + border;
+    if (alpha <= 0.0) {
+        discard;
+    }
+    gl_FragColor = vec4(mix(v_fill.rgb, v_border.rgb, border / alpha), alpha);
+}
+"#;
+
+/// The vertex shader of the rounded clips: the texture of the clipped content, drawn in the
+/// box of the node.
+const ROUNDED_CLIP_VERTEX: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1);
+    color = color0 / 255.0;
+    uv = texcoord;
+}"#;
+
+/// The fragment shader of the rounded clips: the texture outside the rounded corners of the
+/// box (`u_size`, `u_radius`) is transparent.
+const ROUNDED_CLIP_FRAGMENT: &str = r#"#version 100
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+uniform mediump vec2 u_size;
+uniform mediump float u_radius;
+
+mediump float rounded_sdf(mediump vec2 p, mediump vec2 b, mediump float r) {
+    mediump vec2 d = abs(p) - b + r;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+
+void main() {
+    mediump vec2 p = (uv - 0.5) * u_size;
+    mediump float d = rounded_sdf(p, u_size * 0.5, u_radius);
+    mediump float alpha = 1.0 - smoothstep(-0.5, 0.5, d);
+    gl_FragColor = color * texture2D(Texture, uv) * vec4(1.0, 1.0, 1.0, alpha);
+}"#;
+
+/// Load a material blended as macroquad's shapes.
+fn load_blended_material(vertex: &str, fragment: &str, uniforms: Vec<UniformDesc>) -> Material {
+    load_material(
+        ShaderSource::Glsl { vertex, fragment },
+        MaterialParams {
+            pipeline_params: PipelineParams {
+                color_blend: Some(BlendState::new(
+                    Equation::Add,
+                    BlendFactor::Value(BlendValue::SourceAlpha),
+                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                )),
+                ..Default::default()
+            },
+            uniforms,
+            ..Default::default()
+        },
+    )
+    .expect("RML shader")
 }
 
 /// Clip the drawing to `rect` (window pixels) intersected with the current clip, until the
@@ -289,12 +490,52 @@ pub(crate) fn intersect_rects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) 
 
 #[cfg(test)]
 mod tests {
-    use super::intersect_rects;
+    use super::*;
 
     #[test]
     fn rect_intersection() {
         assert_eq!(intersect_rects((0, 0, 100, 100), (50, 20, 100, 30)), (50, 20, 50, 30));
         assert_eq!(intersect_rects((0, 0, 10, 10), (20, 20, 5, 5)), (20, 20, 0, 0));
         assert_eq!(intersect_rects((10, 10, 50, 50), (0, 0, 200, 200)), (10, 10, 50, 50));
+    }
+
+    #[test]
+    fn a_box_is_drawn_on_the_pixels_a_rectangle_covers() {
+        let edges = |g: Geometry| (g.x, g.y, g.x + g.width, g.y + g.height);
+        // A pixel is covered when its center is inside: the closest pixel edge.
+        let g = Geometry { x: 10.3, y: 10.3, width: 0.4, height: 0.4 };
+        assert_eq!(edges(g.on_pixels(1.0)), (10.0, 10.0, 11.0, 11.0));
+        // A center exactly on a side: the pixel of 10.5 is right of x and above y.
+        let g = Geometry { x: 10.5, y: 10.5, width: 1.0, height: 1.0 };
+        assert_eq!(edges(g.on_pixels(1.0)), (10.0, 11.0, 11.0, 12.0));
+        // On a screen with two device pixels per unit, edges are half units apart.
+        let g = Geometry { x: 10.3, y: 10.25, width: 1.0, height: 1.0 };
+        assert_eq!(edges(g.on_pixels(2.0)), (10.5, 10.5, 11.5, 11.5));
+        let g = Geometry { x: 10.25, ..g };
+        assert_eq!(edges(g.on_pixels(2.0)).0, 10.0);
+    }
+
+    #[test]
+    fn a_rounded_rect_is_one_quad_with_its_shape_in_each_corner() {
+        let g = Geometry { x: 10.3, y: 20.5, width: 50.0, height: 30.0 };
+        let fill = Color::from_rgba(10, 20, 30, 128);
+        let border = Color::from_rgba(1, 2, 3, 255);
+        let quad = rounded_rect_quad(g, 1.0, 100.0, Some((2.0, border)), fill).unwrap();
+        let corners: Vec<_> = quad.iter().map(|v| (v.position.x, v.position.y)).collect();
+        assert_eq!(corners, [(10.0, 21.0), (60.0, 21.0), (60.0, 51.0), (10.0, 51.0)]);
+        for v in &quad {
+            // From the center: the half size at every corner.
+            assert_eq!((v.uv.x.abs(), v.uv.y.abs()), (25.0, 15.0));
+            assert_eq!(v.color, [10, 20, 30, 128]);
+            // The radius is limited to half the smallest side; the border color is in two
+            // bytes per number.
+            assert_eq!(v.normal, vec4(15.0, 2.0, 1.0 * 256.0 + 2.0, 3.0 * 256.0 + 255.0));
+        }
+        // Without border: a border of width 0.
+        let quad = rounded_rect_quad(g, 1.0, 4.0, None, fill).unwrap();
+        assert_eq!((quad[0].normal.x, quad[0].normal.y), (4.0, 0.0));
+        // A box that covers no pixel center draws nothing (10.6 to 10.9).
+        let thin = Geometry { x: 10.6, width: 0.3, ..g };
+        assert!(rounded_rect_quad(thin, 1.0, 4.0, None, fill).is_none());
     }
 }

@@ -8,6 +8,7 @@ pub mod model;
 pub mod names;
 mod paint_list;
 pub mod properties;
+mod timing;
 
 use arena::ArenaNodeId;
 pub use arena::{ArenaNode, ArenaTree, ItemTypeEnum, NodeId, PropertyName};
@@ -187,7 +188,6 @@ pub struct RmlEngine {
     models: HashMap<String, StoredModel>,
     virtual_views: HashMap<String, VirtualView>,
 
-    clip_material: Option<macroquad::material::Material>,
     clip_render_targets: HashMap<String, (macroquad::prelude::RenderTarget, u32, u32)>,
     /// Scissor rectangles (window pixels) of the clipped ancestors being drawn; the top is
     /// the intersection of all of them.
@@ -226,6 +226,9 @@ pub struct RmlEngine {
     layout_window: Option<(f32, f32)>,
     /// The DPI scale during a layout (read when a text is measured).
     pass_dpi: Option<f32>,
+    /// The DPI scale of the drawing, 1 until the first one: the boxes as drawn are on whole
+    /// device pixels (see `layout`).
+    draw_dpi: f32,
     /// Bumped when the fonts change: the texts are measured again.
     fonts_generation: u32,
     /// Frames in a row whose layout didn't settle (see `layout::LOOP_FRAMES`).
@@ -233,7 +236,8 @@ pub struct RmlEngine {
     /// Report of the first layout loop met.
     layout_loop: Option<String>,
 
-    // ── Perf timing accumulators (μs, reset by take_timing()) ─────────────────
+    // ── Time spent per step (μs, reset by take_timing()), measured with the `timing`
+    //    feature only: 0 without it ─────────────────────────────────────────────
     pub t_ev_input:    u64, // update_from_macroquad + cache rebuild
     pub t_ev_enter:    u64, // mouse enter/leave loop
     pub t_ev_events:   u64, // event dispatch loop
@@ -272,7 +276,6 @@ impl RmlEngine {
             textures: HashMap::new(),
             models: HashMap::new(),
             virtual_views: HashMap::new(),
-            clip_material: None,
             clip_render_targets: HashMap::new(),
             clip_stack: Vec::new(),
             clipboard: String::new(),
@@ -289,6 +292,7 @@ impl RmlEngine {
             layout_seen: u64::MAX,
             layout_window: None,
             pass_dpi: None,
+            draw_dpi: 1.0,
             fonts_generation: 0,
             unsettled_frames: 0,
             layout_loop: None,
@@ -298,7 +302,8 @@ impl RmlEngine {
     }
 
     /// Take and reset all timing accumulators. Returns (input, enter, events, callbacks, pass1, pass2) in μs;
-    /// the layout time (`t_layout`) is reset too.
+    /// the layout time (`t_layout`) is reset too. Measured with the `timing` feature only:
+    /// all 0 without it.
     pub fn take_timing(&mut self) -> (u64,u64,u64,u64,u64,u64) {
         let r = (self.t_ev_input, self.t_ev_enter, self.t_ev_events, self.t_ev_callbacks,
                  self.t_draw_pass1, self.t_draw_pass2);
@@ -352,72 +357,6 @@ impl RmlEngine {
             self.key_repeat_state.remove(&key_id);
         }
         false
-    }
-
-    pub fn ensure_clip_material(&mut self) {
-        if self.clip_material.is_some() {
-            return;
-        }
-
-        const VERTEX: &str = r#"#version 100
-            attribute vec3 position;
-            attribute vec2 texcoord;
-            attribute vec4 color0;
-            attribute vec4 normal;
-            varying lowp vec2 uv;
-            varying lowp vec4 color;
-            uniform mat4 Model;
-            uniform mat4 Projection;
-            void main() {
-                gl_Position = Projection * Model * vec4(position, 1);
-                color = color0 / 255.0;
-                uv = texcoord;
-            }"#;
-
-        const FRAGMENT: &str = r#"#version 100
-            varying lowp vec2 uv;
-            varying lowp vec4 color;
-            uniform sampler2D Texture;
-            uniform mediump vec2 u_size;
-            uniform mediump float u_radius;
-
-            mediump float rounded_sdf(mediump vec2 p, mediump vec2 b, mediump float r) {
-                mediump vec2 d = abs(p) - b + r;
-                return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
-            }
-
-            void main() {
-                mediump vec2 p = (uv - 0.5) * u_size;
-                mediump float d = rounded_sdf(p, u_size * 0.5, u_radius);
-                mediump float alpha = 1.0 - smoothstep(-0.5, 0.5, d);
-                gl_FragColor = color * texture2D(Texture, uv) * vec4(1.0, 1.0, 1.0, alpha);
-            }"#;
-
-        use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation};
-        use macroquad::prelude::{PipelineParams, ShaderSource, UniformDesc, UniformType};
-        let mat = macroquad::material::load_material(
-            ShaderSource::Glsl {
-                vertex: VERTEX,
-                fragment: FRAGMENT,
-            },
-            macroquad::material::MaterialParams {
-                pipeline_params: PipelineParams {
-                    color_blend: Some(BlendState::new(
-                        Equation::Add,
-                        BlendFactor::Value(BlendValue::SourceAlpha),
-                        BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
-                    )),
-                    ..Default::default()
-                },
-                uniforms: vec![
-                    UniformDesc::new("u_size", UniformType::Float2),
-                    UniformDesc::new("u_radius", UniformType::Float1),
-                ],
-                ..Default::default()
-            },
-        )
-        .expect("rounded clip material");
-        self.clip_material = Some(mat);
     }
 
     pub fn get_or_create_clip_render_target(
@@ -1993,7 +1932,7 @@ impl RmlEngine {
     /// Called by `process_events`; public so that tests and tools can inject events
     /// without a window.
     pub fn dispatch_events(&mut self, events: &[SystemEvent]) {
-        let _t0 = std::time::Instant::now();
+        let input = timing::Stopwatch::start();
 
         // The nodes under the mouse, found again when the mouse moved or something changed.
         let (mx, my) = self.event_manager.get_mouse_position();
@@ -2019,8 +1958,8 @@ impl RmlEngine {
         let focused_node = self.event_manager.get_focused_node();
         let mut current_hovered_nodes = Vec::new();
         self.current_event_consumed = false;
-        self.t_ev_input += _t0.elapsed().as_micros() as u64;
-        let _t1 = std::time::Instant::now();
+        input.add_to(&mut self.t_ev_input);
+        let enter = timing::Stopwatch::start();
 
         // we will refine events before handling them
         // Some events can be consumed, some affects hovered only, mousearea only or focused only, and some are globals
@@ -2041,8 +1980,8 @@ impl RmlEngine {
             }
         }
 
-        self.t_ev_enter += _t1.elapsed().as_micros() as u64;
-        let _t2 = std::time::Instant::now();
+        enter.add_to(&mut self.t_ev_enter);
+        let dispatch = timing::Stopwatch::start();
         for event in events {
             match event {
                 // global events
@@ -2262,7 +2201,7 @@ impl RmlEngine {
             }
         }
 
-        self.t_ev_events += _t2.elapsed().as_micros() as u64;
+        dispatch.add_to(&mut self.t_ev_events);
 
         // Check for nodes that are no longer hovered
         let previously_hovered_nodes = self.event_manager.hovered_nodes.clone();
@@ -2292,17 +2231,17 @@ impl RmlEngine {
     }
 
     pub fn process_events(&mut self) -> Vec<SystemEvent> {
-        let _t0 = std::time::Instant::now();
+        let input = timing::Stopwatch::start();
         self.now = macroquad::prelude::get_time();
 
         // Update from macroquad input
         let events = self.event_manager.update_from_macroquad();
-        self.t_ev_input += _t0.elapsed().as_micros() as u64;
+        input.add_to(&mut self.t_ev_input);
 
         // Mouse, keyboard and window events → node handlers.
         self.dispatch_events(&events);
 
-        let _t3 = std::time::Instant::now();
+        let callbacks = timing::Stopwatch::start();
 
         // Run any property change callbacks that might have been triggered by a property set
         self.run_callbacks();
@@ -2350,7 +2289,7 @@ impl RmlEngine {
             }
         }
 
-        self.t_ev_callbacks += _t3.elapsed().as_micros() as u64;
+        callbacks.add_to(&mut self.t_ev_callbacks);
         events
     }
 

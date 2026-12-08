@@ -12,6 +12,13 @@
 //! The bindings that read a geometry are then evaluated, and the tree is laid out again
 //! while they change something. Drawing ([`crate::draw`]) only reads the result.
 //!
+//! Each node also gets the box where it is drawn (`draw_box`): placed the same way, but in
+//! its parent's box as drawn, whose edges are on whole device pixels, where a rectangle drawn
+//! without antialiasing stops ([`Geometry::on_pixels`]). A child centered in its parent stays
+//! centered in what is drawn, and a child that fills it keeps its edges, whatever the
+//! fractions of their positions: put on pixels each on its own, a centered child could land
+//! half a pixel off. The geometry, which bindings and the mouse see, is not rounded.
+//!
 //! macroquad rasterizes a glyph into an atlas the first time it measures or draws it. The
 //! whole atlas is then sent again to the GPU before the next text is drawn; when a glyph
 //! doesn't fit (sometimes with room left), the atlas doubles and takes its glyphs back in a
@@ -61,6 +68,24 @@ impl Geometry {
             y,
             width: (self.x + self.width).min(other.x + other.width) - x,
             height: (self.y + self.height).min(other.y + other.height) - y,
+        }
+    }
+
+    /// The box with its edges moved to the pixel edges where a rectangle drawn without
+    /// antialiasing stops, with `dpi` device pixels per logical pixel: a pixel is covered when
+    /// its center is inside, and a center exactly on a side belongs to the box on its right,
+    /// or to the box above it (as Mesa draws, on screen and in a render target: the rule of
+    /// OpenGL's lower left origin). A box that covers no pixel gets a width or a height of 0
+    /// or less.
+    pub(crate) fn on_pixels(&self, dpi: f32) -> Geometry {
+        let edge_x = |x: f32| (x * dpi - 0.5).ceil() / dpi;
+        let edge_y = |y: f32| (y * dpi + 0.5).floor() / dpi;
+        let (left, top) = (edge_x(self.x), edge_y(self.y));
+        Geometry {
+            x: left,
+            y: top,
+            width: edge_x(self.x + self.width) - left,
+            height: edge_y(self.y + self.height) - top,
         }
     }
 
@@ -372,11 +397,22 @@ impl RmlEngine {
     pub(crate) fn layout_subtree(&mut self, node: NodeId, parent_pos: (f32, f32)) {
         let layout = move |engine: &mut Self| {
             engine.pass_dpi = None;
-            engine.layout_children_of(node, parent_pos, true);
+            let (width, height) = engine.arena.get_node(node).map_or((0.0, 0.0), |n| (n.geometry.width, n.geometry.height));
+            let pixels = Geometry { x: parent_pos.0, y: parent_pos.1, width, height }.on_pixels(engine.draw_dpi);
+            engine.layout_children_of(node, parent_pos, pixels, true);
             engine.layout_overlay_texts(node);
         };
         layout(self);
         self.settle_layout(layout);
+    }
+
+    /// The DPI scale of the drawing, given by [`crate::draw`] before it lays out: the boxes
+    /// as drawn are put on its pixels. The tree is laid out again when it changes.
+    pub(crate) fn set_draw_dpi(&mut self, dpi: f32) {
+        if self.draw_dpi != dpi {
+            self.draw_dpi = dpi;
+            self.layout_window = None;
+        }
     }
 
     /// The first layout loop met by [`Self::layout`], if any.
@@ -421,16 +457,18 @@ impl RmlEngine {
         self.pass_dpi = None;
         if let Some(root) = self.arena.get_root_node_id() {
             let text = self.is_text(root).then(|| self.text_size(root));
-            let geometry = self.node_geometry(root, (0.0, 0.0), window, text);
+            let screen = Geometry { x: 0.0, y: 0.0, width: window.0, height: window.1 };
+            let (geometry, draw_box) = self.node_geometry(root, screen, screen.on_pixels(self.draw_dpi), text);
             // The root's own x, y, width and height are the ones it gets in the window.
             let n = names();
             self.set_prop_interned(root, n.x, geometry.x.into());
             self.set_prop_interned(root, n.y, geometry.y.into());
             self.set_prop_interned(root, n.width, geometry.width.into());
             self.set_prop_interned(root, n.height, geometry.height.into());
-            self.store_geometry(root, geometry);
+            self.store_geometry(root, geometry, draw_box);
             // The children of the root are placed in the window, whatever the root's margins.
-            self.layout_children_of(root, (0.0, 0.0), true);
+            let size = Geometry { width: geometry.width, height: geometry.height, ..Geometry::default() };
+            self.layout_children_of(root, (0.0, 0.0), size.on_pixels(self.draw_dpi), true);
             self.layout_overlay_texts(root);
         }
         // Up to date if this layout changed nothing: the geometries it read (a Row's
@@ -442,15 +480,17 @@ impl RmlEngine {
         self.arena.get_node(nid).is_some_and(|n| n.node_type == ItemTypeEnum::Text)
     }
 
-    /// Lay out the children of `parent`, which is at `parent_pos`, and their subtrees. The
-    /// texts the first drawing pass draws are broken into lines on the way, in its order:
-    /// those that are visible and below no overlay, when `drawn` says that `parent` is so.
-    fn layout_children_of(&mut self, parent: NodeId, parent_pos: (f32, f32), drawn: bool) {
+    /// Lay out the children of `parent`, which is at `parent_pos` and drawn in `pixels` (its
+    /// box as drawn, on whole device pixels), and their subtrees. The texts the first drawing
+    /// pass draws are broken into lines on the way, in its order: those that are visible and
+    /// below no overlay, when `drawn` says that `parent` is so.
+    fn layout_children_of(&mut self, parent: NodeId, parent_pos: (f32, f32), pixels: Geometry, drawn: bool) {
         let Some(node) = self.arena.get_node(parent) else {
             return;
         };
         let kind = node.node_type;
-        let size = (node.geometry.width, node.geometry.height);
+        let (x, y) = parent_pos;
+        let parent_box = Geometry { x, y, width: node.geometry.width, height: node.geometry.height };
         let count = node.children.len();
         if matches!(kind, ItemTypeEnum::Column | ItemTypeEnum::Row) {
             self.position_children(parent, kind == ItemTypeEnum::Column);
@@ -462,13 +502,14 @@ impl RmlEngine {
             };
             let is_text = self.is_text(child);
             let text = is_text.then(|| self.text_size(child));
-            let geometry = self.node_geometry(child, parent_pos, size, text);
-            self.store_geometry(child, geometry);
+            let (geometry, draw_box) = self.node_geometry(child, parent_box, pixels, text);
+            self.store_geometry(child, geometry, draw_box);
             let drawn = drawn && self.first_pass_draws(child);
             if is_text && drawn {
                 self.layout_text(child, geometry.width);
             }
-            self.layout_children_of(child, (geometry.x, geometry.y), drawn);
+            let child_pixels = draw_box.on_pixels(self.draw_dpi);
+            self.layout_children_of(child, (geometry.x, geometry.y), child_pixels, drawn);
         }
     }
 
@@ -602,18 +643,19 @@ impl RmlEngine {
         (min_x < f32::MAX && min_y < f32::MAX).then_some((max_x - min_x, max_y - min_y))
     }
 
-    /// The geometry of `nid` in its parent, which is at `parent_pos` and of size
-    /// `parent_size`; `text` is the size of its text on one line, for a Text.
+    /// The geometry of `nid` in its `parent` box, and its box as drawn, placed the same way
+    /// in `pixels`, the parent's box as drawn; `text` is the size of its text on one line, for
+    /// a Text.
     fn node_geometry(
         &self,
         nid: NodeId,
-        parent_pos: (f32, f32),
-        parent_size: (f32, f32),
+        parent: Geometry,
+        pixels: Geometry,
         text: Option<(f32, f32)>,
-    ) -> Geometry {
+    ) -> (Geometry, Geometry) {
         let n = names();
         let Some(node) = self.arena.get_node(nid) else {
-            return Geometry::default();
+            return (Geometry::default(), Geometry::default());
         };
         let mut g = Geometry {
             x: self.number_of(nid, n.x, 0.0),
@@ -645,18 +687,24 @@ impl RmlEngine {
             Some(Positioned::Row(_)) => &ROW_ANCHORS,
             None => &node.anchors,
         };
-        g.anchor(anchors, parent_size);
         let mut margins = Margins::of(self, nid, node.positioned);
         margins.constrain(anchors);
-        g.add_margins(&margins, anchors, parent_pos);
-        g
+        let place = |parent: Geometry| {
+            let mut g = g;
+            g.anchor(anchors, (parent.width, parent.height));
+            g.add_margins(&margins, anchors, (parent.x, parent.y));
+            g
+        };
+        (place(parent), place(pixels))
     }
 
-    /// Give `nid` its geometry, and to the `computed_*` properties that changed.
-    fn store_geometry(&mut self, nid: NodeId, g: Geometry) {
+    /// Give `nid` its geometry and its box as drawn, and to the `computed_*` properties that
+    /// changed.
+    fn store_geometry(&mut self, nid: NodeId, g: Geometry, draw_box: Geometry) {
         let Some(node) = self.arena.get_node_mut(nid) else {
             return;
         };
+        node.draw_box = draw_box;
         let old = std::mem::replace(&mut node.geometry, g);
         if old == g {
             return;
@@ -748,5 +796,59 @@ impl RmlEngine {
         if let Some(cache) = self.arena.get_node_mut(nid).and_then(|node| node.text.as_deref_mut()) {
             cache.lines = Some(lines);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Add Rectangle `id` under `parent`, with properties.
+    fn add(engine: &mut RmlEngine, id: &str, parent: Option<&str>, props: &[(&str, AbstractValue)]) {
+        let nid = engine.create_node(id.to_string(), ItemTypeEnum::Rectangle).unwrap();
+        if let Some(parent) = parent {
+            let pid = engine.get_node_id(parent).unwrap();
+            engine.add_child(pid, nid);
+        }
+        for (name, value) in props {
+            engine.set_property_of_node(id, name, value.clone());
+        }
+    }
+
+    fn anchors(value: &str) -> AbstractValue {
+        AbstractValue::String(value.to_string())
+    }
+
+    fn node<'a>(engine: &'a RmlEngine, id: &str) -> &'a crate::ArenaNode {
+        engine.get_node(engine.get_node_id(id).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_child_is_drawn_in_its_parent_as_drawn() {
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[]);
+        // A check box at a fraction of a pixel (after a text in a centered row), its dot in
+        // the center.
+        add(&mut engine, "box", Some("root"), &[("x", 200.875.into()), ("y", 295.0.into()), ("width", 22.0.into()), ("height", 22.0.into())]);
+        add(&mut engine, "dot", Some("box"), &[("anchors", anchors("center")), ("width", 8.8.into()), ("height", 8.8.into())]);
+        // A box of a fractional width, a child filling it and one on its right side.
+        add(&mut engine, "wide", Some("root"), &[("x", 10.4.into()), ("width", 20.3.into()), ("height", 10.0.into())]);
+        add(&mut engine, "inside", Some("wide"), &[("anchors", anchors("fill"))]);
+        add(&mut engine, "right", Some("wide"), &[("anchors", anchors("right")), ("width", 5.0.into()), ("height", 5.0.into())]);
+        engine.layout((800.0, 600.0));
+
+        let pixels = |id: &str| {
+            let g = node(&engine, id).draw_box.on_pixels(1.0);
+            (g.x, g.x + g.width, g.y, g.y + g.height)
+        };
+        assert_eq!(pixels("box"), (201.0, 223.0, 295.0, 317.0));
+        // In the middle of the box: on pixels on its own, it would be 207 to 216, half a
+        // pixel left and 9 pixels wide for 8 high.
+        assert_eq!(pixels("dot"), (208.0, 216.0, 302.0, 310.0));
+        // The geometry, which the bindings and the mouse see, is not rounded.
+        assert_eq!(node(&engine, "dot").geometry, Geometry { x: 207.475, y: 301.6, width: 8.8, height: 8.8 });
+        assert_eq!(pixels("wide"), (10.0, 31.0, 0.0, 10.0));
+        assert_eq!(pixels("inside"), pixels("wide"));
+        assert_eq!(pixels("right"), (26.0, 31.0, 0.0, 5.0));
     }
 }

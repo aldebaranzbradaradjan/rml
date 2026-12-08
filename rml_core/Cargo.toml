@@ -9,3 +9,7 @@ macroquad = { version = "0.4.16" }
 indexmap = "2.9.0"
 slotmap = "1.1"
 foldhash = "0.1"
+
+[features]
+# Measure the time spent in each step of a frame (`RmlEngine::take_timing`).
+timing = []

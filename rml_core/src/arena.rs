@@ -44,6 +44,9 @@ pub struct ArenaNode {
     /// The absolute geometry computed by the last layout, in window coordinates (also in
     /// the `computed_*` properties, for the bindings).
     pub geometry: Geometry,
+    /// The box where the node is drawn: placed like `geometry`, but in its parent's box as
+    /// drawn, which is on whole device pixels (see [`crate::layout`]).
+    pub(crate) draw_box: Geometry,
     /// The `anchors` property, parsed when it is set.
     pub(crate) anchors: Box<[Anchor]>,
     /// The place given by a Row or Column parent, instead of the node's own anchors.
@@ -64,6 +67,7 @@ impl ArenaNode {
             has_overlay_descendant: false,
             seq: 0,
             geometry: Geometry::default(),
+            draw_box: Geometry::default(),
             anchors: Box::default(),
             positioned: None,
             text: None,
@@ -116,6 +120,7 @@ impl ArenaTree {
             has_overlay_descendant: false,
             seq,
             geometry: Geometry::default(),
+            draw_box: Geometry::default(),
             anchors: Box::default(),
             positioned: None,
             text: None,

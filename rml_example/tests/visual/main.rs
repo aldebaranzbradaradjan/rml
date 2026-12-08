@@ -626,6 +626,67 @@ async fn main() {
     }
 
     // -----------------------------------------------------------------------
+    // Scene – rounded_rect_border
+    // Rounded rectangles with a border, drawn by a shader with smoothed corners:
+    // a transparent fill shows what is behind it (not the border color), a
+    // circle, and a box at half pixels whose straight sides stay on the pixels
+    // a rectangle covers.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: behind
+                    number x: 20
+                    number y: 20
+                    number width: 360
+                    number height: 40
+                    color color: rgba(200, 40, 40, 255)
+                }
+                Rectangle {
+                    id: outline
+                    number x: 40
+                    number y: 30
+                    number width: 200
+                    number height: 100
+                    number radius: 16
+                    number border_width: 3
+                    color border_color: rgba(255, 200, 0, 255)
+                    color color: rgba(255, 255, 255, 0)
+                }
+                Rectangle {
+                    id: circle
+                    number x: 270
+                    number y: 40
+                    number width: 90
+                    number height: 90
+                    number radius: 45
+                    number border_width: 2
+                    color border_color: rgba(255, 255, 255, 255)
+                    color color: rgba(60, 120, 220, 255)
+                }
+                Rectangle {
+                    id: half_pixels
+                    number x: 40.5
+                    number y: 170.5
+                    number width: 320
+                    number height: 90
+                    number radius: 12
+                    number border_width: 1
+                    color border_color: rgba(0, 0, 0, 255)
+                    color color: rgba(255, 255, 255, 160)
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "rounded_rect_border",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
     // Scene – nested_clip
     // A clipped node inside a clipped node: the content drawn after the inner
     // clipped node must still be clipped by the outer one.
