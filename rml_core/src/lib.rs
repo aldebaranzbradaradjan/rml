@@ -216,12 +216,17 @@ pub struct RmlEngine {
     pub(crate) paint: paint_list::PaintList,
 
     // ── Layout (see `layout`) ──────────────────────────────────────────────────
-    /// Counts what can change the layout: property values, nodes and properties added or
-    /// removed, fonts.
+    /// Counts what can change the drawing: property values, nodes and properties added or
+    /// removed, fonts. (What the layout has to do is in the nodes' `layout_flags`.)
     changes: u64,
-    /// `changes` when the last layout started: equal when that layout changed nothing and
-    /// nothing changed since, so that laying out again would give the same result.
-    layout_seen: u64,
+    /// A layout pass is running: what it changes (`computed_*`, the root's size...) doesn't
+    /// call for another one.
+    laying_out: bool,
+    /// The current layout pass changed a text or what is drawn: the texts of the overlays
+    /// are broken into lines again.
+    texts_changed: bool,
+    /// The number of nodes placed by the last [`RmlEngine::layout`].
+    pub(crate) laid_out: usize,
     /// The window size of the last layout.
     layout_window: Option<(f32, f32)>,
     /// The DPI scale during a layout (read when a text is measured).
@@ -289,7 +294,9 @@ impl RmlEngine {
             text_inputs: Vec::new(),
             paint: Default::default(),
             changes: 0,
-            layout_seen: u64::MAX,
+            laying_out: false,
+            texts_changed: false,
+            laid_out: 0,
             layout_window: None,
             pass_dpi: None,
             draw_dpi: 1.0,
@@ -444,6 +451,8 @@ impl RmlEngine {
     pub fn add_child(&mut self, parent_id: NodeId, child_id: NodeId) {
         self.arena.add_child(parent_id, child_id);
         self.changes += 1;
+        self.mark_layout(child_id, layout::NEEDS_SUBTREE);
+        self.mark_container(parent_id);
         self.binds.notify_node(parent_id, &mut self.jobs);
     }
 
@@ -600,8 +609,12 @@ impl RmlEngine {
             self.binds.notify_prop(pid, &mut self.jobs);
         }
 
+        let parent = self.arena.get_node(node_id).and_then(|node| node.parent);
         self.arena.remove_node(node_id);
         self.changes += 1;
+        if let Some(parent) = parent {
+            self.mark_container(parent);
+        }
 
         // Free their properties with their bindings and watchers, their callbacks and their
         // render targets.
@@ -1582,6 +1595,9 @@ impl RmlEngine {
     /// the mouse.
     fn sync_derived(&mut self, nid: NodeId, name: PropName, property_id: PropertyId) {
         let n = names();
+        if !self.laying_out {
+            self.mark_layout_input(nid, name);
+        }
         let Some(value) = self.properties.get(property_id).map(|p| &p.value) else {
             return;
         };
@@ -1738,6 +1754,8 @@ impl RmlEngine {
     /// evaluated again.
     pub fn remove_property(&mut self, id: PropertyId) {
         self.changes += 1;
+        // Its node is unknown here: the whole tree is laid out again.
+        self.mark_root_layout(layout::NEEDS_SUBTREE);
         self.binds.notify_prop(id, &mut self.jobs);
         self.properties.remove(id);
         self.watchers.remove(id);
@@ -2434,6 +2452,7 @@ impl RmlEngine {
     fn fonts_changed(&mut self) {
         self.fonts_generation = self.fonts_generation.wrapping_add(1);
         self.changes += 1;
+        self.mark_root_layout(layout::NEEDS_SUBTREE);
     }
 
     pub fn set_fonts_filter_nearest(&mut self) {

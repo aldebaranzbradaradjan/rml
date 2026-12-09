@@ -1,13 +1,21 @@
 //! Layout: the geometry of every node, computed before drawing.
 //!
-//! [`RmlEngine::layout`] walks the tree once, parents before children, and gives each node
-//! its absolute geometry ([`ArenaNode::geometry`](crate::ArenaNode::geometry), also in the
+//! [`RmlEngine::layout`] walks the tree, parents before children, and gives each node its
+//! absolute geometry ([`ArenaNode::geometry`](crate::ArenaNode::geometry), also in the
 //! `computed_*` properties that bindings read): its `x`, `y`, `width` and `height`, placed
 //! by its anchors and margins in its parent. A Row, Column or Repeater is as large as its
 //! children; a Row or Column places them one after the other. A Text without width or
 //! height takes the size of its text on one line (also in `implicit_width` and
 //! `implicit_height`), and its text is broken into lines for its width; both are kept until
 //! the text, its font or its width change.
+//!
+//! Only what changed is laid out again. A change to a property the layout reads (`x`,
+//! `width`, `anchors`, `text`...) marks its node (`NEEDS_LAYOUT`), and the ancestors of a
+//! marked node lead to it (`CHILD_NEEDS`): a pass goes down to the marked nodes only, and
+//! places again the children of a node whose box changed. A color changes nothing here. A
+//! Row, Column or Repeater takes its size from its children as they are: when one of them
+//! changes, it is marked for another pass, done in the same layout, so its size follows
+//! without waiting for the next frame.
 //!
 //! The bindings that read a geometry are then evaluated, and the tree is laid out again
 //! while they change something. Drawing ([`crate::draw`]) only reads the result.
@@ -32,17 +40,29 @@ use std::borrow::Cow;
 use macroquad::prelude::{measure_text, Font};
 
 use crate::arena::NodeId;
-use crate::names::names;
+use crate::names::{names, PropName};
 use crate::{AbstractValue, ItemTypeEnum, RmlEngine};
 
-/// Max number of layouts of one [`RmlEngine::layout`]: what is left is done at the next
-/// frame. Starting the examples takes up to 5 (the size of a list gives the number of its
-/// rows, which are created, then laid out...).
-pub const MAX_LAYOUT_PASSES: usize = 8;
+/// Max number of layout passes of one [`RmlEngine::layout`]: what is left is done at the
+/// next frame. A pass lays out only what changed; a Row, Column or Repeater whose children
+/// changed takes one more pass per level. Starting the examples takes up to 11, in
+/// todo_model (the size of a list gives the number of its rows, which are created, then
+/// laid out...), and no frame takes more after.
+pub const MAX_LAYOUT_PASSES: usize = 16;
 
 /// A layout loop is reported when this many frames in a row still have changes after
-/// [`MAX_LAYOUT_PASSES`] layouts.
+/// [`MAX_LAYOUT_PASSES`] passes.
 const LOOP_FRAMES: u32 = 3;
+
+/// In [`ArenaNode::layout_flags`](crate::ArenaNode): the node is placed again at the next
+/// pass (its `x`, `width`, `anchors`... changed).
+pub(crate) const NEEDS_LAYOUT: u8 = 1;
+/// The node and its whole subtree are laid out again: a new subtree, or what the drawing
+/// passes draw changed (`visible`, `z_index`, a clip), or the fonts.
+pub(crate) const NEEDS_SUBTREE: u8 = 2;
+/// A node of the subtree has [`NEEDS_LAYOUT`] or [`NEEDS_SUBTREE`]. Every ancestor of a
+/// marked node has it.
+pub(crate) const CHILD_NEEDS: u8 = 4;
 
 /// The geometry of a node: its position in the window and its size, in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -123,15 +143,20 @@ impl Geometry {
     }
 
     /// Move the box, relative to its parent, to the window: the parent is at `parent_pos`.
-    fn add_margins(&mut self, margins: &Margins, anchors: &[Anchor], (parent_x, parent_y): (f32, f32)) {
+    /// Returns its position in the parent.
+    fn add_margins(&mut self, margins: &Margins, anchors: &[Anchor], (parent_x, parent_y): (f32, f32)) -> (f32, f32) {
         if anchors.contains(&Anchor::Fill) {
+            let local = (self.x + margins.left, self.y + margins.top);
             self.x = parent_x + self.x + margins.left;
             self.y = parent_y + self.y + margins.top;
             self.width = self.width - margins.left - margins.right;
             self.height = self.height - margins.top - margins.bottom;
+            local
         } else {
+            let local = (self.x + margins.left - margins.right, self.y + margins.top - margins.bottom);
             self.x = parent_x + self.x + margins.left - margins.right;
             self.y = parent_y + self.y + margins.top - margins.bottom;
+            local
         }
     }
 }
@@ -161,6 +186,35 @@ impl Anchor {
             "center" => Some(Anchor::Center),
             "fill" => Some(Anchor::Fill),
             _ => None,
+        }
+    }
+}
+
+/// Along one axis, what of a node its anchors make follow the size of its parent.
+#[derive(Clone, Copy, PartialEq)]
+enum Follows {
+    Nothing,
+    /// Its position: anchored on the far side, or centered.
+    Position,
+    /// Its size: `fill`, or anchored on both sides.
+    Size,
+}
+
+impl Follows {
+    /// Along x (`horizontal`) or y.
+    fn of(anchors: &[Anchor], horizontal: bool) -> Self {
+        let (start, end, center) = if horizontal {
+            (Anchor::Left, Anchor::Right, Anchor::HorizontalCenter)
+        } else {
+            (Anchor::Top, Anchor::Bottom, Anchor::VerticalCenter)
+        };
+        if anchors.contains(&Anchor::Fill) || (anchors.contains(&start) && anchors.contains(&end)) {
+            return Follows::Size;
+        }
+        // The last anchor along the axis places the node (see `Geometry::anchor`).
+        match anchors.iter().rev().find(|&&a| [start, end, center, Anchor::Center].contains(&a)) {
+            Some(&a) if a != start => Follows::Position,
+            _ => Follows::Nothing,
         }
     }
 }
@@ -375,35 +429,70 @@ fn break_lines(
     TextLines { wrap_width, line_height, draw_size, scale, baseline, step, lines }
 }
 
+/// The length along an axis of the segment around `items` (start, length), measured from
+/// the first start: `(x + w) - x` may not be `w` in floats. An item without start counts by
+/// its length. `None` without items.
+fn span(items: &[(Option<f32>, f32)]) -> Option<f32> {
+    let first = items.iter().filter_map(|&(start, _)| start).reduce(f32::min).unwrap_or(0.0);
+    items.iter().map(|&(start, length)| start.map_or(0.0, |start| start - first) + length).reduce(f32::max)
+}
+
+/// How [`RmlEngine::layout_children_of`] visits the children of a node.
+#[derive(Clone, Copy)]
+struct Visit {
+    /// The node is visible and below no overlay: the first drawing pass draws it.
+    drawn: bool,
+    /// Its box changed: every child is placed again.
+    moved: bool,
+    /// Its whole subtree is laid out ([`NEEDS_SUBTREE`]).
+    force: bool,
+    /// It was laid out: a Row or Column places its children again.
+    laid_out: bool,
+}
+
 impl RmlEngine {
     /// Lay out the tree in a window of size `window` (logical pixels): the root gets the
     /// place its anchors give it in the window, its children their place in it, and so on
-    /// (see [`crate::layout`]). The pending bindings are then evaluated, those that read a
-    /// geometry among them, and the tree is laid out again while they change something, up
-    /// to [`MAX_LAYOUT_PASSES`] times. Nothing is laid out again when nothing changed since
-    /// the last layout.
+    /// (see [`crate::layout`]), for what changed since the last layout. The pending bindings
+    /// are then evaluated, those that read a geometry among them, and the tree is laid out
+    /// again while they change something, up to [`MAX_LAYOUT_PASSES`] passes.
     ///
     /// [`crate::draw::draw_root`] calls it before drawing. A Text is measured with
     /// macroquad's fonts: laying one out needs a window.
     pub fn layout(&mut self, window: (f32, f32)) {
-        if self.changes != self.layout_seen || self.layout_window != Some(window) {
-            self.layout_tree(window);
+        self.laid_out = 0;
+        if self.layout_window != Some(window) {
+            self.layout_window = Some(window);
+            self.mark_root_layout(NEEDS_LAYOUT);
         }
-        self.settle_layout(|engine| engine.layout_tree(window));
+        self.settle_layout();
     }
 
-    /// Lay out the children of `node` as if it were at `parent_pos`, then settle as
-    /// [`Self::layout`] does (used by [`crate::draw::draw_childs`]).
+    /// Lay out the children of `node` as if it were at `parent_pos`, whatever changed, then
+    /// run the bindings and lay out again while they change something (used by
+    /// [`crate::draw::draw_childs`]).
     pub(crate) fn layout_subtree(&mut self, node: NodeId, parent_pos: (f32, f32)) {
         let layout = move |engine: &mut Self| {
+            engine.laying_out = true;
             engine.pass_dpi = None;
             let (width, height) = engine.arena.get_node(node).map_or((0.0, 0.0), |n| (n.geometry.width, n.geometry.height));
             let pixels = Geometry { x: parent_pos.0, y: parent_pos.1, width, height }.on_pixels(engine.draw_dpi);
-            engine.layout_children_of(node, parent_pos, pixels, true);
+            let visit = Visit { drawn: true, moved: true, force: true, laid_out: true };
+            engine.layout_children_of(node, parent_pos, pixels, visit);
             engine.layout_overlay_texts(node);
+            engine.laying_out = false;
         };
         layout(self);
-        self.settle_layout(layout);
+        for _ in 1..MAX_LAYOUT_PASSES {
+            let before = self.changes;
+            self.run_callbacks();
+            if self.changes == before {
+                break;
+            }
+            layout(self);
+        }
+        // Placed where the tree doesn't put them: a layout of the tree places them again.
+        self.mark_layout(node, NEEDS_SUBTREE);
     }
 
     /// The DPI scale of the drawing, given by [`crate::draw`] before it lays out: the boxes
@@ -411,7 +500,7 @@ impl RmlEngine {
     pub(crate) fn set_draw_dpi(&mut self, dpi: f32) {
         if self.draw_dpi != dpi {
             self.draw_dpi = dpi;
-            self.layout_window = None;
+            self.mark_root_layout(NEEDS_SUBTREE);
         }
     }
 
@@ -420,71 +509,180 @@ impl RmlEngine {
         self.layout_loop.as_deref()
     }
 
-    /// Run the pending work (bindings, watchers) and lay out again with `relayout` while it
-    /// changes something.
-    fn settle_layout(&mut self, relayout: impl Fn(&mut Self)) {
-        let mut layouts = 1;
+    /// Whether a layout pass has something to do.
+    fn layout_pending(&self) -> bool {
+        self.arena
+            .get_root_node_id()
+            .and_then(|root| self.arena.get_node(root))
+            .is_some_and(|root| root.layout_flags != 0)
+    }
+
+    /// Mark `nid` for the next layout pass with `flag` ([`NEEDS_LAYOUT`] or
+    /// [`NEEDS_SUBTREE`]), and its ancestors with [`CHILD_NEEDS`].
+    pub(crate) fn mark_layout(&mut self, nid: NodeId, flag: u8) {
+        let Some(node) = self.arena.get_node_mut(nid) else {
+            return;
+        };
+        node.layout_flags |= flag;
+        let mut parent = node.parent;
+        while let Some(pid) = parent {
+            let Some(node) = self.arena.get_node_mut(pid) else {
+                break;
+            };
+            if node.layout_flags & CHILD_NEEDS != 0 {
+                break; // and so do its ancestors
+            }
+            node.layout_flags |= CHILD_NEEDS;
+            parent = node.parent;
+        }
+    }
+
+    /// Mark the root for the next layout pass with `flag`.
+    pub(crate) fn mark_root_layout(&mut self, flag: u8) {
+        if let Some(root) = self.arena.get_root_node_id() {
+            self.mark_layout(root, flag);
+        }
+    }
+
+    /// The children of `parent` changed: the size of a Row, Column or Repeater comes from
+    /// them, and a Row or Column places them, with the children of its Repeaters.
+    pub(crate) fn mark_container(&mut self, parent: NodeId) {
+        let Some(node) = self.arena.get_node(parent) else {
+            return;
+        };
+        let grandparent = node.parent;
+        match node.node_type {
+            ItemTypeEnum::Row | ItemTypeEnum::Column => self.mark_layout(parent, NEEDS_LAYOUT),
+            ItemTypeEnum::Repeater => {
+                self.mark_layout(parent, NEEDS_LAYOUT);
+                let row_or_column = grandparent
+                    .and_then(|gp| self.arena.get_node(gp))
+                    .is_some_and(|gp| matches!(gp.node_type, ItemTypeEnum::Row | ItemTypeEnum::Column));
+                if let Some(gp) = grandparent.filter(|_| row_or_column) {
+                    self.mark_layout(gp, NEEDS_LAYOUT);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Property `name` of `nid` changed: mark what the layout has to do. Outside a layout
+    /// pass: the layout's own results (`computed_*`) are its to write.
+    pub(crate) fn mark_layout_input(&mut self, nid: NodeId, name: PropName) {
+        let n = names();
+        let flag = if [n.visible, n.z_index, n.clip, n.radius].contains(&name) {
+            NEEDS_SUBTREE
+        } else if [
+            n.x, n.y, n.width, n.height, n.anchors, n.margins, n.top_margin, n.bottom_margin,
+            n.left_margin, n.right_margin, n.spacing, n.text, n.font, n.font_size, n.max_width,
+            n.line_height, n.rendering, n.computed_x, n.computed_y, n.computed_width,
+            n.computed_height,
+        ]
+        .contains(&name)
+        {
+            NEEDS_LAYOUT
+        } else {
+            return;
+        };
+        self.mark_layout(nid, flag);
+        // A Row or Column places its children by their sizes.
+        if let Some(parent) = self.arena.get_node(nid).and_then(|node| node.parent) {
+            self.mark_container(parent);
+        }
+    }
+
+    /// The layout flags of `nid`, cleared.
+    fn take_layout_flags(&mut self, nid: NodeId) -> u8 {
+        self.arena.get_node_mut(nid).map_or(0, |node| std::mem::take(&mut node.layout_flags))
+    }
+
+    /// Lay out what changed, run the pending work (bindings, watchers), and lay out again
+    /// while it changes something.
+    fn settle_layout(&mut self) {
+        let mut passes = 0;
         loop {
-            let before = self.changes;
+            while self.layout_pending() && passes < MAX_LAYOUT_PASSES {
+                self.layout_pass();
+                passes += 1;
+            }
             self.run_callbacks();
-            if self.changes == before {
+            if !self.layout_pending() {
                 self.unsettled_frames = 0;
                 return;
             }
-            if layouts == MAX_LAYOUT_PASSES {
-                break;
+            if passes == MAX_LAYOUT_PASSES {
+                return self.unsettled_layout();
             }
-            relayout(self);
-            layouts += 1;
         }
-        // A long chain of changes settles at the next frames; a loop never does. Work still
-        // pending means a binding loop, already reported by run_callbacks.
+    }
+
+    /// The layout didn't settle in [`MAX_LAYOUT_PASSES`] passes. A long chain of changes
+    /// settles at the next frames; a loop never does.
+    fn unsettled_layout(&mut self) {
+        // Work still pending means a binding loop, already reported by run_callbacks.
         self.unsettled_frames += 1;
         if self.unsettled_frames >= LOOP_FRAMES && self.layout_loop.is_none() && self.jobs.is_empty() {
             let report = format!(
-                "layout loop: bindings still change the layout after {MAX_LAYOUT_PASSES} \
-                 layouts, {LOOP_FRAMES} frames in a row"
+                "layout loop: the layout still changes after {MAX_LAYOUT_PASSES} passes, \
+                 {LOOP_FRAMES} frames in a row"
             );
             eprintln!("rml: {report}");
             self.layout_loop = Some(report);
         }
     }
 
-    /// One layout of the whole tree.
-    fn layout_tree(&mut self, window: (f32, f32)) {
-        let before = self.changes;
-        self.layout_window = Some(window);
+    /// One layout pass: the marked nodes are placed again, then what is placed in those
+    /// whose box changed (see [`crate::layout`]).
+    fn layout_pass(&mut self) {
+        let (Some(root), Some(window)) = (self.arena.get_root_node_id(), self.layout_window) else {
+            return;
+        };
+        let flags = self.take_layout_flags(root);
+        if flags == 0 {
+            return;
+        }
+        self.laying_out = true;
         self.pass_dpi = None;
-        if let Some(root) = self.arena.get_root_node_id() {
+        let force = flags & NEEDS_SUBTREE != 0;
+        self.texts_changed = force;
+        let own = force || flags & NEEDS_LAYOUT != 0;
+        let old = self.arena.get_node(root).map(|n| n.geometry).unwrap_or_default();
+        let mut geometry = old;
+        if own {
+            self.laid_out += 1;
             let text = self.is_text(root).then(|| self.text_size(root));
             let screen = Geometry { x: 0.0, y: 0.0, width: window.0, height: window.1 };
-            let (geometry, draw_box) = self.node_geometry(root, screen, screen.on_pixels(self.draw_dpi), text);
+            let (draw_box, local);
+            (geometry, draw_box, local) = self.node_geometry(root, screen, screen.on_pixels(self.draw_dpi), text);
             // The root's own x, y, width and height are the ones it gets in the window.
             let n = names();
             self.set_prop_interned(root, n.x, geometry.x.into());
             self.set_prop_interned(root, n.y, geometry.y.into());
             self.set_prop_interned(root, n.width, geometry.width.into());
             self.set_prop_interned(root, n.height, geometry.height.into());
-            self.store_geometry(root, geometry, draw_box);
-            // The children of the root are placed in the window, whatever the root's margins.
-            let size = Geometry { width: geometry.width, height: geometry.height, ..Geometry::default() };
-            self.layout_children_of(root, (0.0, 0.0), size.on_pixels(self.draw_dpi), true);
+            self.store_geometry(root, geometry, draw_box, local);
+        }
+        // The children of the root are placed in the window, whatever the root's margins.
+        let size = Geometry { width: geometry.width, height: geometry.height, ..Geometry::default() };
+        let moved = (size.width, size.height) != (old.width, old.height);
+        let visit = Visit { drawn: true, moved, force, laid_out: own };
+        self.layout_children_of(root, (0.0, 0.0), size.on_pixels(self.draw_dpi), visit);
+        if self.texts_changed {
             self.layout_overlay_texts(root);
         }
-        // Up to date if this layout changed nothing: the geometries it read (a Row's
-        // children, for its size) are those it wrote.
-        self.layout_seen = before;
+        self.laying_out = false;
     }
 
     fn is_text(&self, nid: NodeId) -> bool {
         self.arena.get_node(nid).is_some_and(|n| n.node_type == ItemTypeEnum::Text)
     }
 
-    /// Lay out the children of `parent`, which is at `parent_pos` and drawn in `pixels` (its
-    /// box as drawn, on whole device pixels), and their subtrees. The texts the first drawing
-    /// pass draws are broken into lines on the way, in its order: those that are visible and
-    /// below no overlay, when `drawn` says that `parent` is so.
-    fn layout_children_of(&mut self, parent: NodeId, parent_pos: (f32, f32), pixels: Geometry, drawn: bool) {
+    /// Lay out the children of `parent` that need it (see [`Visit`]), and their subtrees.
+    /// `parent` is at `parent_pos` and drawn in `pixels` (its box as drawn, on whole device
+    /// pixels). The texts the first drawing pass draws are broken into lines on the way, in
+    /// its order: those that are visible and below no overlay, when `visit.drawn` says that
+    /// `parent` is so.
+    fn layout_children_of(&mut self, parent: NodeId, parent_pos: (f32, f32), pixels: Geometry, visit: Visit) {
         let Some(node) = self.arena.get_node(parent) else {
             return;
         };
@@ -492,24 +690,62 @@ impl RmlEngine {
         let (x, y) = parent_pos;
         let parent_box = Geometry { x, y, width: node.geometry.width, height: node.geometry.height };
         let count = node.children.len();
-        if matches!(kind, ItemTypeEnum::Column | ItemTypeEnum::Row) {
+        let positions = matches!(kind, ItemTypeEnum::Column | ItemTypeEnum::Row);
+        if positions && (visit.laid_out || visit.force) {
             self.position_children(parent, kind == ItemTypeEnum::Column);
         }
+        let sized_by_children = positions || kind == ItemTypeEnum::Repeater;
         // The layout runs no user code: the tree doesn't change during it.
         for i in 0..count {
             let Some(child) = self.child(parent, i) else {
                 break;
             };
-            let is_text = self.is_text(child);
-            let text = is_text.then(|| self.text_size(child));
-            let (geometry, draw_box) = self.node_geometry(child, parent_box, pixels, text);
-            self.store_geometry(child, geometry, draw_box);
-            let drawn = drawn && self.first_pass_draws(child);
-            if is_text && drawn {
-                self.layout_text(child, geometry.width);
+            let flags = self.take_layout_flags(child);
+            if flags & NEEDS_SUBTREE != 0 {
+                // What the drawing passes draw may have changed (a node shown, an overlay...).
+                self.texts_changed = true;
             }
-            let child_pixels = draw_box.on_pixels(self.draw_dpi);
-            self.layout_children_of(child, (geometry.x, geometry.y), child_pixels, drawn);
+            let force = visit.force || flags & NEEDS_SUBTREE != 0;
+            let own = force || visit.moved || flags & NEEDS_LAYOUT != 0;
+            if !own && flags & CHILD_NEEDS == 0 {
+                continue;
+            }
+            let Some((old, old_draw_box, old_local, child_kind)) =
+                self.arena.get_node(child).map(|n| (n.geometry, n.draw_box, n.local, n.node_type))
+            else {
+                continue;
+            };
+            let drawn = visit.drawn && self.first_pass_draws(child);
+            let (geometry, draw_box, local) = if own {
+                self.laid_out += 1;
+                let is_text = child_kind == ItemTypeEnum::Text;
+                let text = is_text.then(|| self.text_size(child));
+                let (geometry, draw_box, local) = self.node_geometry(child, parent_box, pixels, text);
+                self.store_geometry(child, geometry, draw_box, local);
+                if is_text {
+                    if flags & NEEDS_LAYOUT != 0 || geometry.width != old.width {
+                        self.texts_changed = true;
+                    }
+                    if drawn {
+                        self.layout_text(child, geometry.width);
+                    }
+                }
+                (geometry, draw_box, local)
+            } else {
+                (old, old_draw_box, old_local)
+            };
+            let moved = (geometry, draw_box) != (old, old_draw_box);
+            let resized = (geometry.width, geometry.height) != (old.width, old.height);
+            if sized_by_children && (resized || local != old_local) {
+                // Its size, from this child: at the next pass.
+                self.mark_container(parent);
+            }
+            let places = own && matches!(child_kind, ItemTypeEnum::Column | ItemTypeEnum::Row);
+            if moved || force || places || flags & CHILD_NEEDS != 0 {
+                let pixels = draw_box.on_pixels(self.draw_dpi);
+                let visit = Visit { drawn, moved, force, laid_out: own };
+                self.layout_children_of(child, (geometry.x, geometry.y), pixels, visit);
+            }
         }
     }
 
@@ -595,7 +831,8 @@ impl RmlEngine {
     }
 
     /// A Row or Column places its children one after the other, `spacing` apart, each at
-    /// its `width` or `height`, or at its last computed size when it has none.
+    /// its `width` or `height`, or at its last computed size when it has none. A child
+    /// whose place changes is marked, for the walk that follows.
     fn position_children(&mut self, parent: NodeId, column: bool) {
         let n = names();
         let spacing = self.number_of(parent, n.spacing, 10.0);
@@ -608,54 +845,72 @@ impl RmlEngine {
                 Some(node) => (self.number_of(child, n.width, 0.0), node.geometry.width),
                 None => continue,
             };
-            if let Some(node) = self.arena.get_node_mut(child) {
-                node.positioned = Some(if column {
-                    Positioned::Column(offset)
-                } else {
-                    Positioned::Row(offset)
-                });
+            let place = Some(if column {
+                Positioned::Column(offset)
+            } else {
+                Positioned::Row(offset)
+            });
+            let repeater = match self.arena.get_node_mut(child) {
+                Some(node) if node.positioned != place => {
+                    node.positioned = place;
+                    node.layout_flags |= NEEDS_LAYOUT;
+                    // A child of a Repeater of the Row or Column: reached through it.
+                    node.parent.filter(|&p| p != parent)
+                }
+                _ => None,
+            };
+            if let Some(node) = repeater.and_then(|r| self.arena.get_node_mut(r)) {
+                node.layout_flags |= CHILD_NEEDS;
             }
             offset += if declared == 0.0 { computed } else { declared } + spacing;
         }
     }
 
-    /// The size of the box around the children of `nid` (see [`Self::for_each_child`]), from
-    /// their last geometry; `None` without children.
-    fn children_extent(&self, nid: NodeId, flat: bool) -> Option<(f32, f32)> {
-        let (mut min_x, mut min_y, mut max_x, mut max_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    /// The size of a Row, Column or Repeater, from its children as last laid out (see
+    /// [`Self::for_each_child`]), along each axis: the box around them, by their positions
+    /// in it. Its size can't depend on itself: a child it places by its size (centered,
+    /// anchored on the far side, as a Row or Column centers its children across its axis)
+    /// counts by its size alone, and one it sizes (`fill`...) doesn't count. `None` along an
+    /// axis where no child counts.
+    fn children_extent(&self, nid: NodeId, flat: bool) -> (Option<f32>, Option<f32>) {
+        // Along each axis, the start of each child that counts (`None`: placed by the node)
+        // and its size.
+        let (mut xs, mut ys) = (Vec::new(), Vec::new());
         self.for_each_child(nid, flat, |child| {
-            let Some(g) = self.arena.get_node(child).map(|n| n.geometry) else {
+            let Some(child) = self.arena.get_node(child) else {
                 return;
             };
-            if g.x < min_x {
-                min_x = g.x;
-            }
-            if g.y < min_y {
-                min_y = g.y;
-            }
-            if g.x + g.width > max_x {
-                max_x = g.x + g.width;
-            }
-            if g.y + g.height > max_y {
-                max_y = g.y + g.height;
+            let anchors: &[Anchor] = match child.positioned {
+                Some(Positioned::Column(_)) => &COLUMN_ANCHORS,
+                Some(Positioned::Row(_)) => &ROW_ANCHORS,
+                None => &child.anchors,
+            };
+            let (x, y) = child.local;
+            let (width, height) = (child.geometry.width, child.geometry.height);
+            for (axis, horizontal, start, size) in [(&mut xs, true, x, width), (&mut ys, false, y, height)] {
+                match Follows::of(anchors, horizontal) {
+                    Follows::Nothing => axis.push((Some(start), size)),
+                    Follows::Position => axis.push((None, size)),
+                    Follows::Size => {}
+                }
             }
         });
-        (min_x < f32::MAX && min_y < f32::MAX).then_some((max_x - min_x, max_y - min_y))
+        (span(&xs), span(&ys))
     }
 
-    /// The geometry of `nid` in its `parent` box, and its box as drawn, placed the same way
-    /// in `pixels`, the parent's box as drawn; `text` is the size of its text on one line, for
-    /// a Text.
+    /// The geometry of `nid` in its `parent` box, its box as drawn, placed the same way in
+    /// `pixels`, the parent's box as drawn, and its position in `parent`; `text` is the size
+    /// of its text on one line, for a Text.
     fn node_geometry(
         &self,
         nid: NodeId,
         parent: Geometry,
         pixels: Geometry,
         text: Option<(f32, f32)>,
-    ) -> (Geometry, Geometry) {
+    ) -> (Geometry, Geometry, (f32, f32)) {
         let n = names();
         let Some(node) = self.arena.get_node(nid) else {
-            return (Geometry::default(), Geometry::default());
+            return (Geometry::default(), Geometry::default(), (0.0, 0.0));
         };
         let mut g = Geometry {
             x: self.number_of(nid, n.x, 0.0),
@@ -664,13 +919,15 @@ impl RmlEngine {
             height: self.number_of(nid, n.height, 0.0),
         };
         // A Row, Column or Repeater is as large as its children.
-        let extent = match node.node_type {
+        let (width, height) = match node.node_type {
             ItemTypeEnum::Column | ItemTypeEnum::Row => self.children_extent(nid, true),
             ItemTypeEnum::Repeater => self.children_extent(nid, false),
-            _ => None,
+            _ => (None, None),
         };
-        if let Some((width, height)) = extent {
+        if let Some(width) = width {
             g.width = width;
+        }
+        if let Some(height) = height {
             g.height = height;
         }
         // A Text without width or height takes the size of its text.
@@ -692,19 +949,21 @@ impl RmlEngine {
         let place = |parent: Geometry| {
             let mut g = g;
             g.anchor(anchors, (parent.width, parent.height));
-            g.add_margins(&margins, anchors, (parent.x, parent.y));
-            g
+            let local = g.add_margins(&margins, anchors, (parent.x, parent.y));
+            (g, local)
         };
-        (place(parent), place(pixels))
+        let ((geometry, local), (draw_box, _)) = (place(parent), place(pixels));
+        (geometry, draw_box, local)
     }
 
-    /// Give `nid` its geometry and its box as drawn, and to the `computed_*` properties that
-    /// changed.
-    fn store_geometry(&mut self, nid: NodeId, g: Geometry, draw_box: Geometry) {
+    /// Give `nid` its geometry, its box as drawn and its position in its parent, and to the
+    /// `computed_*` properties that changed.
+    fn store_geometry(&mut self, nid: NodeId, g: Geometry, draw_box: Geometry, local: (f32, f32)) {
         let Some(node) = self.arena.get_node_mut(nid) else {
             return;
         };
         node.draw_box = draw_box;
+        node.local = local;
         let old = std::mem::replace(&mut node.geometry, g);
         if old == g {
             return;
@@ -821,6 +1080,198 @@ mod tests {
 
     fn node<'a>(engine: &'a RmlEngine, id: &str) -> &'a crate::ArenaNode {
         engine.get_node(engine.get_node_id(id).unwrap()).unwrap()
+    }
+
+    /// Add a node of type `kind` under `parent`, with properties.
+    fn add_kind(engine: &mut RmlEngine, kind: ItemTypeEnum, id: &str, parent: &str, props: &[(&str, AbstractValue)]) {
+        let nid = engine.create_node(id.to_string(), kind).unwrap();
+        let pid = engine.get_node_id(parent).unwrap();
+        engine.add_child(pid, nid);
+        for (name, value) in props {
+            engine.set_property_of_node(id, name, value.clone());
+        }
+    }
+
+    const WINDOW: (f32, f32) = (800.0, 600.0);
+
+    /// After laying out what changed, every node has the geometry that a layout of the whole
+    /// tree gives it.
+    fn assert_same_as_full_layout(engine: &mut RmlEngine, step: &str) {
+        type Snapshot = Vec<(String, Geometry, Geometry, Option<Positioned>)>;
+        let snapshot = |engine: &RmlEngine| -> Snapshot {
+            let mut nodes: Snapshot =
+                engine.arena.nodes().map(|n| (n.id.to_string(), n.geometry, n.draw_box, n.positioned)).collect();
+            nodes.sort_by(|a, b| a.0.cmp(&b.0));
+            nodes
+        };
+        let incremental = snapshot(engine);
+        engine.mark_root_layout(NEEDS_SUBTREE);
+        engine.layout(WINDOW);
+        assert!(!engine.layout_pending(), "{step}: the full layout settled");
+        for (incremental, full) in incremental.iter().zip(&snapshot(engine)) {
+            assert_eq!(incremental, full, "{step}: (id, geometry, draw box, place in a Row or Column)");
+        }
+    }
+
+    #[test]
+    fn only_what_changed_is_laid_out() {
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("anchors", anchors("fill"))]);
+        add(&mut engine, "a", Some("root"), &[("x", 10.0.into()), ("y", 10.0.into()), ("width", 100.0.into()), ("height", 50.0.into())]);
+        add(&mut engine, "b", Some("a"), &[("anchors", anchors("fill"))]);
+        add(&mut engine, "c", Some("a"), &[("x", 5.0.into()), ("y", 5.0.into()), ("width", 10.0.into()), ("height", 10.0.into())]);
+        add(&mut engine, "d", Some("root"), &[("x", 200.0.into()), ("width", 20.0.into()), ("height", 20.0.into())]);
+        engine.layout(WINDOW);
+        assert_eq!(engine.laid_out, 5);
+
+        // A color: no layout.
+        engine.set_property_of_node("b", "color", AbstractValue::Color(macroquad::color::RED));
+        engine.layout(WINDOW);
+        assert_eq!(engine.laid_out, 0);
+
+        // A node alone.
+        engine.set_property_of_node("d", "x", 210.0.into());
+        engine.layout(WINDOW);
+        assert_eq!((engine.laid_out, node(&engine, "d").geometry.x), (1, 210.0));
+
+        // A node and what is placed in it.
+        engine.set_property_of_node("a", "width", 120.0.into());
+        engine.layout(WINDOW);
+        assert_eq!((engine.laid_out, node(&engine, "b").geometry.width), (3, 120.0));
+        assert_same_as_full_layout(&mut engine, "end");
+    }
+
+    #[test]
+    fn a_column_follows_its_children_in_the_same_layout() {
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("anchors", anchors("fill"))]);
+        add_kind(&mut engine, ItemTypeEnum::Column, "outer", "root", &[]);
+        add_kind(&mut engine, ItemTypeEnum::Column, "inner", "outer", &[("spacing", 5.0.into())]);
+        add(&mut engine, "r1", Some("inner"), &[("width", 10.0.into()), ("height", 10.0.into())]);
+        add(&mut engine, "r2", Some("inner"), &[("width", 20.0.into()), ("height", 20.0.into())]);
+        add(&mut engine, "tail", Some("outer"), &[("width", 5.0.into()), ("height", 5.0.into())]);
+        engine.layout(WINDOW);
+        assert_eq!(node(&engine, "outer").geometry.height, 35.0 + 5.0);
+
+        // The size of each Column, and the places that follow from it, in this layout: it
+        // used to take one frame per level (4 here).
+        engine.set_property_of_node("r1", "height", 30.0.into());
+        engine.layout(WINDOW);
+        assert_eq!(node(&engine, "r2").geometry.y, 35.0);
+        assert_eq!(node(&engine, "inner").geometry.height, 55.0);
+        assert_eq!(node(&engine, "tail").geometry.y, 55.0);
+        assert_eq!(node(&engine, "outer").geometry.height, 60.0);
+        assert_eq!(engine.get_number_property_of_node("outer", "computed_height", 0.0), 60.0);
+
+        // A child added, then removed.
+        add(&mut engine, "r3", Some("inner"), &[("width", 40.0.into()), ("height", 1.0.into())]);
+        engine.layout(WINDOW);
+        assert_eq!(node(&engine, "outer").geometry.width, 40.0);
+        engine.remove_node(engine.get_node_id("r3").unwrap());
+        engine.layout(WINDOW);
+        assert_eq!(node(&engine, "outer").geometry.width, 20.0);
+        assert_same_as_full_layout(&mut engine, "end");
+    }
+
+    /// A small deterministic random sequence.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((self.0 >> 33) % n as u64) as usize
+        }
+    }
+
+    #[test]
+    fn laying_out_what_changed_gives_the_whole_layout() {
+        for seed in 0..SEEDS {
+            random_changes(seed);
+        }
+    }
+
+    const SEEDS: u64 = 8;
+
+    /// Random changes to a tree with Rows, Columns and Repeaters, each followed by a layout:
+    /// the same geometry as a layout of the whole tree.
+    fn random_changes(seed: u64) {
+        use ItemTypeEnum::{Column, Rectangle, Repeater, Row};
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("anchors", anchors("fill"))]);
+        let tree: &[(ItemTypeEnum, &str, &str)] = &[
+            (Column, "col", "root"),
+            (Rectangle, "c0", "col"),
+            (Rectangle, "c1", "col"),
+            (Repeater, "rep", "col"),
+            (Rectangle, "i0", "rep"),
+            (Rectangle, "i1", "rep"),
+            (Row, "crow", "col"),
+            (Rectangle, "cr0", "crow"),
+            (Rectangle, "cr1", "crow"),
+            (Row, "row", "root"),
+            (Rectangle, "s0", "row"),
+            (Repeater, "rrep", "row"),
+            (Rectangle, "j0", "rrep"),
+            (Rectangle, "j1", "rrep"),
+            (Rectangle, "s1", "row"),
+            (Rectangle, "box", "root"),
+            (Rectangle, "fill", "box"),
+            (Rectangle, "center", "box"),
+            (Column, "inner", "box"),
+            (Rectangle, "t0", "inner"),
+            (Rectangle, "t1", "t0"),
+            (Repeater, "free", "root"),
+            (Rectangle, "f0", "free"),
+            (Rectangle, "f1", "free"),
+        ];
+        for &(kind, id, parent) in tree {
+            add_kind(&mut engine, kind, id, parent, &[("width", 10.0.into()), ("height", 10.0.into())]);
+        }
+        let ids: Vec<&str> = tree.iter().map(|&(_, id, _)| id).collect();
+        let props = [
+            "x", "y", "width", "height", "margins", "left_margin", "top_margin", "right_margin", "spacing",
+            "anchors", "visible", "z_index",
+        ];
+        let anchor_values = ["", "fill", "center", "right", "bottom | right", "left | right", "top | bottom"];
+        engine.layout(WINDOW);
+        assert_same_as_full_layout(&mut engine, "start");
+
+        let mut random = Random(seed);
+        let mut added = 0;
+        for step in 0..300 {
+            // Up to three changes, then a layout.
+            for _ in 0..=random.below(3) {
+                let id = ids[random.below(ids.len())];
+                match random.below(12) {
+                    10 => {
+                        added += 1;
+                        let new_id = format!("n{added}");
+                        let width = (random.below(30) as f32).into();
+                        add_kind(&mut engine, Rectangle, &new_id, id, &[("width", width), ("height", 7.0.into())]);
+                    }
+                    11 if added > 0 => {
+                        let removed = format!("n{}", 1 + random.below(added));
+                        if let Some(nid) = engine.get_node_id(&removed) {
+                            engine.remove_node(nid);
+                        }
+                    }
+                    _ => {
+                        let prop = props[random.below(props.len())];
+                        let value: AbstractValue = match prop {
+                            "anchors" => anchors(anchor_values[random.below(anchor_values.len())]),
+                            "visible" => AbstractValue::Bool(random.below(4) != 0),
+                            "z_index" => (random.below(3) as f32).into(),
+                            _ => (random.below(60) as f32 * 0.7).into(),
+                        };
+                        engine.set_property_of_node(id, prop, value);
+                    }
+                }
+            }
+            engine.layout(WINDOW);
+            let step = format!("seed {seed}, step {step}");
+            assert!(!engine.layout_pending(), "{step}: settled");
+            assert_same_as_full_layout(&mut engine, &step);
+        }
     }
 
     #[test]

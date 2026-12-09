@@ -4,7 +4,7 @@ use std::collections::{HashMap};
 use indexmap::IndexSet;
 use slotmap::SlotMap;
 
-use crate::layout::{Anchor, Geometry, Positioned, TextCache};
+use crate::layout::{Anchor, Geometry, Positioned, TextCache, NEEDS_SUBTREE};
 use crate::PropertyId;
 pub use crate::names::PropertyMap;
 
@@ -47,12 +47,18 @@ pub struct ArenaNode {
     /// The box where the node is drawn: placed like `geometry`, but in its parent's box as
     /// drawn, which is on whole device pixels (see [`crate::layout`]).
     pub(crate) draw_box: Geometry,
+    /// The position of `geometry` in its parent's box: the size of a Row, Column or
+    /// Repeater comes from those of its children, whatever its own position.
+    pub(crate) local: (f32, f32),
     /// The `anchors` property, parsed when it is set.
     pub(crate) anchors: Box<[Anchor]>,
     /// The place given by a Row or Column parent, instead of the node's own anchors.
     pub(crate) positioned: Option<Positioned>,
     /// A Text's lines and sizes, kept until its text, font or width change.
     pub(crate) text: Option<Box<TextCache>>,
+    /// What the next layout has to do here (see [`crate::layout`]): a new node lays out
+    /// its whole subtree.
+    pub(crate) layout_flags: u8,
 }
 
 impl ArenaNode {
@@ -68,9 +74,11 @@ impl ArenaNode {
             seq: 0,
             geometry: Geometry::default(),
             draw_box: Geometry::default(),
+            local: (0.0, 0.0),
             anchors: Box::default(),
             positioned: None,
             text: None,
+            layout_flags: NEEDS_SUBTREE,
         }
     }
 
@@ -121,9 +129,11 @@ impl ArenaTree {
             seq,
             geometry: Geometry::default(),
             draw_box: Geometry::default(),
+            local: (0.0, 0.0),
             anchors: Box::default(),
             positioned: None,
             text: None,
+            layout_flags: NEEDS_SUBTREE,
         });
         self.id_to_node_id.insert(id, node_id);
         self.root.get_or_insert(node_id);

@@ -13,7 +13,7 @@
 // references are only comparable on the machine that produced them.
 
 use macroquad::prelude::*;
-use rml_core::draw::draw_childs;
+use rml_core::draw::{draw_childs, draw_root};
 use rml_core::prelude::*;
 use rml_macros::rml;
 use std::path::{Path, PathBuf};
@@ -103,7 +103,19 @@ fn save_diff_image(a: &Image, b: &Image, path: &Path) {
 // Rendering
 // ---------------------------------------------------------------------------
 
-/// Render `root_id` and its subtree into an offscreen 400×300 texture.
+/// Render `root_id` and its subtree into an offscreen 400×300 texture, laid out by
+/// `draw_childs` (all of it, at each call).
+async fn capture(engine: &mut RmlEngine, root_id: &str) -> Image {
+    render(|| draw_childs(engine, root_id, (0.0, 0.0))).await
+}
+
+/// Like [`capture`], with the whole tree drawn by `draw_root` in the 400×300 window: laid out
+/// by `RmlEngine::layout`, which lays out only what changed since the previous frame.
+async fn capture_root(engine: &mut RmlEngine) -> Image {
+    render(|| draw_root(engine)).await
+}
+
+/// Draw with `draw` into an offscreen 400×300 texture.
 ///
 /// The Camera2D zoom has a negative Y component which maps Y-down screen
 /// coordinates onto the render-target and also compensates for OpenGL's
@@ -113,7 +125,7 @@ fn save_diff_image(a: &Image, b: &Image, path: &Path) {
 /// the GL texture object for the next frame.
 /// `set_default_camera()` triggers a batcher flush so the render-target
 /// texture already contains the draw output at that point.
-async fn capture(engine: &mut RmlEngine, root_id: &str) -> Image {
+async fn render(draw: impl FnOnce()) -> Image {
     let rt = render_target(W, H);
     set_camera(&Camera2D {
         zoom: vec2(2.0 / W as f32, -2.0 / H as f32),
@@ -122,7 +134,7 @@ async fn capture(engine: &mut RmlEngine, root_id: &str) -> Image {
         ..Default::default()
     });
     clear_background(BG);
-    draw_childs(engine, root_id, (0.0, 0.0));
+    draw();
     // Switching back to the default camera flushes the batcher: all draw calls
     // above are now committed to the render-target's texture.
     set_default_camera();
@@ -769,6 +781,43 @@ async fn main() {
         snaps.push(Snap {
             name: "multiline_text",
             image: capture(&mut engine, "scene").await,
+            tolerance: TEXT_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Scene – overlay_shown_later
+    // Drawn by `draw_root`, whose layout lays out only what changed: an overlay
+    // hidden in the first frame, then shown, has its text broken into lines and
+    // drawn.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    id: popup
+                    number x: 50
+                    number y: 100
+                    number width: 300
+                    number height: 100
+                    number z_index: 1
+                    bool visible: false
+                    color color: rgba(230, 230, 230, 255)
+                    Text {
+                        anchors: center
+                        font_size: 24
+                        text: "shown later"
+                        color: BLACK
+                    }
+                }
+            }
+        );
+        capture_root(&mut engine).await;
+        engine.set_property_of_node("popup", "visible", AbstractValue::Bool(true));
+        snaps.push(Snap {
+            name: "overlay_shown_later",
+            image: capture_root(&mut engine).await,
             tolerance: TEXT_TOLERANCE,
         });
     }
