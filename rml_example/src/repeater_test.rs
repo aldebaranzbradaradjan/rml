@@ -51,7 +51,7 @@ async fn main() {
 
                     UI::Button {
                         base_color: rgba(220, 60, 60, 255)
-                        text: { format!("Item {}", $.this.index) }
+                        text: format!("Item {}", $.this.index)
                         font: "liberation"
 
                         on_click: {

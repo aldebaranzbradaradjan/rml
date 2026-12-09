@@ -22,7 +22,7 @@ async fn main() {
         Node {
             id: root
             anchors: fill
-            color color: { DARKGRAY }
+            color color: DARKGRAY
 
             Texture {
                 id: background_texture
@@ -39,7 +39,7 @@ async fn main() {
                 Components::Button {
                     number counter: 0
                     number top_margin: 0
-                    text: { format!("Counter: {}", $.this.counter) }
+                    text: format!("Counter: {}", $.this.counter)
                     on_click: { $.this.counter += 1.0; println!("Clicked ! {}", $.this.counter); }
                     font: "liberation"
                 }
@@ -47,8 +47,8 @@ async fn main() {
                 Components::Button {
                     number counter: 0
                     number top_margin: 0
-                    text: { format!("Counter: {}", $.this.counter) }
-                    on_click: { $.this.counter += 1.0; }
+                    text: format!("Counter: {}", $.this.counter)
+                    on_click: $.this.counter += 1.0
                     font: "liberation"
                 }
             }

@@ -119,12 +119,12 @@ async fn main() {
                             id: todo_check_bg
                             width: 30
                             height: 30
-                            color: { if $.todo_row.done { Color::from_rgba(70, 180, 70, 255) } else { WHITE } }
+                            color: if $.todo_row.done { Color::from_rgba(70, 180, 70, 255) } else { WHITE }
                             radius: 4
 
                             Text {
                                 id: todo_check_label
-                                text: { if $.todo_row.done { "v".to_string() } else { " ".to_string() } }
+                                text: if $.todo_row.done { "v".to_string() } else { " ".to_string() }
                                 anchors: center
                                 font_size: 18
                                 color: rgba(50, 50, 50, 255)
@@ -133,23 +133,21 @@ async fn main() {
                             MouseArea {
                                 id: todo_check_area
                                 anchors: fill
-                                on_click: {
-                                    $.todo_row.done = !$.todo_row.done;
-                                }
+                                on_click: $.todo_row.done = !$.todo_row.done
                             }
                         }
 
                         Text {
                             id: todo_label
-                            text: { $.todo_row.todo_text.clone() }
+                            text: $.todo_row.todo_text.clone()
                             width: 320
                             //height: 30
                             font_size: 16
-                            color: { if $.todo_row.done {
-                                Color::from_rgba(160, 160, 160, 255)
-                            } else {
-                                Color::from_rgba(30, 30, 30, 255)
-                            }}
+                            color: if $.todo_row.done {
+                                    Color::from_rgba(160, 160, 160, 255)
+                                } else {
+                                    Color::from_rgba(30, 30, 30, 255)
+                                }
                         }
 
                         Rectangle {
@@ -170,9 +168,7 @@ async fn main() {
                             MouseArea {
                                 id: todo_delete_area
                                 anchors: fill
-                                on_click: {
-                                    todos_delete_item(engine, $.todo_row.index as u32);
-                                }
+                                on_click: todos_delete_item(engine, $.todo_row.index as u32)
                             }
                         }
                     }

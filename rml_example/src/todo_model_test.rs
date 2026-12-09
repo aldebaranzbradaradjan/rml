@@ -168,9 +168,9 @@ impl RmlTableModel for LazyTodoModel {
                         .cloned()
                         .unwrap_or_else(|| format!("Todo #{:07}", actual + 1)),
                 ),
-                "done" => {
-                    AbstractValue::Bool(*self.done.get(&actual).unwrap_or(&actual.is_multiple_of(3)))
-                }
+                "done" => AbstractValue::Bool(
+                    *self.done.get(&actual).unwrap_or(&actual.is_multiple_of(3)),
+                ),
                 _ => AbstractValue::Null,
             }
         } else {
@@ -273,7 +273,7 @@ async fn main() {
             anchors: fill
             color: rgba(245, 245, 245, 255)
 
-            Palette { id: palette on_ready: { $.palette.preset_alucard(); } }
+            Palette { id: palette on_ready: $.palette.preset_alucard() }
 
             Text {
                 id: title
@@ -320,8 +320,8 @@ async fn main() {
                 id: left_panel
                 x: 8
                 y: 48
-                width: { $.root.computed_width / 2.0 - 12.0 }
-                height: { $.root.computed_height - 72.0 }
+                width: $.root.computed_width / 2.0 - 12.0
+                height: $.root.computed_height - 72.0
                 color: rgba(0, 0, 0, 0)
 
                 Text {
@@ -353,11 +353,11 @@ async fn main() {
 
                     TextField {
                         id: vec_input
-                        width: { $.left_panel.computed_width - 76.0 }
+                        width: $.left_panel.computed_width - 76.0
                         height: 32
                         placeholder: "Nouveau todo…"
                         font_size: 14
-                        on_submit: { $.vec_input_row.add_vec() }
+                        on_submit: $.vec_input_row.add_vec()
                     }
 
                     Button {
@@ -365,7 +365,7 @@ async fn main() {
                         width: 60
                         height: 32
                         text: "Add"
-                        on_click: { $.vec_input_row.add_vec() }
+                        on_click: $.vec_input_row.add_vec()
                     }
                 }
 
@@ -373,13 +373,13 @@ async fn main() {
                     id: vec_list
                     anchors: top
                     top_margin: 62
-                    width: { $.left_panel.computed_width }
-                    height: { $.left_panel.computed_height - 62.0 }
+                    width: $.left_panel.computed_width
+                    height: $.left_panel.computed_height - 62.0
                     model: vec_model
                     model.text: string
                     model.done: bool
                     item_height: 36
-                    pool_size: { ($.left_panel.computed_height / 36.0).ceil() + 2.0 }
+                    pool_size: ($.left_panel.computed_height / 36.0).ceil() + 2.0
 
                     Row {
                         id: vec_row
@@ -389,7 +389,7 @@ async fn main() {
                         CheckBox {
                             id: vec_check
                             size: 22
-                            checked: { $.vec_list.model.done }
+                            checked: $.vec_list.model.done
                             on_change: {
                                 let row = $.vec_row.row as usize;
                                 engine.model_set_cell("vec_model", row, 0, "done",
@@ -400,14 +400,14 @@ async fn main() {
 
                         Text {
                             id: vec_label
-                            text: { $.vec_list.model.text.clone() }
-                            width: { $.left_panel.computed_width - 108.0 }
+                            text: $.vec_list.model.text.clone()
+                            width: $.left_panel.computed_width - 108.0
                             font_size: 15
-                            color: { if $.vec_list.model.done {
-                                Color::from_rgba(160, 160, 160, 255)
-                            } else {
-                                Color::from_rgba(30, 30, 30, 255)
-                            }}
+                            color: if $.vec_list.model.done {
+                                    Color::from_rgba(160, 160, 160, 255)
+                                } else {
+                                    Color::from_rgba(30, 30, 30, 255)
+                                }
                         }
 
                         Button {
@@ -430,9 +430,7 @@ async fn main() {
                             height: 26
                             color: rgba(200, 60, 60, 255)
                             text: "X"
-                            on_click: {
-                                engine.model_remove_row("vec_model", $.vec_row.row as usize);
-                            }
+                            on_click: engine.model_remove_row("vec_model", $.vec_row.row as usize)
                         }
                     }
                 }
@@ -441,10 +439,10 @@ async fn main() {
             // ── Right panel: Lazy model ───────────────────────────────────────
             Node {
                 id: right_panel
-                x: { $.root.computed_width / 2.0 + 4.0 }
+                x: $.root.computed_width / 2.0 + 4.0
                 y: 48
-                width: { $.root.computed_width / 2.0 - 12.0 }
-                height: { $.root.computed_height - 72.0 }
+                width: $.root.computed_width / 2.0 - 12.0
+                height: $.root.computed_height - 72.0
                 color: rgba(0, 0, 0, 0)
 
                 Text {
@@ -476,11 +474,11 @@ async fn main() {
 
                     TextField {
                         id: lazy_input
-                        width: { $.right_panel.computed_width - 76.0 }
+                        width: $.right_panel.computed_width - 76.0
                         height: 32
                         placeholder: "Nouveau todo…"
                         font_size: 14
-                        on_submit: { $.lazy_input_row.add_lazy() }
+                        on_submit: $.lazy_input_row.add_lazy()
                     }
 
                     Button {
@@ -488,7 +486,7 @@ async fn main() {
                         width: 60
                         height: 32
                         text: "Add"
-                        on_click: { $.lazy_input_row.add_lazy() }
+                        on_click: $.lazy_input_row.add_lazy()
                     }
                 }
 
@@ -496,13 +494,13 @@ async fn main() {
                     id: lazy_list
                     anchors: top
                     top_margin: 62
-                    width: { $.right_panel.computed_width }
-                    height: { $.right_panel.computed_height - 62.0 }
+                    width: $.right_panel.computed_width
+                    height: $.right_panel.computed_height - 62.0
                     model: lazy_model
                     model.text: string
                     model.done: bool
                     item_height: 36
-                    pool_size: { ($.right_panel.computed_height / 36.0).ceil() + 2.0 }
+                    pool_size: ($.right_panel.computed_height / 36.0).ceil() + 2.0
 
                     Row {
                         id: lazy_row
@@ -512,7 +510,7 @@ async fn main() {
                         CheckBox {
                             id: lazy_check
                             size: 22
-                            checked: { $.lazy_list.model.done }
+                            checked: $.lazy_list.model.done
                             on_change: {
                                 let row = $.lazy_row.row as usize;
                                 engine.model_set_cell("lazy_model", row, 0, "done",
@@ -523,14 +521,14 @@ async fn main() {
 
                         Text {
                             id: lazy_label
-                            text: { $.lazy_list.model.text.clone() }
-                            width: { $.right_panel.computed_width - 108.0 }
+                            text: $.lazy_list.model.text.clone()
+                            width: $.right_panel.computed_width - 108.0
                             font_size: 15
-                            color: { if $.lazy_list.model.done {
-                                Color::from_rgba(160, 160, 160, 255)
-                            } else {
-                                Color::from_rgba(30, 30, 30, 255)
-                            }}
+                            color: if $.lazy_list.model.done {
+                                    Color::from_rgba(160, 160, 160, 255)
+                                } else {
+                                    Color::from_rgba(30, 30, 30, 255)
+                                }
                         }
 
                         Button {
@@ -553,9 +551,7 @@ async fn main() {
                             height: 26
                             color: rgba(200, 60, 60, 255)
                             text: "X"
-                            on_click: {
-                                engine.model_remove_row("lazy_model", $.lazy_row.row as usize);
-                            }
+                            on_click: engine.model_remove_row("lazy_model", $.lazy_row.row as usize)
                         }
                     }
                 }
@@ -583,7 +579,7 @@ async fn main() {
                     engine.model_notify_cell(&model, row, 0);
                     $.edit_popup.editing_active = false;
                 }
-                on_cancel: { $.edit_popup.editing_active = false; }
+                on_cancel: $.edit_popup.editing_active = false
 
                 TextField {
                     id: edit_popup_field
@@ -591,8 +587,8 @@ async fn main() {
                     height: 36
                     anchors: horizontal_center | top
                     top_margin: 246
-                    text: { $.edit_popup.editing_text }
-                    on_submit: { emit(engine, "edit_popup", "confirm"); }
+                    text: $.edit_popup.editing_text
+                    on_submit: emit(engine, "edit_popup", "confirm")
                 }
             }
 

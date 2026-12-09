@@ -8,15 +8,15 @@ Rectangle {
     number content_y: 0
     number content_width: 0
     number content_height: 0
-    bool show_vscroll: { $.flickable_root.content_height > $.flickable_root.computed_height }
-    bool show_hscroll: { $.flickable_root.content_width  > $.flickable_root.computed_width  }
+    bool show_vscroll: $.flickable_root.content_height > $.flickable_root.computed_height
+    bool show_hscroll: $.flickable_root.content_width  > $.flickable_root.computed_width
     number scroll_step_x: 60
     number scroll_step_y: 60
 
-    number _vbar_w: { if $.flickable_root.show_vscroll { 12.0 } else { 0.0 } }
-    number _hbar_h: { if $.flickable_root.show_hscroll { 12.0 } else { 0.0 } }
-    number _view_w:  { $.flickable_root.computed_width  - $.flickable_root._vbar_w }
-    number _view_h:  { $.flickable_root.computed_height - $.flickable_root._hbar_h }
+    number _vbar_w: if $.flickable_root.show_vscroll { 12.0 } else { 0.0 }
+    number _hbar_h: if $.flickable_root.show_hscroll { 12.0 } else { 0.0 }
+    number _view_w:  $.flickable_root.computed_width  - $.flickable_root._vbar_w
+    number _view_h:  $.flickable_root.computed_height - $.flickable_root._hbar_h
 
     // Caller's children go here — before the scrollbars so they render underneath
     Children { id: flickable_root_children }
@@ -25,15 +25,15 @@ Rectangle {
     Scrollbar {
         id: flickable_root_vscroll
         horizontal: false
-        x: { $.flickable_root._view_w }
+        x: $.flickable_root._view_w
         y: 0
-        width:  { $.flickable_root._vbar_w }
-        height: { $.flickable_root._view_h }
-        visible: { $.flickable_root.show_vscroll }
-        value:        { $.flickable_root.content_y }
-        page_size:    { $.flickable_root._view_h }
-        content_size: { $.flickable_root.content_height }
-        on_value_changed: { $.flickable_root.content_y = $.flickable_root_vscroll.value; }
+        width:  $.flickable_root._vbar_w
+        height: $.flickable_root._view_h
+        visible: $.flickable_root.show_vscroll
+        value:        $.flickable_root.content_y
+        page_size:    $.flickable_root._view_h
+        content_size: $.flickable_root.content_height
+        on_value_changed: $.flickable_root.content_y = $.flickable_root_vscroll.value
     }
 
     // Horizontal scrollbar
@@ -41,14 +41,14 @@ Rectangle {
         id: flickable_root_hscroll
         horizontal: true
         x: 0
-        y: { $.flickable_root._view_h }
-        width:  { $.flickable_root._view_w }
-        height: { $.flickable_root._hbar_h }
-        visible: { $.flickable_root.show_hscroll }
-        value:        { $.flickable_root.content_x }
-        page_size:    { $.flickable_root._view_w }
-        content_size: { $.flickable_root.content_width }
-        on_value_changed: { $.flickable_root.content_x = $.flickable_root_hscroll.value; }
+        y: $.flickable_root._view_h
+        width:  $.flickable_root._view_w
+        height: $.flickable_root._hbar_h
+        visible: $.flickable_root.show_hscroll
+        value:        $.flickable_root.content_x
+        page_size:    $.flickable_root._view_w
+        content_size: $.flickable_root.content_width
+        on_value_changed: $.flickable_root.content_x = $.flickable_root_hscroll.value
     }
 
     // Wheel area — defined last so it's topmost among the flickable's own nodes;

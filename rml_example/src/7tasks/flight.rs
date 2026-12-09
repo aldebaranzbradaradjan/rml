@@ -51,7 +51,7 @@ async fn main() {
                     width: 150
                     height: 36
                     radius: 4
-                    color: { if !$.root.is_return { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(200, 200, 200, 255) } }
+                    color: if !$.root.is_return { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(200, 200, 200, 255) }
                     Text {
                         anchors: center
                         text: "One-way"
@@ -61,7 +61,7 @@ async fn main() {
                     MouseArea {
                         id: oneway_ma
                         anchors: fill
-                        on_click: { $.root.is_return = false; }
+                        on_click: $.root.is_return = false
                     }
                 }
 
@@ -70,7 +70,7 @@ async fn main() {
                     width: 150
                     height: 36
                     radius: 4
-                    color: { if $.root.is_return { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(200, 200, 200, 255) } }
+                    color: if $.root.is_return { Color::from_rgba(70, 130, 180, 255) } else { Color::from_rgba(200, 200, 200, 255) }
                     Text {
                         anchors: center
                         text: "Return flight"
@@ -80,7 +80,7 @@ async fn main() {
                     MouseArea {
                         id: return_ma
                         anchors: fill
-                        on_click: { $.root.is_return = true; }
+                        on_click: $.root.is_return = true
                     }
                 }
             }
@@ -106,14 +106,14 @@ async fn main() {
                 number x: 60
                 number y: 405
                 font_size: 14
-                color: { if $.root.is_return { Color::from_rgba(60, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
+                color: if $.root.is_return { Color::from_rgba(60, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) }
             }
 
             DatePicker {
                 id: t2_input
                 number x: 60
                 number y: 425
-                enabled: { $.root.is_return }
+                enabled: $.root.is_return
             }
 
             Button {
@@ -141,12 +141,10 @@ async fn main() {
                         true
                     }
                 }
-                on_click: {
-                    $.root.status_msg = match $.root.is_return {
+                on_click: $.root.status_msg = match $.root.is_return {
                         true  => format!("Réservé aller-retour : {} → {}", $.t1_input.text, $.t2_input.text),
                         false => format!("Réservé aller simple le {}", $.t1_input.text),
-                    };
-                }
+                    }
             }
 
             Text {
@@ -155,7 +153,7 @@ async fn main() {
                 top_margin: 755
                 font_size: 14
                 color: rgba(60, 160, 60, 255)
-                text: { $.root.status_msg.clone() }
+                text: $.root.status_msg.clone()
             }
         }
     );

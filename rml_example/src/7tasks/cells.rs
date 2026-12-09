@@ -442,17 +442,15 @@ async fn main() {
                 }
             }
 
-            on_ready: {
-                engine.set_focused_node("nav_sink");
-            }
+            on_ready: engine.set_focused_node("nav_sink")
 
             // ── Fixed corner ──────────────────────────────────────────────────
             Rectangle {
                 id: corner
                 x: 0
                 y: 0
-                width:  { HDR_W }
-                height: { HDR_H }
+                width:  HDR_W
+                height: HDR_H
                 color: rgba(218, 220, 230, 255)
                 border_width: 1
                 border_color: rgba(190, 192, 202, 255)
@@ -462,10 +460,10 @@ async fn main() {
             // ── Column headers (clipped, scroll with cells_grid.scroll_x) ─────
             Rectangle {
                 id: col_hdr_clip
-                x: { HDR_W }
+                x: HDR_W
                 y: 0
-                width:  { $.root.computed_width - HDR_W - SB_W }
-                height: { HDR_H }
+                width:  $.root.computed_width - HDR_W - SB_W
+                height: HDR_H
                 clip: true
                 color: rgba(0, 0, 0, 0)
                 z_index: 10
@@ -487,13 +485,12 @@ async fn main() {
                             height: HDR_H
                             border_width: 1
                             border_color: rgba(190, 192, 202, 255)
-                            color: {
-                                if $.root.sel_col == $.this.index as f32 {
+                            color: if $.root.sel_col == $.this.index as f32 {
                                     rgba(170, 195, 240, 255)
                                 } else {
                                     rgba(218, 220, 230, 255)
                                 }
-                            }
+
                             Text {
                                 anchors: center
                                 font_size: 13
@@ -509,9 +506,9 @@ async fn main() {
             Rectangle {
                 id: row_hdr_clip
                 x: 0
-                y: { HDR_H }
-                width:  { HDR_W }
-                height: { $.root.computed_height - HDR_H - SB_W }
+                y: HDR_H
+                width: HDR_W
+                height: $.root.computed_height - HDR_H - SB_W
                 clip: true
                 color: rgba(0, 0, 0, 0)
                 z_index: 10
@@ -519,9 +516,9 @@ async fn main() {
                 Node {
                     id: row_hdr_content
                     x: 0
-                    y: { -$.cells_grid.scroll_y }
-                    width:  { HDR_W }
-                    height: { ROWS as f32 * CELL_H }
+                    y: -$.cells_grid.scroll_y
+                    width: HDR_W
+                    height: ROWS as f32 * CELL_H
 
                     Repeater {
                         id: row_hdr_rep
@@ -530,22 +527,21 @@ async fn main() {
                         Rectangle {
                             id: row_hdr
                             x: 0
-                            y: { $.this.index as f32 * CELL_H }
-                            width:  { HDR_W }
-                            height: { CELL_H }
+                            y: $.this.index as f32 * CELL_H
+                            width: HDR_W
+                            height: CELL_H
                             border_width: 1
                             border_color: rgba(190, 192, 202, 255)
-                            color: {
-                                if $.root.sel_row == $.this.index as f32 {
+                            color: if $.root.sel_row == $.this.index as f32 {
                                     Color::from_rgba(170, 195, 240, 255)
                                 } else {
                                     Color::from_rgba(218, 220, 230, 255)
                                 }
-                            }
+
                             Text {
                                 anchors: center
                                 font_size: 11
-                                text: { $.this.index.to_string() }
+                                text: $.this.index.to_string()
                                 color: rgba(60, 62, 72, 255)
                             }
                         }
@@ -556,72 +552,63 @@ async fn main() {
             // ── Virtual grid (TableView component) ───────────────────────────
             TableView {
                 id: cells_grid
-                x: { HDR_W }
-                y: { HDR_H }
-                width:  { $.root.computed_width  - HDR_W }
-                height: { $.root.computed_height - HDR_H }
+                x: HDR_W
+                y: HDR_H
+                width: $.root.computed_width  - HDR_W
+                height: $.root.computed_height - HDR_H
                 model: cells_model
                 model.formula: string
                 model.value:   string
-                item_width:  { CELL_W }
-                item_height: { CELL_H }
+                item_width: CELL_W
+                item_height: CELL_H
 
                 Rectangle {
                     id: cell
-                    width:  { CELL_W }
-                    height: { CELL_H }
+                    width: CELL_W
+                    height: CELL_H
                     number row: 0
                     number col: 0
                     bool _h:   false
-                    bool _sel: {
-                        $.root.sel_row == $.cell.row && $.root.sel_col == $.cell.col
-                    }
-                    bool _editing: {
-                        $.root.editing
+                    bool _sel: $.root.sel_row == $.cell.row && $.root.sel_col == $.cell.col
+                    bool _editing: $.root.editing
                             && $.root.editing_row == $.cell.row
                             && $.root.editing_col == $.cell.col
-                    }
-                    color: {
-                        if $.cell._editing || $.cell._sel {
+
+                    color: if $.cell._editing || $.cell._sel {
                             Color::from_rgba(190, 215, 255, 255)
                         } else if $.cell._h {
                             Color::from_rgba(240, 245, 255, 255)
                         } else {
                             Color::from_rgba(255, 255, 255, 255)
                         }
-                    }
-                    border_color: {
-                        if $.cell._editing || $.cell._sel {
+
+                    border_color: if $.cell._editing || $.cell._sel {
                             Color::from_rgba(66, 133, 244, 255)
                         } else {
                             Color::from_rgba(190, 192, 202, 255)
                         }
-                    }
-                    border_width: {
-                        if $.cell._editing || $.cell._sel { 2.0 } else { 1.0 }
-                    }
+
+                    border_width: if $.cell._editing || $.cell._sel { 2.0 } else { 1.0 }
 
                     Text {
                         id: cell_lbl
                         x: 4
                         y: 6
                         font_size: 12
-                        visible: { !$.cell._editing }
-                        text: { $.cells_grid.model.value.clone() }
-                        color: {
-                            if $.cells_grid.model.value.starts_with('#') {
+                        visible: !$.cell._editing
+                        text: $.cells_grid.model.value.clone()
+                        color: if $.cells_grid.model.value.starts_with('#') {
                                 Color::from_rgba(190, 40, 40, 255)
                             } else {
                                 Color::from_rgba(28, 30, 36, 255)
                             }
-                        }
                     }
 
                     MouseArea {
                         id: cell_ma
                         anchors: fill
-                        on_mouse_enter: { $.cell._h = true;  }
-                        on_mouse_leave: { $.cell._h = false; }
+                        on_mouse_enter: $.cell._h = true
+                        on_mouse_leave: $.cell._h = false
                         on_click: {
                             let row = $.cell.row;
                             let col = $.cell.col;
@@ -671,20 +658,20 @@ async fn main() {
             // ── Cell editor overlay (clipped to grid viewport) ────────────────
             Node {
                 id: cells_editor_clip
-                x: { HDR_W }
-                y: { HDR_H }
-                width:  { $.root.computed_width  - HDR_W }
-                height: { $.root.computed_height - HDR_H }
+                x: HDR_W
+                y: HDR_H
+                width:  $.root.computed_width  - HDR_W
+                height: $.root.computed_height - HDR_H
                 clip: true
                 z_index: 2
 
                 TextField {
                     id: cell_editor
-                    visible: { $.root.editing }
-                    x: { $.root.editing_col * CELL_W - $.cells_grid.scroll_x }
-                    y: { $.root.editing_row * CELL_H - $.cells_grid.scroll_y }
-                    width:     { CELL_W }
-                    height:    { CELL_H }
+                    visible: $.root.editing
+                    x: $.root.editing_col * CELL_W - $.cells_grid.scroll_x
+                    y: $.root.editing_row * CELL_H - $.cells_grid.scroll_y
+                    width: CELL_W
+                    height: CELL_H
                     font_size: 12
                     on_submit: {
                         let edit_row = $.root.editing_row as usize;
@@ -713,8 +700,7 @@ async fn main() {
                 id: nav_sink
                 width: 0
                 height: 0
-                on_key_pressed: {
-                    if let Some(key) = get_key_event!(engine) {
+                on_key_pressed: if let Some(key) = get_key_event!(engine) {
                         let sr = $.root.sel_row as isize;
                         let sc = $.root.sel_col as isize;
                         let (mut nr, mut nc) = (sr, sc);
@@ -731,13 +717,12 @@ async fn main() {
                         $.root.sel_row = nr;
                         $.root.sel_col = nc;
                     }
-                }
             }
 
             FpsCounter {
                 anchors: top | right
                 top_margin: 2
-                right_margin: { SB_W + 4.0 }
+                right_margin: SB_W + 4.0
                 z_index: 20
             }
 
@@ -745,7 +730,7 @@ async fn main() {
                 id: cells_dbg
                 anchors: bottom | right
                 bottom_margin: 4
-                right_margin: { SB_W + 6.0 }
+                right_margin: SB_W + 6.0
                 z_index: 20
                 text: ""
                 font_size: 11

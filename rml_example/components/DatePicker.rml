@@ -3,16 +3,14 @@ Rectangle {
     id: dp_root
     width: 280
     height: 266
-    color: { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
-    radius: { $.palette_number("radius_sm", 4.0) }
+    color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
+    radius: $.palette_number("radius_sm", 4.0)
     border_width: 1
-    border_color: {
-        if $.dp_root.enabled {
+    border_color: if $.dp_root.enabled {
             $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
         } else {
             $.palette_color("border", Color::from_rgba(225, 225, 232, 255))
         }
-    }
 
     string text: ""
     bool enabled: true
@@ -65,7 +63,7 @@ Rectangle {
         top_margin: 8
         width: 272
         height: 30
-        color: { Color::from_rgba(0, 0, 0, 0) }
+        color: Color::from_rgba(0, 0, 0, 0)
 
         Rectangle {
             id: dp_root_prev
@@ -74,32 +72,28 @@ Rectangle {
             height: 26
             radius: 4
             bool _h: false
-            color: {
-                if $.dp_root_prev._h && $.dp_root.enabled {
+            color: if $.dp_root_prev._h && $.dp_root.enabled {
                     $.palette_color("surface_hover", Color::from_rgba(234, 238, 245, 255))
                 } else {
                     Color::from_rgba(0, 0, 0, 0)
                 }
-            }
+
             Text {
                 anchors: center
                 text: "‹"
                 font_size: 16
-                color: {
-                    if $.dp_root.enabled {
+                color: if $.dp_root.enabled {
                         $.palette_color("text", Color::from_rgba(50, 50, 50, 255))
                     } else {
                         $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255))
                     }
-                }
             }
             MouseArea {
                 id: dp_root_prev_ma
                 anchors: fill
-                on_mouse_enter: { $.dp_root_prev._h = true; }
-                on_mouse_leave: { $.dp_root_prev._h = false; }
-                on_click: {
-                    if $.dp_root.enabled {
+                on_mouse_enter: $.dp_root_prev._h = true
+                on_mouse_leave: $.dp_root_prev._h = false
+                on_click: if $.dp_root.enabled {
                         if $.dp_root._month as u32 == 1 {
                             $.dp_root._month = 12.0;
                             $.dp_root._year -= 1.0;
@@ -107,7 +101,6 @@ Rectangle {
                             $.dp_root._month -= 1.0;
                         }
                     }
-                }
             }
         }
 
@@ -115,14 +108,13 @@ Rectangle {
             id: dp_root_mlbl_node
             anchors: center
             font_size: 13
-            color: {
-                if $.dp_root.enabled {
+            color: if $.dp_root.enabled {
                     $.palette_color("text", Color::from_rgba(40, 40, 40, 255))
                 } else {
                     $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255))
                 }
-            }
-            text: { $.dp_root._mlbl.clone() }
+
+            text: $.dp_root._mlbl.clone()
         }
 
         Rectangle {
@@ -132,32 +124,28 @@ Rectangle {
             height: 26
             radius: 4
             bool _h: false
-            color: {
-                if $.dp_root_next._h && $.dp_root.enabled {
+            color: if $.dp_root_next._h && $.dp_root.enabled {
                     $.palette_color("surface_hover", Color::from_rgba(234, 238, 245, 255))
                 } else {
                     Color::from_rgba(0, 0, 0, 0)
                 }
-            }
+
             Text {
                 anchors: center
                 text: "›"
                 font_size: 16
-                color: {
-                    if $.dp_root.enabled {
+                color: if $.dp_root.enabled {
                         $.palette_color("text", Color::from_rgba(50, 50, 50, 255))
                     } else {
                         $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255))
                     }
-                }
             }
             MouseArea {
                 id: dp_root_next_ma
                 anchors: fill
-                on_mouse_enter: { $.dp_root_next._h = true; }
-                on_mouse_leave: { $.dp_root_next._h = false; }
-                on_click: {
-                    if $.dp_root.enabled {
+                on_mouse_enter: $.dp_root_next._h = true
+                on_mouse_leave: $.dp_root_next._h = false
+                on_click: if $.dp_root.enabled {
                         if $.dp_root._month as u32 == 12 {
                             $.dp_root._month = 1.0;
                             $.dp_root._year += 1.0;
@@ -165,7 +153,6 @@ Rectangle {
                             $.dp_root._month += 1.0;
                         }
                     }
-                }
             }
         }
     }
@@ -180,78 +167,78 @@ Rectangle {
         Rectangle {
             width: 40
             height: 18
-            color: { Color::from_rgba(0, 0, 0, 0) }
+            color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
                 text: "Lu"
                 font_size: 11
-                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+                color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
         }
         Rectangle {
             width: 40
             height: 18
-            color: { Color::from_rgba(0, 0, 0, 0) }
+            color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
                 text: "Ma"
                 font_size: 11
-                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+                color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
         }
         Rectangle {
             width: 40
             height: 18
-            color: { Color::from_rgba(0, 0, 0, 0) }
+            color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
                 text: "Me"
                 font_size: 11
-                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+                color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
         }
         Rectangle {
             width: 40
             height: 18
-            color: { Color::from_rgba(0, 0, 0, 0) }
+            color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
                 text: "Je"
                 font_size: 11
-                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+                color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
         }
         Rectangle {
             width: 40
             height: 18
-            color: { Color::from_rgba(0, 0, 0, 0) }
+            color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
                 text: "Ve"
                 font_size: 11
-                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+                color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
         }
         Rectangle {
             width: 40
             height: 18
-            color: { Color::from_rgba(0, 0, 0, 0) }
+            color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
                 text: "Sa"
                 font_size: 11
-                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+                color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
         }
         Rectangle {
             width: 40
             height: 18
-            color: { Color::from_rgba(0, 0, 0, 0) }
+            color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
                 text: "Di"
                 font_size: 11
-                color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+                color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
         }
     }
@@ -272,8 +259,8 @@ Rectangle {
                 id: dp_root_cell
                 width: 36
                 height: 28
-                x: { ($.this.index as u32 % 7) as f32 * 40.0 }
-                y: { ($.this.index as u32 / 7) as f32 * 32.0 }
+                x: ($.this.index as u32 % 7) as f32 * 40.0
+                y: ($.this.index as u32 / 7) as f32 * 32.0
                 radius: 4
 
                 number _d: {
@@ -283,51 +270,44 @@ Rectangle {
                     if d >= 1 && d <= dim as i32 { d as f32 } else { 0.0 }
                 }
 
-                visible: { $.dp_root_cell._d > 0.0 }
+                visible: $.dp_root_cell._d > 0.0
 
-                bool _sel: {
-                    $.dp_root_cell._d > 0.0
+                bool _sel: $.dp_root_cell._d > 0.0
                     && $.dp_root_cell._d == $.dp_root._day
                     && $.dp_root._month == $.dp_root._sel_month
                     && $.dp_root._year  == $.dp_root._sel_year
-                }
 
                 bool _h: false
 
-                color: {
-                    if $.dp_root_cell._sel {
+                color: if $.dp_root_cell._sel {
                         $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
                     } else if $.dp_root_cell._h && $.dp_root.enabled {
                         $.palette_color("surface_hover", Color::from_rgba(230, 238, 252, 255))
                     } else {
                         Color::from_rgba(0, 0, 0, 0)
                     }
-                }
 
                 Text {
                     id: dp_root_cell_lbl
                     anchors: center
                     font_size: 12
-                    text: { format!("{}", $.dp_root_cell._d as u32) }
-                    color: {
-                        if $.dp_root_cell._sel {
+                    text: format!("{}", $.dp_root_cell._d as u32)
+                    color: if $.dp_root_cell._sel {
                             WHITE
                         } else if $.dp_root.enabled {
                             $.palette_color("text", Color::from_rgba(40, 40, 40, 255))
                         } else {
                             $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255))
                         }
-                    }
                 }
 
                 MouseArea {
                     id: dp_root_cell_ma
                     anchors: fill
-                    enabled: { $.dp_root_cell._d > 0.0 }
-                    on_mouse_enter: { $.dp_root_cell._h = true; }
-                    on_mouse_leave: { $.dp_root_cell._h = false; }
-                    on_click: {
-                        if $.dp_root.enabled {
+                    enabled: $.dp_root_cell._d > 0.0
+                    on_mouse_enter: $.dp_root_cell._h = true
+                    on_mouse_leave: $.dp_root_cell._h = false
+                    on_click: if $.dp_root.enabled {
                             $.dp_root._day       = $.dp_root_cell._d;
                             $.dp_root._sel_month = $.dp_root._month;
                             $.dp_root._sel_year  = $.dp_root._year;
@@ -336,7 +316,6 @@ Rectangle {
                             let y = $.dp_root._year as u32;
                             $.dp_root.text = format!("{:02}.{:02}.{:04}", d, m, y);
                         }
-                    }
                 }
             }
         }

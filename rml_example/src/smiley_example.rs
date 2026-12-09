@@ -26,11 +26,9 @@ pub fn create_smiley_ui() -> RmlEngine {
         Node {
             id: root
             anchors: fill
-            color color: { GRAY }
+            color color: GRAY
 
-            on_ready: {
-                emit(engine, "sad_btn", "click"); 
-            }
+            on_ready: emit(engine, "sad_btn", "click")
             
             // Title
             Text {
@@ -38,13 +36,13 @@ pub fn create_smiley_ui() -> RmlEngine {
                 anchors: horizontal_center | top
                 number top_margin: 50
                 string text: "Smiley Mood Controller :)"
-                color color: { WHITE }
+                color color: WHITE
                 number font_size: 24
             }
 
             Node {
-                number width: { $.root.width / 2.0 }
-                number height: { $.root.height }
+                number width: $.root.width / 2.0
+                number height: $.root.height
                 anchors: left
 
                 UI::Button {
@@ -63,8 +61,8 @@ pub fn create_smiley_ui() -> RmlEngine {
             }
 
             Node {
-                number width: { $.root.width / 2.0 }
-                number height: { $.root.height }
+                number width: $.root.width / 2.0
+                number height: $.root.height
                 anchors: right
 
                 UI::Button {
@@ -88,7 +86,7 @@ pub fn create_smiley_ui() -> RmlEngine {
                 anchors: center
                 number width: 200
                 number height: 200
-                color color: { YELLOW }
+                color color: YELLOW
                 
                 // Left eye
                 Rectangle {
@@ -97,19 +95,19 @@ pub fn create_smiley_ui() -> RmlEngine {
                     number left_margin: 50
                     number top_margin: 63
                     number width: 25
-                    number height: { $.left_eye.width }
-                    color color: { BLACK }
+                    number height: $.left_eye.width
+                    color color: BLACK
                 }
                 
                 // Right eye
                 Rectangle {
                     id: right_eye
                     anchors: right | top
-                    number right_margin: { $.left_eye.left_margin }
-                    number top_margin: { $.left_eye.top_margin }
-                    number width: { $.left_eye.width }
-                    number height: { $.left_eye.width }
-                    color color: { BLACK }
+                    number right_margin: $.left_eye.left_margin
+                    number top_margin: $.left_eye.top_margin
+                    number width: $.left_eye.width
+                    number height: $.left_eye.width
+                    color color: BLACK
                 }
 
                 Rectangle {
@@ -118,19 +116,19 @@ pub fn create_smiley_ui() -> RmlEngine {
                     number left_margin: 40
                     number top_margin: 85
                     number width: 10
-                    number height: { $.left_cheek.width }
-                    color color: { lighter_color(RED, 0.5) }
+                    number height: $.left_cheek.width
+                    color color: lighter_color(RED, 0.5)
                 }
                 
                 // Right eye
                 Rectangle {
                     id: right_cheek
                     anchors: right | top
-                    number right_margin: { $.left_cheek.left_margin }
-                    number top_margin: { $.left_cheek.top_margin }
-                    number width: { $.left_cheek.width }
-                    number height: { $.left_cheek.width }
-                    color color: { $.left_cheek.color }
+                    number right_margin: $.left_cheek.left_margin
+                    number top_margin: $.left_cheek.top_margin
+                    number width: $.left_cheek.width
+                    number height: $.left_cheek.width
+                    color color: $.left_cheek.color
                 }
                 
                 // Mouth (starts happy)
@@ -140,7 +138,7 @@ pub fn create_smiley_ui() -> RmlEngine {
                     number bottom_margin: 40
                     number width: 100
                     number height: 10
-                    color color: { BLACK }
+                    color color: BLACK
 
                     // corner
                     Rectangle {
@@ -148,20 +146,20 @@ pub fn create_smiley_ui() -> RmlEngine {
                         anchors: top | left
                         number top_margin: -10
                         number left_margin: -5
-                        number width: { $.mouth.height }
-                        number height: { $.mouth.height }
-                        color color: { BLACK }
+                        number width: $.mouth.height
+                        number height: $.mouth.height
+                        color color: BLACK
                     }
 
                     // corner
                     Rectangle {
                         id: right_corner
                         anchors: top | right
-                        number top_margin: { $.left_corner.top_margin }
-                        number right_margin: { $.left_corner.left_margin }
-                        number width: { $.mouth.height }
-                        number height: { $.mouth.height }
-                        color color: { BLACK }
+                        number top_margin: $.left_corner.top_margin
+                        number right_margin: $.left_corner.left_margin
+                        number width: $.mouth.height
+                        number height: $.mouth.height
+                        color color: BLACK
                     }
                 }
             }

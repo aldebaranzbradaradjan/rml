@@ -46,11 +46,9 @@ async fn main() {
                 y: 60
                 font_size: 15
                 color: rgba(60, 60, 60, 255)
-                text: {
-                    format!("Elapsed: {:.1} s / {:.0} s",
+                text: format!("Elapsed: {:.1} s / {:.0} s",
                         $.root.elapsed,
                         $.root.duration)
-                }
             }
 
             Rectangle {
@@ -80,7 +78,7 @@ async fn main() {
                 number y: 132
                 font_size: 15
                 color: rgba(60, 60, 60, 255)
-                text: { format!("Duration: {:.0} s", $.root.duration) }
+                text: format!("Duration: {:.0} s", $.root.duration)
             }
 
             Slider {
@@ -91,7 +89,7 @@ async fn main() {
                 value: 15
                 min: 0
                 max: 30
-                on_change: { $.root.duration = $.dur_slider.value; }
+                on_change: $.root.duration = $.dur_slider.value
             }
 
             Button {
@@ -102,14 +100,12 @@ async fn main() {
                 height: 40
                 text: "Reset"
                 base_color: rgba(70, 130, 180, 255)
-                on_click: {
-                    $.root.elapsed = 0.0;
-                }
+                on_click: $.root.elapsed = 0.0
             }
 
             Timer {
                 id: tick
-                bool running: { $.root.elapsed < $.root.duration }
+                bool running: $.root.elapsed < $.root.duration
                 on_tick: {
                     let dt = $.tick.frame_time;
                     $.root.elapsed = ($.root.elapsed + dt).min($.root.duration);

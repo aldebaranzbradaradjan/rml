@@ -42,11 +42,9 @@ async fn main() {
         Node {
             id: root
             anchors: fill
-            color: { $.palette.background }
+            color: $.palette.background
 
-            on_ready: {
-                $.palette.preset_alucard();
-            }
+            on_ready: $.palette.preset_alucard()
 
             Palette { id: palette }
 
@@ -61,7 +59,7 @@ async fn main() {
                 anchors: horizontal_center | top
                 top_margin: 20
                 font_size: 28
-                color: { $.palette.text }
+                color: $.palette.text
             }
 
             // ── Preset switcher ───────────────────────────────────────────
@@ -76,7 +74,7 @@ async fn main() {
                     height: 30
                     base_color: rgba(68, 71, 90, 255)
                     text: "Dracula"
-                    on_click: { $.palette.preset_dracula(); }
+                    on_click: $.palette.preset_dracula()
                 }
 
                 Button {
@@ -84,7 +82,7 @@ async fn main() {
                     height: 30
                     base_color: rgba(100, 74, 201, 255)
                     text: "Alucard"
-                    on_click: { $.palette.preset_alucard(); }
+                    on_click: $.palette.preset_alucard()
                 }
 
                 Button {
@@ -92,7 +90,7 @@ async fn main() {
                     height: 30
                     base_color: rgba(192, 105, 58, 255)
                     text: "Warm"
-                    on_click: { $.palette.preset_warm(); }
+                    on_click: $.palette.preset_warm()
                 }
             }
 
@@ -112,9 +110,9 @@ async fn main() {
                     width: 390
                     height: 140
                     radius: 8
-                    color: { $.palette.surface }
+                    color: $.palette.surface
                     border_width: 1
-                    border_color: { $.palette.border }
+                    border_color: $.palette.border
 
                     Text {
                         anchors: top | left
@@ -122,7 +120,7 @@ async fn main() {
                         top_margin: 10
                         text: "Button"
                         font_size: 12
-                        color: { $.palette.text_muted }
+                        color: $.palette.text_muted
                     }
 
                     Row {
@@ -134,14 +132,14 @@ async fn main() {
                             width: 110
                             height: 36
                             text: "Normal"
-                            on_click: { $.btn_normal.text = "Clicked!".to_string(); }
+                            on_click: $.btn_normal.text = "Clicked!".to_string()
                         }
 
                         Button {
                             id: btn_danger
                             width: 110
                             height: 36
-                            base_color: { $.palette.danger }
+                            base_color: $.palette.danger
                             text: "Danger"
                         }
 
@@ -160,9 +158,9 @@ async fn main() {
                     width: 390
                     height: 140
                     radius: 8
-                    color: { $.palette.surface }
+                    color: $.palette.surface
                     border_width: 1
-                    border_color: { $.palette.border }
+                    border_color: $.palette.border
 
                     Text {
                         anchors: top | left
@@ -170,7 +168,7 @@ async fn main() {
                         top_margin: 10
                         text: "Card"
                         font_size: 12
-                        color: { $.palette.text_muted }
+                        color: $.palette.text_muted
                     }
 
                     Card {
@@ -199,9 +197,9 @@ async fn main() {
                     width: 390
                     height: 120
                     radius: 8
-                    color: { $.palette.surface }
+                    color: $.palette.surface
                     border_width: 1
-                    border_color: { $.palette.border }
+                    border_color: $.palette.border
 
                     Text {
                         anchors: top | left
@@ -209,7 +207,7 @@ async fn main() {
                         top_margin: 10
                         text: "CheckBox"
                         font_size: 12
-                        color: { $.palette.text_muted }
+                        color: $.palette.text_muted
                     }
 
                     Column {
@@ -223,14 +221,14 @@ async fn main() {
                                 id: chk_a
                                 size: 22
                                 checked: false
-                                on_change: { $.chk_a.checked = !$.chk_a.checked; }
+                                on_change: $.chk_a.checked = !$.chk_a.checked
                             }
 
                             Text {
                                 anchors: vertical_center
                                 text: "Option A"
                                 font_size: 15
-                                color: { $.palette.text }
+                                color: $.palette.text
                             }
                         }
 
@@ -241,15 +239,15 @@ async fn main() {
                                 id: chk_b
                                 size: 22
                                 checked: true
-                                check_color: { $.palette.danger }
-                                on_change: { $.chk_b.checked = !$.chk_b.checked; }
+                                check_color: $.palette.danger
+                                on_change: $.chk_b.checked = !$.chk_b.checked
                             }
 
                             Text {
                                 anchors: vertical_center
                                 text: "Option B (danger)"
                                 font_size: 15
-                                color: { $.palette.text }
+                                color: $.palette.text
                             }
                         }
                     }
@@ -261,9 +259,9 @@ async fn main() {
                     width: 390
                     height: 120
                     radius: 8
-                    color: { $.palette.surface }
+                    color: $.palette.surface
                     border_width: 1
-                    border_color: { $.palette.border }
+                    border_color: $.palette.border
 
                     Text {
                         anchors: top | left
@@ -271,7 +269,7 @@ async fn main() {
                         top_margin: 10
                         text: "TextField"
                         font_size: 12
-                        color: { $.palette.text_muted }
+                        color: $.palette.text_muted
                     }
 
                     TextField {
@@ -300,9 +298,9 @@ async fn main() {
                     width: 390
                     height: 130
                     radius: 8
-                    color: { $.palette.surface }
+                    color: $.palette.surface
                     border_width: 1
-                    border_color: { $.palette.border }
+                    border_color: $.palette.border
 
                     Text {
                         anchors: top | left
@@ -310,7 +308,7 @@ async fn main() {
                         top_margin: 10
                         text: "Slider"
                         font_size: 12
-                        color: { $.palette.text_muted }
+                        color: $.palette.text_muted
                     }
 
                     Column {
@@ -327,9 +325,9 @@ async fn main() {
 
                         Text {
                             anchors: horizontal_center
-                            text: { format!("Valeur : {:.2}", $.gallery_slider.value) }
+                            text: format!("Valeur : {:.2}", $.gallery_slider.value)
                             font_size: 14
-                            color: { $.palette.text_muted }
+                            color: $.palette.text_muted
                         }
                     }
                 }
@@ -340,9 +338,9 @@ async fn main() {
                     width: 390
                     height: 130
                     radius: 8
-                    color: { $.palette.surface }
+                    color: $.palette.surface
                     border_width: 1
-                    border_color: { $.palette.border }
+                    border_color: $.palette.border
 
                     Text {
                         anchors: top | left
@@ -350,7 +348,7 @@ async fn main() {
                         top_margin: 10
                         text: "ComboBox"
                         font_size: 12
-                        color: { $.palette.text_muted }
+                        color: $.palette.text_muted
                     }
 
                     Column {
@@ -366,15 +364,14 @@ async fn main() {
 
                         Text {
                             anchors: horizontal_center
-                            text: {
-                                if $.gallery_combo.selected.is_empty() {
+                            text: if $.gallery_combo.selected.is_empty() {
                                     "Aucune sélection".to_string()
                                 } else {
                                     format!("Choisi : {}", $.gallery_combo.selected)
                                 }
-                            }
+
                             font_size: 14
-                            color: { $.palette.text_muted }
+                            color: $.palette.text_muted
                         }
                     }
                 }
@@ -389,9 +386,9 @@ async fn main() {
                 width: 820
                 height: 90
                 radius: 8
-                color: { $.palette.surface }
+                color: $.palette.surface
                 border_width: 1
-                border_color: { $.palette.border }
+                border_color: $.palette.border
 
                 Text {
                     anchors: top | left
@@ -399,7 +396,7 @@ async fn main() {
                     top_margin: 10
                     text: "Popup"
                     font_size: 12
-                    color: { $.palette.text_muted }
+                    color: $.palette.text_muted
                 }
 
                 Row {
@@ -410,7 +407,7 @@ async fn main() {
                         width: 160
                         height: 36
                         text: "Ouvrir le Popup"
-                        on_click: { $.gallery_popup.popup_open = true; }
+                        on_click: $.gallery_popup.popup_open = true
                     }
 
                     Text {
@@ -418,7 +415,7 @@ async fn main() {
                         anchors: vertical_center
                         text: "En attente..."
                         font_size: 14
-                        color: { $.palette.text_muted }
+                        color: $.palette.text_muted
                     }
                 }
             }

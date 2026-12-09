@@ -44,7 +44,7 @@ async fn main() {
                     id: count_text
                     anchors: center
                     font_size: 20
-                    text: { format!("{}", $.root.count as i32) }
+                    text: format!("{}", $.root.count as i32)
                     color: rgba(30, 30, 30, 255)
                 }
             }
@@ -57,9 +57,7 @@ async fn main() {
                 number height: 40
                 text: "Count"
                 base_color: rgba(70, 130, 180, 255)
-                on_click: {
-                    $.root.count = $.root.count + 1.0;
-                }
+                on_click: $.root.count = $.root.count + 1.0
             }
         }
     );

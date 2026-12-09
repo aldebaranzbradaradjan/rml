@@ -13,12 +13,8 @@ Node {
     number _total_rows: 0
     number _total_cols: 0
 
-    on_scroll_x_changed: {
-        engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y);
-    }
-    on_scroll_y_changed: {
-        engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y);
-    }
+    on_scroll_x_changed: engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y)
+    on_scroll_y_changed: engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y)
 
     // ── Pool Repeater — caller's children become the per-slot delegate ────────
     Repeater {
@@ -54,34 +50,30 @@ Node {
     // ── Vertical scrollbar ────────────────────────────────────────────────────
     Scrollbar {
         id: root_vsb
-        x: { $.root.computed_width - 12.0 }
+        x: $.root.computed_width - 12.0
         y: 0
         width:  12
-        height: { $.root.computed_height - 12.0 }
-        visible: { $.root_vsb.content_size > $.root_vsb.page_size }
-        value:        { $.root.scroll_y }
-        page_size:    { $.root.computed_height - 12.0 }
-        content_size: { $.root._total_rows * $.root.item_height }
-        on_value_changed: {
-            $.root.scroll_y = $.root_vsb.value;
-        }
+        height: $.root.computed_height - 12.0
+        visible: $.root_vsb.content_size > $.root_vsb.page_size
+        value:        $.root.scroll_y
+        page_size:    $.root.computed_height - 12.0
+        content_size: $.root._total_rows * $.root.item_height
+        on_value_changed: $.root.scroll_y = $.root_vsb.value
     }
 
     // ── Horizontal scrollbar ──────────────────────────────────────────────────
     Scrollbar {
         id: root_hsb
         x: 0
-        y: { $.root.computed_height - 12.0 }
-        width:  { $.root.computed_width - 12.0 }
+        y: $.root.computed_height - 12.0
+        width:  $.root.computed_width - 12.0
         height: 12
         horizontal: true
-        visible: { $.root_hsb.content_size > $.root_hsb.page_size }
-        value:        { $.root.scroll_x }
-        page_size:    { $.root.computed_width - 12.0 }
-        content_size: { $.root._total_cols * $.root.item_width }
-        on_value_changed: {
-            $.root.scroll_x = $.root_hsb.value;
-        }
+        visible: $.root_hsb.content_size > $.root_hsb.page_size
+        value:        $.root.scroll_x
+        page_size:    $.root.computed_width - 12.0
+        content_size: $.root._total_cols * $.root.item_width
+        on_value_changed: $.root.scroll_x = $.root_hsb.value
     }
 
     // ── Initialisation ────────────────────────────────────────────────────────

@@ -47,14 +47,14 @@ Node {
     // ── Vertical scrollbar ────────────────────────────────────────────────────
     Scrollbar {
         id: root_vsb
-        x: { $.root.computed_width - 12.0 }
+        x: $.root.computed_width - 12.0
         y: 0
         width: 12
-        height: { $.root.computed_height }
-        visible: { $.root_vsb.content_size > $.root_vsb.page_size }
-        value: { $.root.content_y }
-        page_size: { $.root.computed_height }
-        content_size: { $.root._total_rows * $.root.item_height }
+        height: $.root.computed_height
+        visible: $.root_vsb.content_size > $.root_vsb.page_size
+        value: $.root.content_y
+        page_size: $.root.computed_height
+        content_size: $.root._total_rows * $.root.item_height
         on_value_changed: {
             $.root.content_y = $.root_vsb.value;
             engine.virtual_list_scroll(&$.root.node_id, $.root.content_y);

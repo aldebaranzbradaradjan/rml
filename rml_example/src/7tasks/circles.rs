@@ -67,7 +67,7 @@ async fn main() {
                     height: 32
                     text: "Undo"
                     base_color: rgba(100, 100, 120, 255)
-                    on_click: { $.root.action_undo = true; }
+                    on_click: $.root.action_undo = true
                 }
 
                 Button {
@@ -76,7 +76,7 @@ async fn main() {
                     height: 32
                     text: "Redo"
                     base_color: rgba(100, 100, 120, 255)
-                    on_click: { $.root.action_redo = true; }
+                    on_click: $.root.action_redo = true
                 }
 
                 Text {
@@ -109,7 +109,7 @@ async fn main() {
 
             Rectangle {
                 id: adj_dialog
-                visible: { $.root.adj_active }
+                visible: $.root.adj_active
                 number x: 150
                 number y: 170
                 number width: 280
@@ -139,7 +139,7 @@ async fn main() {
                     anchors: horizontal_center | top
                     top_margin: 36
                     font_size: 13
-                    text: { format!("Diameter: {:.0} px", $.root.adj_radius * 2.0) }
+                    text: format!("Diameter: {:.0} px", $.root.adj_radius * 2.0)
                     color: rgba(60, 60, 60, 255)
                 }
 
@@ -157,7 +157,7 @@ async fn main() {
                         number x: 0
                         number y: 0
                         number height: 10
-                        number width: { ($.root.adj_radius / 100.0_f32) * 240.0_f32 }
+                        number width: ($.root.adj_radius / 100.0_f32) * 240.0_f32
                         color: rgba(70, 130, 180, 255)
                         radius: 5
                     }
@@ -183,7 +183,7 @@ async fn main() {
                     height: 32
                     text: "OK"
                     base_color: rgba(70, 130, 180, 255)
-                    on_click: { $.root.adj_active = false; }
+                    on_click: $.root.adj_active = false
                 }
             }
         }

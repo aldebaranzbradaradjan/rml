@@ -1,7 +1,7 @@
 
 Rectangle {
     id: scrollbar_root
-    color: { $.palette_color("surface_hover", Color::from_rgba(240, 241, 246, 255)) }
+    color: $.palette_color("surface_hover", Color::from_rgba(240, 241, 246, 255))
     radius: 0
 
     number value: 0
@@ -10,12 +10,11 @@ Rectangle {
     bool horizontal: false
     signal value_changed
 
-    number _max: { ($.scrollbar_root.content_size - $.scrollbar_root.page_size).max(0.0) }
-    number _ratio: {
-        if $.scrollbar_root.content_size > 0.0 {
+    number _max: ($.scrollbar_root.content_size - $.scrollbar_root.page_size).max(0.0)
+    number _ratio: if $.scrollbar_root.content_size > 0.0 {
             ($.scrollbar_root.page_size / $.scrollbar_root.content_size).min(1.0).max(0.04)
         } else { 1.0 }
-    }
+
     number _thumb_px: {
         let track = if $.scrollbar_root.horizontal { $.scrollbar_root.computed_width } else { $.scrollbar_root.computed_height };
         let thumb = $.scrollbar_root._ratio * track;
@@ -55,17 +54,14 @@ Rectangle {
     Rectangle {
         id: scrollbar_root_thumb
         radius: 3
-        color: { $.palette_color("border", Color::from_rgba(170, 174, 190, 255)) }
-        x: { if $.scrollbar_root.horizontal { $.scrollbar_root._thumb_px } else { 2.0 } }
-        y: { if !$.scrollbar_root.horizontal { $.scrollbar_root._thumb_px } else { 2.0 } }
-        width: {
-            if $.scrollbar_root.horizontal { $.scrollbar_root._ratio * $.scrollbar_root.computed_width }
+        color: $.palette_color("border", Color::from_rgba(170, 174, 190, 255))
+        x: if $.scrollbar_root.horizontal { $.scrollbar_root._thumb_px } else { 2.0 }
+        y: if !$.scrollbar_root.horizontal { $.scrollbar_root._thumb_px } else { 2.0 }
+        width: if $.scrollbar_root.horizontal { $.scrollbar_root._ratio * $.scrollbar_root.computed_width }
             else { $.scrollbar_root.computed_width - 4.0 }
-        }
-        height: {
-            if !$.scrollbar_root.horizontal { $.scrollbar_root._ratio * $.scrollbar_root.computed_height }
+
+        height: if !$.scrollbar_root.horizontal { $.scrollbar_root._ratio * $.scrollbar_root.computed_height }
             else { $.scrollbar_root.computed_height - 4.0 }
-        }
 
         MouseArea {
             id: scrollbar_root_thumb_ma

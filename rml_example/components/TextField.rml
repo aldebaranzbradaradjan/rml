@@ -3,17 +3,14 @@ Rectangle {
     id: text_field_root
     width: 200
     height: 36
-    color: {
-        if $.text_field_root.enabled { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
+    color: if $.text_field_root.enabled { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
         else { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
-    }
-    radius: { $.palette_number("radius_sm", 4.0) }
-    border_width: { if $.text_field_root_input.focused { 2.0 } else { 1.0 } }
-    border_color: {
-        if !$.text_field_root.enabled { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+
+    radius: $.palette_number("radius_sm", 4.0)
+    border_width: if $.text_field_root_input.focused { 2.0 } else { 1.0 }
+    border_color: if !$.text_field_root.enabled { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
         else if $.text_field_root_input.focused { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
         else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
-    }
 
     // The input shows `text` (binding) and writes what is typed back into it
     // (on_text_changed): `$.field.text = ...` can't remove that path.
@@ -23,14 +20,13 @@ Rectangle {
     number padding: 8
     // Pixel offset of the visible window into the text (updated synchronously when cursor moves)
     number scroll_offset: 0
-    color text_color: {
-        if $.text_field_root.enabled { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
+    color text_color: if $.text_field_root.enabled { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
         else { $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255)) }
-    }
-    color placeholder_color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+
+    color placeholder_color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
     signal submit
     signal cancel
-    bool focused: { $.text_field_root_input.focused }
+    bool focused: $.text_field_root_input.focused
     bool cursor_blink: false
 
     fn cursor_pos_from_x(font_name: &str, font_size: f32, text: &str, offset_x: f32) -> usize {
@@ -121,11 +117,11 @@ Rectangle {
     // Pure functional input sink — no visuals of its own
     TextInput {
         id: text_field_root_input
-        text: { $.text_field_root.text }
-        placeholder: { $.text_field_root.placeholder }
-        font_size: { $.text_field_root.font_size }
+        text: $.text_field_root.text
+        placeholder: $.text_field_root.placeholder
+        font_size: $.text_field_root.font_size
         font: ""
-        on_text_changed: { $.text_field_root.text = $.text_field_root_input.text.clone(); }
+        on_text_changed: $.text_field_root.text = $.text_field_root_input.text.clone()
         on_submit: {
             $.text_field_root.text = $.text_field_root_input.text.clone();
             emit(engine, $.text_field_root.id, "submit");
@@ -283,7 +279,7 @@ Rectangle {
             let pos = $.text_field_root_input.cursor_pos as usize;
             $.text_field_root_input.text.chars().take(pos).collect::<String>()
         }
-        font_size: { $.text_field_root.font_size }
+        font_size: $.text_field_root.font_size
         on_implicit_width_changed: {
             let cw = $.text_field_root_cursor_measure.implicit_width;
             let visible_w = $.text_field_root.width - 2.0 * $.text_field_root.padding;
@@ -300,7 +296,7 @@ Rectangle {
             let pos = $.text_field_root_input.selection_anchor as usize;
             $.text_field_root_input.text.chars().take(pos).collect::<String>()
         }
-        font_size: { $.text_field_root.font_size }
+        font_size: $.text_field_root.font_size
     }
 
     // Clipping area: text display, selection highlight, blinking cursor.
@@ -315,23 +311,21 @@ Rectangle {
         Text {
             id: text_field_root_display
             anchors: vertical_center
-            x: { $.text_field_root.padding - $.text_field_root.scroll_offset }
-            bool show_placeholder: { $.text_field_root_input.text.is_empty() && !$.text_field_root_input.focused }
-            text: {
-                if ($.text_field_root_display.show_placeholder) {
+            x: $.text_field_root.padding - $.text_field_root.scroll_offset
+            bool show_placeholder: $.text_field_root_input.text.is_empty() && !$.text_field_root_input.focused
+            text: if ($.text_field_root_display.show_placeholder) {
                     $.text_field_root.placeholder
                 } else {
                     $.text_field_root_input.text
                 }
-            }
-            color: {
-                if ($.text_field_root_display.show_placeholder) {
+
+            color: if ($.text_field_root_display.show_placeholder) {
                     $.text_field_root.placeholder_color
                 } else {
                     $.text_field_root.text_color
                 }
-            }
-            font_size: { $.text_field_root.font_size }
+
+            font_size: $.text_field_root.font_size
         }
 
         // Selection highlight
@@ -339,7 +333,7 @@ Rectangle {
             id: text_field_root_selection
             anchors: vertical_center
             color: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); Color::new(c.r, c.g, c.b, 0.3_f32) }
-            visible: { $.text_field_root_input.has_selection && $.text_field_root_input.focused }
+            visible: $.text_field_root_input.has_selection && $.text_field_root_input.focused
             x: {
                 let cw = $.text_field_root_cursor_measure.implicit_width;
                 let aw = $.text_field_root_anchor_measure.implicit_width;
@@ -351,7 +345,7 @@ Rectangle {
                 let aw = $.text_field_root_anchor_measure.implicit_width;
                 (cw - aw).abs()
             }
-            height: { $.text_field_root.height * 0.6 }
+            height: $.text_field_root.height * 0.6
         }
 
         // Blinking cursor
@@ -359,27 +353,25 @@ Rectangle {
             id: text_field_root_cursor
             anchors: vertical_center
             width: 2
-            height: { $.text_field_root.height * 0.5 }
+            height: $.text_field_root.height * 0.5
             x: {
                 let cw = $.text_field_root_cursor_measure.implicit_width;
                 let scroll = $.text_field_root.scroll_offset;
                 $.text_field_root.padding + cw - scroll
             }
-            color: { $.text_field_root.text_color }
-            visible: { $.text_field_root_input.focused && $.text_field_root.cursor_blink }
+            color: $.text_field_root.text_color
+            visible: $.text_field_root_input.focused && $.text_field_root.cursor_blink
         }
     }
 
     Timer {
         id: text_field_root_blink
         interval: 0.5
-        on_tick: {
-            if $.text_field_root_input.focused {
+        on_tick: if $.text_field_root_input.focused {
                 $.text_field_root.cursor_blink = !$.text_field_root.cursor_blink;
             } else {
                 $.text_field_root.cursor_blink = false;
             }
-        }
     }
 
     MouseArea {
@@ -414,12 +406,9 @@ Rectangle {
             }
         }
 
-        on_mouse_up: {
-            $.text_field_root_focus_area.is_dragging = false;
-        }
+        on_mouse_up: $.text_field_root_focus_area.is_dragging = false
 
-        on_mouse_move: {
-            if $.text_field_root_focus_area.is_dragging {
+        on_mouse_move: if $.text_field_root_focus_area.is_dragging {
                 // Clear drag state if button was released outside this area
                 use macroquad::prelude::{is_mouse_button_down, MouseButton};
                 if !is_mouse_button_down(MouseButton::Left) {
@@ -434,7 +423,6 @@ Rectangle {
                 $.text_field_root_input.cursor_pos = pos;
                 $.text_field_root_input.has_selection = pos != $.text_field_root_input.selection_anchor;
             }
-        }
 
         on_click: {
             // on_click fires AFTER engine auto-unfocus — re-focus here.
@@ -470,7 +458,7 @@ Rectangle {
     MouseArea {
         id: text_field_root_ctx_dismiss
         z_index: 1
-        enabled: { $.text_field_root_ctx_menu.visible }
+        enabled: $.text_field_root_ctx_menu.visible
         x: -9000
         y: -9000
         width: 18000
@@ -478,15 +466,15 @@ Rectangle {
         consume_mouse_wheel: true
         // Any button outside the menu dismisses it.
         accepted_buttons: all
-        on_click: { $.text_field_root_ctx_menu.visible = false; }
+        on_click: $.text_field_root_ctx_menu.visible = false
     }
 
     // Context menu — rendered outside clip area so it extends below the field
     ContextMenu {
         id: text_field_root_ctx_menu
         z_index: 1
-        on_cut_changed: { $.text_field_root.cut() }
-        on_copy_changed: { $.text_field_root.copy() }
-        on_paste_changed: { $.text_field_root.paste() }
+        on_cut_changed: $.text_field_root.cut()
+        on_copy_changed: $.text_field_root.copy()
+        on_paste_changed: $.text_field_root.paste()
     }
 }

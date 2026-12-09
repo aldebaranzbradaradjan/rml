@@ -1,48 +1,43 @@
 Rectangle {
     id: root_checkbox
-    width: { $.root_checkbox.size }
-    height: { $.root_checkbox.size }
-    color: { Color::from_rgba(0, 0, 0, 0) }
+    width: $.root_checkbox.size
+    height: $.root_checkbox.size
+    color: Color::from_rgba(0, 0, 0, 0)
 
     number size: 20
     bool checked: false
     bool hovered: false
     string font: ""
-    color check_color: { $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)) }
+    color check_color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
 
     signal change
 
     Rectangle {
         id: root_checkbox_box
         anchors: fill
-        radius: { $.palette_number("radius_sm", 4.0) }
-        color: {
-            if $.root_checkbox.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
+        radius: $.palette_number("radius_sm", 4.0)
+        color: if $.root_checkbox.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
             else { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
-        }
+
         border_width: 1.5
-        border_color: {
-            if $.root_checkbox.checked || $.root_checkbox.hovered { $.root_checkbox.check_color }
+        border_color: if $.root_checkbox.checked || $.root_checkbox.hovered { $.root_checkbox.check_color }
             else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
-        }
 
         Rectangle {
             anchors: center
-            width: { $.root_checkbox.size * 0.4 }
-            height: { $.root_checkbox.size * 0.4 }
-            radius: { $.root_checkbox.size * 0.2 }
-            color: {
-                if $.root_checkbox.checked { $.root_checkbox.check_color }
+            width: $.root_checkbox.size * 0.4
+            height: $.root_checkbox.size * 0.4
+            radius: $.root_checkbox.size * 0.2
+            color: if $.root_checkbox.checked { $.root_checkbox.check_color }
                 else { $.root_checkbox_box.color }
-            }
         }
     }
 
     MouseArea {
         id: root_checkbox_ma
         anchors: fill
-        on_click: { emit(engine, $.root_checkbox.id, "change"); }
-        on_mouse_enter: { $.root_checkbox.hovered = true; }
-        on_mouse_leave: { $.root_checkbox.hovered = false; }
+        on_click: emit(engine, $.root_checkbox.id, "change")
+        on_mouse_enter: $.root_checkbox.hovered = true
+        on_mouse_leave: $.root_checkbox.hovered = false
     }
 }

@@ -31,7 +31,7 @@ async fn main() {
             anchors: fill
             
             // Color properties expect a Color return type
-            color color: { DARKGRAY } // color properties expect a Color return type
+            color color: DARKGRAY // color properties expect a Color return type
 
             // A simple counter stored in the root node it's a typed property
             number counter: 0
@@ -59,10 +59,8 @@ async fn main() {
                 id: background_panel
                 anchors: fill
                 margins: 20
-                color color: {
-                    // color shifts slightly as counter increases
-                    Color::new(0.52, 0.0, ($.root.counter/20.0).min(1.0), 1.0)
-                }
+                // color shifts slightly as counter increases
+                color color: Color::new(0.52, 0.0, ($.root.counter/20.0).min(1.0), 1.0)
 
                 // Wow such a beautiful texture
                 Texture {
@@ -79,7 +77,7 @@ async fn main() {
                 id: label
                 anchors: center
                 // Text property is typed as string
-                string text: { format!("Counter: {}", $.root.counter) }
+                string text: format!("Counter: {}", $.root.counter)
                 // Font is not typed as string
                 font: "liberation"
 
@@ -88,8 +86,8 @@ async fn main() {
                 // in other case, the engine will just use the property as needed without type checking.
                 // Because internally, properties are stored as AbstractValue enum, and can be retyped at runtime.
                 
-                color color: { invert_color($.background_panel.color, 1.0) }
-                number font_size: { compute_font_size() } // <= will generate a callback and an initialiser
+                color color: invert_color($.background_panel.color, 1.0)
+                number font_size: compute_font_size() // <= will generate a callback and an initialiser
                 // if a property binding is detected in the callback, it is binded and re-evaluated when the property changes
             }
 
@@ -116,19 +114,17 @@ async fn main() {
                 number item_count: 3
                 anchors: fill
 
-                on_ready: {
-                    for i in 0 .. $.this.item_count as u32 {
+                on_ready: for i in 0 .. $.this.item_count as u32 {
                         repeater_example_create_item(engine, i);
                     }
-                }
 
                 UI::Button {
                     base_color: rgba(220, 60, 60, 255)
                     number index: 0
-                    text: { format!("Item {}", $.this.index) }
+                    text: format!("Item {}", $.this.index)
                     font: "liberation"
                     anchors: horizontal_center | top
-                    top_margin: { $.this.index as f32 * 60.0 + 50.0 }
+                    top_margin: $.this.index as f32 * 60.0 + 50.0
                     on_click: {
                         println!("Runtime generated button clicked!");
                         println!("Parent count: {}", $.parent.item_count);
@@ -144,7 +140,7 @@ async fn main() {
                 UI::Button {
                     number counter: 0
                     number top_margin: 0
-                    text: { format!("Counter: {}", $.this.counter) }
+                    text: format!("Counter: {}", $.this.counter)
                     on_click: { $.this.counter += 1.0; println!("Clicked ! {}", $.this.counter); }
                     font: "liberation"
                 }
@@ -152,8 +148,8 @@ async fn main() {
                 UI::Button {
                     number counter: 0
                     number top_margin: 0
-                    text: { format!("Counter: {}", $.this.counter) }
-                    on_click: { $.this.counter += 1.0; }
+                    text: format!("Counter: {}", $.this.counter)
+                    on_click: $.this.counter += 1.0
                     font: "liberation"
                 }
             }

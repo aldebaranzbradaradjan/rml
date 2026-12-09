@@ -163,7 +163,7 @@ async fn main() {
                                 number x: 10
                                 anchors: vertical_center
                                 font_size: 14
-                                text: { format!("{}, {}", $.crud_list.model.surname, $.crud_list.model.name) }
+                                text: format!("{}, {}", $.crud_list.model.surname, $.crud_list.model.name)
                                 color: rgba(30, 30, 30, 255)
                             }
 
@@ -203,7 +203,7 @@ async fn main() {
                     height: 36
                     text: "Create"
                     base_color: rgba(70, 130, 180, 255)
-                    on_click: { $.root.pending_action = 1.0; }
+                    on_click: $.root.pending_action = 1.0
                 }
 
                 Button {
@@ -211,12 +211,10 @@ async fn main() {
                     width: 100
                     height: 36
                     text: "Update"
-                    base_color: { if $.root.has_selection { Color::from_rgba(100, 160, 100, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
-                    on_click: {
-                        if $.root.has_selection {
+                    base_color: if $.root.has_selection { Color::from_rgba(100, 160, 100, 255) } else { Color::from_rgba(160, 160, 160, 255) }
+                    on_click: if $.root.has_selection {
                             $.root.pending_action = 2.0;
                         }
-                    }
                 }
 
                 Button {
@@ -224,12 +222,10 @@ async fn main() {
                     width: 100
                     height: 36
                     text: "Delete"
-                    base_color: { if $.root.has_selection { Color::from_rgba(200, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) } }
-                    on_click: {
-                        if $.root.has_selection {
+                    base_color: if $.root.has_selection { Color::from_rgba(200, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) }
+                    on_click: if $.root.has_selection {
                             $.root.pending_action = 3.0;
                         }
-                    }
                 }
             }
         }

@@ -1,6 +1,6 @@
 Rectangle {
     id: fps_root
-    color: { Color::from_rgba(0, 0, 0, 0) }
+    color: Color::from_rgba(0, 0, 0, 0)
     width: 90
     height: 24
 
@@ -8,9 +8,9 @@ Rectangle {
 
     Text {
         anchors: right | vertical_center
-        text: { $.fps_root.fps_text }
+        text: $.fps_root.fps_text
         font_size: 14
-        color: { Color::from_rgba(80, 80, 80, 255) }
+        color: Color::from_rgba(80, 80, 80, 255)
     }
 
     Timer {

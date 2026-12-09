@@ -25,25 +25,23 @@ async fn main() {
             id: root
             anchors: fill
             string text: "Please don't hit my button!"
-            color color: { DARKGRAY }
+            color color: DARKGRAY
 
             signal click
 
-            on_click: {
-                $.root.text = "outch!".to_string();
-            }
+            on_click: $.root.text = "outch!".to_string()
 
             Rectangle {
                 anchors: fill
                 margins: 10
-                color color: { GRAY }
+                color color: GRAY
             }
             
             Text {
                 anchors: center
-                string text: { $.root.text }
-                color color: { WHITE }
-                font_size: { test_returns_number() }
+                string text: $.root.text
+                color color: WHITE
+                font_size: test_returns_number()
 
                 Node {
                     id: test_node
@@ -60,9 +58,7 @@ async fn main() {
                 anchors: center | bottom
                 margins: 20
                 text: "Click me!"
-                on_click: {
-                    emit(engine, "root", "click");
-                }
+                on_click: emit(engine, "root", "click")
             }
         }
     );

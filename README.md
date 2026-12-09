@@ -50,7 +50,7 @@ async fn main() {
             anchors: fill
             
             // Color properties expect a Color return type
-            color color: { DARKGRAY } // color properties expect a Color return type
+            color color: DARKGRAY // color properties expect a Color return type
 
             // A simple counter stored in the root node it's a typed property
             number counter: 0
@@ -78,10 +78,8 @@ async fn main() {
                 id: background_panel
                 anchors: fill
                 margins: 20
-                color color: {
-                    // color shifts slightly as counter increases
-                    Color::new(0.52, 0.0, ($.root.counter/20.0).min(1.0), 1.0)
-                }
+                // color shifts slightly as counter increases
+                color color: Color::new(0.52, 0.0, ($.root.counter/20.0).min(1.0), 1.0)
 
                 // Wow such a beautiful texture
                 Texture {
@@ -98,7 +96,7 @@ async fn main() {
                 id: label
                 anchors: center
                 // Text property is typed as string
-                string text: { format!("Counter: {}", $.root.counter) }
+                string text: format!("Counter: {}", $.root.counter)
                 // Font is not typed as string
                 font: "liberation"
 
@@ -107,8 +105,8 @@ async fn main() {
                 // in other case, the engine will just use the property as needed without type checking.
                 // Because internally, properties are stored as AbstractValue enum, and can be retyped at runtime.
                 
-                color color: { invert_color($.background_panel.color, 1.0) }
-                number font_size: { compute_font_size() } // <= a binding: evaluated now, and again whenever
+                color color: invert_color($.background_panel.color, 1.0)
+                number font_size: compute_font_size() // <= a binding: evaluated now, and again whenever
                 // a property it read changes, including the ones read by the functions it calls
             }
 
@@ -119,10 +117,8 @@ async fn main() {
                 text: "Increment!"
                 font: "liberation"
 
-                on_click: {
-                    // Emit a signal handled by the root node
-                    emit(engine, "root", "clicked");
-                }
+                // Emit a signal handled by the root node
+                on_click: emit(engine, "root", "clicked")
             }
         }
     );

@@ -2,16 +2,13 @@ Rectangle {
     id: root_combo
     width: 160
     height: 32
-    radius: { $.palette_number("radius_sm", 4.0) }
-    color: {
-        if $.root_combo.open || $.root_combo.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
+    radius: $.palette_number("radius_sm", 4.0)
+    color: if $.root_combo.open || $.root_combo.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
         else { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
-    }
-    border_width: { if $.root_combo.open { 2.0 } else { 1.0 } }
-    border_color: {
-        if $.root_combo.open { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
+
+    border_width: if $.root_combo.open { 2.0 } else { 1.0 }
+    border_color: if $.root_combo.open { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
         else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
-    }
 
     string selected: ""
     number selected_index: -1
@@ -24,7 +21,7 @@ Rectangle {
 
     MouseArea {
         anchors: fill
-        enabled: { $.root_combo.visible }
+        enabled: $.root_combo.visible
         consume_mouse_enter: true
         consume_mouse_down: true
         consume_mouse_up: true
@@ -39,11 +36,9 @@ Rectangle {
         anchors: vertical_center | left
         left_margin: 10
         font_size: 14
-        text: { if $.root_combo.selected.is_empty() { $.root_combo.placeholder } else { $.root_combo.selected } }
-        color: {
-            if $.root_combo.selected.is_empty() { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+        text: if $.root_combo.selected.is_empty() { $.root_combo.placeholder } else { $.root_combo.selected }
+        color: if $.root_combo.selected.is_empty() { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
             else { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
-        }
     }
 
     Text {
@@ -51,49 +46,49 @@ Rectangle {
         anchors: vertical_center | right
         right_margin: 10
         font_size: 10
-        text: { if $.root_combo.open { "▲".to_string() } else { "▼".to_string() } }
-        color: { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+        text: if $.root_combo.open { "▲".to_string() } else { "▼".to_string() }
+        color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
     }
 
     MouseArea {
         id: root_combo_header_ma
         anchors: fill
-        on_click: { $.root_combo.open = !$.root_combo.open; }
-        on_mouse_enter: { $.root_combo.hovered = true; }
-        on_mouse_leave: { $.root_combo.hovered = false; }
+        on_click: $.root_combo.open = !$.root_combo.open
+        on_mouse_enter: $.root_combo.hovered = true
+        on_mouse_leave: $.root_combo.hovered = false
     }
 
     Rectangle {
         id: root_combo_drop
         z_index: 1
-        visible: { $.root_combo.open }
+        visible: $.root_combo.open
         anchors: left | right
-        y: { $.root_combo.height + 2.0 }
-        height: { $.root_combo_rep.computed_height }
-        color: { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
+        y: $.root_combo.height + 2.0
+        height: $.root_combo_rep.computed_height
+        color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
         border_width: 1
-        border_color: { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
-        radius: { $.palette_number("radius_sm", 4.0) }
+        border_color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
+        radius: $.palette_number("radius_sm", 4.0)
 
         Repeater {
             id: root_combo_rep
             anchors: left | right
-            model_name: { $.root_combo.model_name }
+            model_name: $.root_combo.model_name
             model.label: string
 
             Rectangle {
                 id: root_combo_item
                 height: 30
-                y: { $.this.index * 30.0 }
+                y: $.this.index * 30.0
                 anchors: left | right
-                color: { Color::from_rgba(0, 0, 0, 0) }
+                color: Color::from_rgba(0, 0, 0, 0)
 
                 Text {
                     anchors: vertical_center | left
                     left_margin: 10
                     font_size: 14
-                    color: { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
-                    text: { $.root_combo_rep.model.label }
+                    color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
+                    text: $.root_combo_rep.model.label
                 }
 
                 MouseArea {
@@ -102,7 +97,7 @@ Rectangle {
                         let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255));
                         $.root_combo_item.color = Color::new(c.r, c.g, c.b, 0.1_f32);
                     }
-                    on_mouse_leave: { $.root_combo_item.color = Color::from_rgba(0, 0, 0, 0); }
+                    on_mouse_leave: $.root_combo_item.color = Color::from_rgba(0, 0, 0, 0)
                     on_click: {
                         $.root_combo.selected = $.root_combo_rep.model.label;
                         $.root_combo.selected_index = $.this.index;

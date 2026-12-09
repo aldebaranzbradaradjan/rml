@@ -2,7 +2,7 @@ Rectangle {
     id: root_slider
     width: 200
     height: 24
-    color: { Color::from_rgba(0, 0, 0, 0) }
+    color: Color::from_rgba(0, 0, 0, 0)
 
     number value: 0
     number min: 0
@@ -12,7 +12,7 @@ Rectangle {
 
     MouseArea {
         anchors: fill
-        enabled: { $.root_slider.visible }
+        enabled: $.root_slider.visible
         consume_mouse_enter: true
         consume_mouse_down: true
         consume_mouse_up: true
@@ -27,7 +27,7 @@ Rectangle {
         anchors: vertical_center | left | right
         height: 6
         radius: 3
-        color: { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+        color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
 
         Rectangle {
             id: root_slider_fill
@@ -39,7 +39,7 @@ Rectangle {
                 (($.root_slider.value - $.root_slider.min) / range).clamp(0.0_f32, 1.0_f32)
                     * $.root_slider.width
             }
-            color: { $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)) }
+            color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
         }
     }
 
@@ -54,15 +54,14 @@ Rectangle {
             let ratio = (($.root_slider.value - $.root_slider.min) / range).clamp(0.0_f32, 1.0_f32);
             ratio * ($.root_slider.width - 18.0_f32)
         }
-        color: { $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)) }
+        color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
     }
 
     MouseArea {
         id: root_slider_ma
         anchors: fill
-        on_mouse_down: { $.root_slider.dragging = true; }
-        on_mouse_move: {
-            if $.root_slider.dragging {
+        on_mouse_down: $.root_slider.dragging = true
+        on_mouse_move: if $.root_slider.dragging {
                 if macroquad::input::is_mouse_button_down(macroquad::input::MouseButton::Left) {
                     let (mx, _) = macroquad::input::mouse_position();
                     let tx = $.root_slider.computed_x;
@@ -74,7 +73,7 @@ Rectangle {
                     $.root_slider.dragging = false;
                 }
             }
-        }
-        on_mouse_up: { $.root_slider.dragging = false; }
+
+        on_mouse_up: $.root_slider.dragging = false
     }
 }

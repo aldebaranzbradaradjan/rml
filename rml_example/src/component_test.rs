@@ -45,7 +45,7 @@ async fn main() {
         Node {
             id: root
             anchors: fill
-            color color: { DARKGRAY }
+            color color: DARKGRAY
             string info: "Component Test"
 
             // Use the imported Button component
@@ -79,7 +79,7 @@ async fn main() {
                 base_color: rgba(220, 60, 60, 255)
                 anchors: bottom | left
                 margins: 20
-                text: { "Click Me" }
+                text: "Click Me"
                 font: "liberation"
                 number count: 0
                 on_click: {
@@ -102,9 +102,7 @@ async fn main() {
                 width: 180
                 placeholder: "Language…"
                 model_name: "languages"
-                on_change: {
-                    println!("Selected: {} (index {})", $.lang_combo.selected, $.lang_combo.selected_index);
-                }
+                on_change: println!("Selected: {} (index {})", $.lang_combo.selected, $.lang_combo.selected_index)
             }
 
             // Use the imported Card component

@@ -22,7 +22,7 @@ async fn main() {
         Node {
             id: root
             anchors: fill
-            color color: { DARKGRAY }
+            color color: DARKGRAY
 
             // Combined scroll area - Both directions
             Rectangle {
@@ -31,12 +31,12 @@ async fn main() {
                 margins: 20.0
                 number width: 300.0
                 number height: 150.0
-                color color: { Color::new(0.6, 0.8, 0.3, 1.0) }
+                color color: Color::new(0.6, 0.8, 0.3, 1.0)
 
                 Text {
                     x: 20.0
                     y: 30.0
-                    color color: { Color::new(0.0, 0.0, 0.0, 1.0) }
+                    color color: Color::new(0.0, 0.0, 0.0, 1.0)
                     text: "Combined Scroll Area"
                     font_size: 20
                 }
@@ -45,7 +45,7 @@ async fn main() {
                     id: c_scroll_info
                     x: 20.0
                     y: 60.0
-                    color color: { Color::new(0.0, 0.0, 0.0, 1.0) }
+                    color color: Color::new(0.0, 0.0, 0.0, 1.0)
                     string text: "Both directions affect size"
                     font_size: 15
                 }
@@ -71,13 +71,9 @@ async fn main() {
                         $.c_scroll_info.text = format!("delta x: {:.1}, delta y: {:.1}", delta_x, delta_y);
                     }
                     
-                    on_mouse_enter: {
-                        $.scroll_area.color = Color::new(0.7, 0.9, 0.4, 1.0);
-                    }
+                    on_mouse_enter: $.scroll_area.color = Color::new(0.7, 0.9, 0.4, 1.0)
                     
-                    on_mouse_leave: {
-                        $.scroll_area.color = Color::new(0.6, 0.8, 0.3, 1.0);
-                    }
+                    on_mouse_leave: $.scroll_area.color = Color::new(0.6, 0.8, 0.3, 1.0)
                 }
             }
 
@@ -88,11 +84,11 @@ async fn main() {
                 margins: 20.0
                 width: 120.0
                 height: 40.0
-                color color: { Color::new(0.8, 0.3, 0.3, 1.0) }
+                color color: Color::new(0.8, 0.3, 0.3, 1.0)
 
                 Text {
                     anchors: center
-                    color color: { Color::new(1.0, 1.0, 1.0, 1.0) }
+                    color color: Color::new(1.0, 1.0, 1.0, 1.0)
                     text: "Reset Size"
                     font_size: 18
                 }
@@ -113,13 +109,9 @@ async fn main() {
                         $.reset_button.color = Color::new(0.8, 0.3, 0.3, 1.0);
                     }
                     
-                    on_mouse_enter: {
-                        $.reset_button.color = Color::new(0.9, 0.4, 0.4, 1.0);
-                    }
+                    on_mouse_enter: $.reset_button.color = Color::new(0.9, 0.4, 0.4, 1.0)
                     
-                    on_mouse_leave: {
-                        $.reset_button.color = Color::new(0.8, 0.3, 0.3, 1.0);
-                    }
+                    on_mouse_leave: $.reset_button.color = Color::new(0.8, 0.3, 0.3, 1.0)
                 }
             }
 
@@ -130,13 +122,13 @@ async fn main() {
                 number y: 100.0
                 width: 80.0
                 height: 80.0
-                color color: { Color::new(0.3, 0.8, 0.6, 1.0) }
+                color color: Color::new(0.3, 0.8, 0.6, 1.0)
                 bool is_dragging: false
 
                 Text {
                     id: drag_text
                     anchors: center
-                    color color: { Color::new(0.0, 0.0, 0.0, 1.0) }
+                    color color: Color::new(0.0, 0.0, 0.0, 1.0)
                     text: "Drag"
                     font_size: 15
                 }
@@ -156,8 +148,7 @@ async fn main() {
                         $.draggable.is_dragging = false;
                     }
 
-                    on_mouse_move: {
-                        if $.draggable.is_dragging {
+                    on_mouse_move: if $.draggable.is_dragging {
                             let (mouse_x, mouse_y) = engine.get_mouse_position();
 
                             // Convert to container-relative coordinates
@@ -168,15 +159,10 @@ async fn main() {
                             $.draggable.x = new_x;
                             $.draggable.y = new_y;
                         }
-                    }
 
-                    on_mouse_enter: {
-                        $.draggable.color = Color::new(0.4, 0.9, 0.7, 1.0);
-                    }
+                    on_mouse_enter: $.draggable.color = Color::new(0.4, 0.9, 0.7, 1.0)
                     
-                    on_mouse_leave: {
-                        $.draggable.color = Color::new(0.3, 0.8, 0.6, 1.0);
-                    }
+                    on_mouse_leave: $.draggable.color = Color::new(0.3, 0.8, 0.6, 1.0)
                 }
             }
 
@@ -187,13 +173,13 @@ async fn main() {
                 margins: 20.0
                 number width: 300.0
                 number height: 150.0
-                color color: { Color::new(0.6, 0.8, 0.3, 1.0) }
+                color color: Color::new(0.6, 0.8, 0.3, 1.0)
 
                 Text {
                     id: test_key_text
                     x: 20.0
                     y: 30.0
-                    color color: { Color::new(1.0, 1.0, 1.0, 1.0) }
+                    color color: Color::new(1.0, 1.0, 1.0, 1.0)
                     string text: "Container for Key Events"
                     font_size: 20
                 }
@@ -207,21 +193,13 @@ async fn main() {
                 MouseArea {
                     anchors: fill
                     
-                    on_mouse_enter: {
-                        $.test_key.color = Color::new(0.3, 0.4, 0.9, 1.0);
-                    }
+                    on_mouse_enter: $.test_key.color = Color::new(0.3, 0.4, 0.9, 1.0)
                     
-                    on_mouse_leave: {
-                        $.test_key.color = Color::new(0.2, 0.3, 0.8, 1.0);
-                    }
+                    on_mouse_leave: $.test_key.color = Color::new(0.2, 0.3, 0.8, 1.0)
 
-                    on_mouse_down : {
-                        $.test_key.color = Color::new(0.1, 0.2, 0.7, 1.0);
-                    }
+                    on_mouse_down : $.test_key.color = Color::new(0.1, 0.2, 0.7, 1.0)
 
-                    on_mouse_up : {
-                        $.test_key.color = Color::new(0.2, 0.3, 0.8, 1.0);
-                    }
+                    on_mouse_up : $.test_key.color = Color::new(0.2, 0.3, 0.8, 1.0)
 
                     on_click: {
                         println!("Container clicked");
