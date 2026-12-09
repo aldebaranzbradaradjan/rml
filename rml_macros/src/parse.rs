@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseBuffer, ParseStream};
 use syn::{Expr, ExprPath, Ident, Lit, LitStr, Member, Token};
 
@@ -140,18 +141,32 @@ pub fn parse_property_key(input: ParseStream) -> syn::Result<PropertyKey> {
 /// `__rml_dollar.node.prop` is.
 const DOLLAR_STAND_IN: &str = "__rml_dollar";
 
-fn dollar_stand_in(ts: TokenStream) -> TokenStream {
-    ts.into_iter()
-        .map(|t| match t {
-            TokenTree::Punct(p) if p.as_char() == '$' => TokenTree::Ident(Ident::new(DOLLAR_STAND_IN, p.span())),
+/// `tokens` with each `$` replaced by [`DOLLAR_STAND_IN`], without the mark the assignments
+/// of a component have after their `$` (see [`crate::format::mark_keep_binding`]). Returns,
+/// for each token of the result, the index in `tokens` of the token it stands for.
+fn dollar_stand_in(tokens: &[TokenTree]) -> (TokenStream, Vec<usize>) {
+    let (mut out, mut from) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while i < tokens.len() {
+        from.push(i);
+        out.push(match &tokens[i] {
+            TokenTree::Punct(p) if p.as_char() == '$' => {
+                if crate::format::is_keep_marker(tokens.get(i + 1)) {
+                    i += 1;
+                }
+                TokenTree::Ident(Ident::new(DOLLAR_STAND_IN, p.span()))
+            }
             TokenTree::Group(g) => {
-                let mut group = proc_macro2::Group::new(g.delimiter(), dollar_stand_in(g.stream()));
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                let mut group = proc_macro2::Group::new(g.delimiter(), dollar_stand_in(&inner).0);
                 group.set_span(g.span());
                 TokenTree::Group(group)
             }
-            other => other,
-        })
-        .collect()
+            other => other.clone(),
+        });
+        i += 1;
+    }
+    (out.into_iter().collect(), from)
 }
 
 /// Parse an expression that may use the `$` syntax (`$.node.prop / 2.0`). Returns the
@@ -163,7 +178,7 @@ fn parse_value_expr(content: &ParseBuffer) -> syn::Result<(TokenStream, Expr)> {
         return Ok((quote! { #expr }, expr));
     }
     let rest: Vec<TokenTree> = content.fork().parse::<TokenStream>()?.into_iter().collect();
-    let stand_in = dollar_stand_in(rest.iter().cloned().collect());
+    let (stand_in, from) = dollar_stand_in(&rest);
     let (expr, left) = syn::parse::Parser::parse2(
         |input: ParseStream| {
             let expr: Expr = input.parse()?;
@@ -172,47 +187,36 @@ fn parse_value_expr(content: &ParseBuffer) -> syn::Result<(TokenStream, Expr)> {
         },
         stand_in,
     )?;
+    // The tokens of `rest` before the first one the expression leaves.
+    let used = from.get(from.len() - left).copied().unwrap_or(rest.len());
     let mut tokens = TokenStream::new();
-    for _ in 0..rest.len() - left {
+    for _ in 0..used {
         tokens.extend(std::iter::once(content.parse::<TokenTree>()?));
     }
     Ok((tokens, expr))
 }
 
-pub fn property_parse(content: &ParseBuffer) -> Result<Value, syn::Error> {
-    let value: Value;
-
-    // --- rgb(r, g, b) / rgba(r, g, b, a) color literals ---
-    if content.peek(Ident) {
-        let fork = content.fork();
-        let fn_name: Ident = fork.parse()?;
-        let fn_str = fn_name.to_string();
-        if (fn_str == "rgb" || fn_str == "rgba") && fork.peek(syn::token::Paren) {
-            content.parse::<Ident>()?; // consume rgb/rgba
-            let args_buf;
-            syn::parenthesized!(args_buf in content);
-            let r: Expr = args_buf.parse()?;
-            args_buf.parse::<Token![,]>()?;
-            let g: Expr = args_buf.parse()?;
-            args_buf.parse::<Token![,]>()?;
-            let b: Expr = args_buf.parse()?;
-            let a_ts = if fn_str == "rgba" {
-                args_buf.parse::<Token![,]>()?;
-                let a: Expr = args_buf.parse()?;
-                match &a {
-                    // Integer literal: 0–255, like r, g, b and Color::from_rgba (`rgba(0, 0, 0, 90)`).
-                    Expr::Lit(syn::ExprLit { lit: Lit::Int(_), .. }) => quote! { (#a) as f32 / 255.0 },
-                    // Decimal literal or expression: 0.0–1.0 (`rgba(0, 0, 255, 0.5)`).
-                    _ => quote! { (#a) as f32 },
-                }
-            } else {
-                quote! { 1.0f32 }
-            };
-            let ts = quote! { Color::new((#r) as f32 / 255.0, (#g) as f32 / 255.0, (#b) as f32 / 255.0, #a_ts) };
-            return Ok(Value::Block(ts));
+/// Whether the value of `key` is a word rather than an expression: the keywords of
+/// `anchors` (`fill`, `top | left`), `accepted_buttons` (`left | right`, `none`) and
+/// `rendering`, the names given by `id` and `model`, the types of `model.role: type`.
+fn takes_words(key: &PropertyKey) -> bool {
+    match key {
+        PropertyKey::Simple(name) => {
+            matches!(name.to_string().as_str(), "id" | "model" | "anchors" | "accepted_buttons" | "rendering")
         }
+        PropertyKey::Composed { base, .. } => base == "model",
+        PropertyKey::Signal(_) => true,
     }
+}
 
+/// The value of the property `key`:
+/// - a block `{ … }`, Rust code that may use the `$` syntax;
+/// - a hex color, `#1e1e1e`;
+/// - for a property that takes words (see [`takes_words`]), a word, or words joined by `|`;
+/// - otherwise an expression, as in a block, ending where the next property or node
+///   starts: a literal, a constant (`HDR_H`), a call (`rgba(60, 62, 72, 255)`), the
+///   `$` syntax (`-$.grid.scroll_x`, `$.this.index as f32 * CELL_W`).
+pub fn property_parse(content: &ParseBuffer, key: &PropertyKey) -> Result<Value, syn::Error> {
     // --- #RGB, #RGBA, #RRGGBB or #RRGGBBAA hex color ---
     // The digits after `#` are one token whose kind depends on the first character:
     //   #aabbcc → Ident("aabbcc");  #3c3c3f → int literal "3" + suffix "c3c3f";
@@ -235,43 +239,7 @@ pub fn property_parse(content: &ParseBuffer) -> Result<Value, syn::Error> {
         // Not a valid hex — fall through without consuming
     }
 
-    // An expression starting with `$` (`text: $.todos.model.text`, `x: $.a.w / 2.0`):
-    // kept as written, resolved during code generation.
-    if matches!(content.fork().parse::<TokenTree>(), Ok(TokenTree::Punct(ref p)) if p.as_char() == '$') {
-        let (tokens, _) = parse_value_expr(content)?;
-        return Ok(Value::Block(tokens));
-    }
-
-    if content.peek(Lit) {
-        value = Value::Lit(content.parse()?);
-    } else if content.peek(Ident) {
-        if content.peek(Ident) && content.peek2(Token![|]) {
-            // handle composed values with |
-            let mut composed_value = String::new();
-            loop {
-                let ident: Ident = content.parse()?;
-                composed_value.push_str(&ident.to_string());
-                if content.peek(Token![|]) {
-                    content.parse::<Token![|]>()?;
-                    composed_value.push_str("__");
-                    continue;
-                }
-                break;
-            }
-            value = Value::Ident(Ident::new(&composed_value, Span::call_site()));
-        } else {
-            // A full expression: an identifier (`fill`, `DARKGRAY`), a path, a call...
-            let (tokens, expr) = parse_value_expr(content)?;
-            match expr {
-                Expr::Path(ref path_expr) if path_expr.path.segments.len() == 1 && path_expr.qself.is_none() => {
-                    value = Value::Ident(path_expr.path.segments[0].ident.clone());
-                }
-                _ => {
-                    value = Value::Block(tokens);
-                }
-            }
-        }
-    } else if content.peek(syn::token::Brace) {
+    if content.peek(syn::token::Brace) {
         // Capture the raw token content of the brace group.
         // We do NOT attempt to parse it as a syn::Block because it may contain
         // `$.node.prop` expressions which are not valid Rust syntax.
@@ -279,17 +247,47 @@ pub fn property_parse(content: &ParseBuffer) -> Result<Value, syn::Error> {
         let inner;
         syn::braced!(inner in content);
         let raw_tokens: TokenStream = inner.parse()?;
-        value = Value::Block(raw_tokens);
-    } else {
-        // Last resort: try raw token tree — handles keywords used as values (e.g. `bool`, `u32`)
-        // syn::Ident == proc_macro2::Ident, so we can reuse the ident directly without Ident::new()
-        if let Ok(TokenTree::Ident(i)) = content.parse::<TokenTree>() {
-            value = Value::Ident(i);
-        } else {
-            return Err(content.error("Expected literal, identifier, block, rgb(...), rgba(...), or #RRGGBB"));
-        }
+        return Ok(Value::Block(raw_tokens));
     }
-    Ok(value)
+
+    let words = takes_words(key);
+    if words && content.peek(Ident) && content.peek2(Token![|]) {
+        // Words joined by `|`: `top | left` → `top__left`.
+        let mut composed_value = String::new();
+        loop {
+            let ident: Ident = content.parse()?;
+            composed_value.push_str(&ident.to_string());
+            if content.peek(Token![|]) {
+                content.parse::<Token![|]>()?;
+                composed_value.push_str("__");
+                continue;
+            }
+            break;
+        }
+        return Ok(Value::Ident(Ident::new(&composed_value, Span::call_site())));
+    }
+
+    match parse_value_expr(content) {
+        Ok((tokens, expr)) => Ok(match expr {
+            Expr::Lit(syn::ExprLit { lit, .. }) => Value::Lit(lit),
+            // `-5`: a literal too.
+            Expr::Unary(syn::ExprUnary { op: syn::UnOp::Neg(_), expr: ref operand, .. })
+                if matches!(**operand, Expr::Lit(syn::ExprLit { lit: Lit::Int(_) | Lit::Float(_), .. })) =>
+            {
+                Value::Lit(syn::parse2(tokens)?)
+            }
+            Expr::Path(ref path) if words && path.qself.is_none() && path.path.segments.len() == 1 => {
+                Value::Ident(path.path.segments[0].ident.clone())
+            }
+            _ => Value::Block(tokens),
+        }),
+        // A Rust keyword as a word (`rendering: super`).
+        Err(_) if words && content.peek(Ident::peek_any) => Ok(Value::Ident(content.call(Ident::parse_any)?)),
+        Err(e) => Err(syn::Error::new(
+            e.span(),
+            format!("expected the value of `{}`: an expression, a block {{ … }} or a color #RRGGBB ({})", key, e),
+        )),
+    }
 }
 
 /// `fn name(params) -> Ret { body }`, kept as tokens: the body may use the `$` syntax.
@@ -441,11 +439,9 @@ impl Parse for RmlNode {
                                 content.parse::<Ident>()?; // consume type keyword
                                 let key = parse_property_key(&content)?;
                                 content.parse::<Token![:]>()?;
-                                let value = property_parse(&content)?;
+                                let value = property_parse(&content, &key)?;
                                 content.parse::<Token![,]>().ok();
-                                // color type + bare ident (e.g. DARKGRAY) → wrap in block
                                 let value = match (&property_type, value) {
-                                    (PropertyType::Color, Value::Ident(ident)) => Value::Block(quote! { #ident }),
                                     (PropertyType::Color, Value::Lit(Lit::Str(s))) => color_string_value(&s)?,
                                     (_, v) => v,
                                 };
@@ -466,22 +462,17 @@ impl Parse for RmlNode {
                     // assume it's a property
                     let key = parse_property_key(&content)?;
                     content.parse::<Token![:]>()?;
-                    let value = property_parse(&content)?;
+                    let value = property_parse(&content, &key)?;
                     content.parse::<Token![,]>().ok();
-                    // infer Color type from property name ending with "color"
-                    // For color-named properties with a bare ident (e.g. `color: DARKGRAY`),
-                    // wrap the ident in a block so it goes through the initializer path
-                    // where `.into()` converts it to AbstractValue::Color at runtime.
-                    // Keep PropertyType::Unknown to avoid triggering component-override warnings.
+                    // A string on a property named `color` or `*_color` is a color, checked
+                    // here. Keep PropertyType::Unknown to avoid triggering component-override
+                    // warnings.
                     let key_str = key.to_string();
-                    let value = if key_str == "color" || key_str.ends_with("_color") {
-                        match value {
-                            Value::Ident(ident) => Value::Block(quote! { #ident }),
-                            Value::Lit(Lit::Str(s)) => color_string_value(&s)?,
-                            v => v,
+                    let value = match value {
+                        Value::Lit(Lit::Str(s)) if key_str == "color" || key_str.ends_with("_color") => {
+                            color_string_value(&s)?
                         }
-                    } else {
-                        value
+                        v => v,
                     };
                     properties.push((PropertyType::Unknown, key, value));
                     continue;

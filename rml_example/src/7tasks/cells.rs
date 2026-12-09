@@ -238,7 +238,10 @@ fn eval(formula: &str, num: &HashMap<(usize, usize), f64>) -> Result<f64, String
 }
 
 /// (displayed text, numeric value) per cell.
-type Evaluated = (HashMap<(usize, usize), String>, HashMap<(usize, usize), f64>);
+type Evaluated = (
+    HashMap<(usize, usize), String>,
+    HashMap<(usize, usize), f64>,
+);
 
 fn recompute(formulas: &HashMap<(usize, usize), String>) -> Evaluated {
     let mut disp: HashMap<(usize, usize), String> = HashMap::new();
@@ -469,10 +472,9 @@ async fn main() {
 
                 Node {
                     id: col_hdr_content
-                    x: { -$.cells_grid.scroll_x }
-                    y: 0
-                    width:  { COLS as f32 * CELL_W }
-                    height: { HDR_H }
+                    x: -$.cells_grid.scroll_x
+                    width: COLS as f32 * CELL_W
+                    height: HDR_H
 
                     Repeater {
                         id: col_hdr_rep
@@ -480,23 +482,22 @@ async fn main() {
 
                         Rectangle {
                             id: col_hdr
-                            x: { $.this.index as f32 * CELL_W }
-                            y: 0
-                            width:  { CELL_W }
-                            height: { HDR_H }
+                            x: $.this.index as f32 * CELL_W
+                            width: CELL_W
+                            height: HDR_H
                             border_width: 1
                             border_color: rgba(190, 192, 202, 255)
                             color: {
                                 if $.root.sel_col == $.this.index as f32 {
-                                    Color::from_rgba(170, 195, 240, 255)
+                                    rgba(170, 195, 240, 255)
                                 } else {
-                                    Color::from_rgba(218, 220, 230, 255)
+                                    rgba(218, 220, 230, 255)
                                 }
                             }
                             Text {
                                 anchors: center
                                 font_size: 13
-                                text: { col_char($.this.index as usize).to_string() }
+                                text: col_char($.this.index as usize).to_string()
                                 color: rgba(60, 62, 72, 255)
                             }
                         }

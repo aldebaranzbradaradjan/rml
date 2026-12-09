@@ -1397,3 +1397,105 @@ fn test_on_text_changed_with_impure_fn() {
         "[hi]"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Group 24 – Values without braces: expressions, as in a block
+// ---------------------------------------------------------------------------
+
+const SIDE: f32 = 24.0;
+const COUNT: usize = 3;
+const SHOWN: bool = false;
+
+fn label(i: usize) -> String {
+    format!("#{i}")
+}
+
+#[test]
+fn test_value_without_braces_is_an_expression() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number step: 10
+            Rectangle {
+                id: r
+                x: -$.root.step
+                y: 2.0 * $.root.step + 1.0
+                width: SIDE
+                height: COUNT as f32 * SIDE
+                visible: !SHOWN
+                border_width: -2
+                color: rgba(10, 20, 30, 0.5)
+                Text {
+                    id: t
+                    text: label(COUNT)
+                }
+            }
+        }
+    );
+    let num = |e: &RmlEngine, p: &str| e.get_number_property_of_node("r", p, f32::NAN);
+    assert_eq!(num(&engine, "x"), -10.0);
+    assert_eq!(num(&engine, "y"), 21.0);
+    assert_eq!(num(&engine, "width"), 24.0, "a constant, not the string \"SIDE\"");
+    assert_eq!(num(&engine, "height"), 72.0);
+    assert_eq!(num(&engine, "border_width"), -2.0);
+    assert!(engine.get_bool_property_of_node("r", "visible", false));
+    assert_eq!(engine.get_color_property_of_node("r", "color", WHITE), Color::new(10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0, 0.5));
+    assert_eq!(engine.get_string_property_of_node("t", "text", String::new()), "#3");
+
+    // `$` makes a binding, as in a block.
+    engine.set_property_of_node("root", "step", AbstractValue::Number(4.0));
+    engine.run_callbacks();
+    assert_eq!(num(&engine, "x"), -4.0);
+    assert_eq!(num(&engine, "y"), 9.0);
+}
+
+#[test]
+fn test_rgb_and_rgba_in_code() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            bool on: false
+            number alpha: 0.25
+            Rectangle {
+                id: r
+                color: {
+                    if $.root.on { rgb(255, 0, 0) } else { rgba(0, 0, 0, 90) }
+                }
+                border_color: rgba(0, 0, 255, $.root.alpha)
+            }
+        }
+    );
+    assert_eq!(engine.get_color_property_of_node("r", "color", WHITE), Color::new(0.0, 0.0, 0.0, 90.0 / 255.0));
+    assert_eq!(engine.get_color_property_of_node("r", "border_color", WHITE), Color::new(0.0, 0.0, 1.0, 0.25));
+    engine.set_property_of_node("root", "on", AbstractValue::Bool(true));
+    engine.set_property_of_node("root", "alpha", AbstractValue::Number(1.0));
+    engine.run_callbacks();
+    assert_eq!(engine.get_color_property_of_node("r", "color", WHITE), Color::new(1.0, 0.0, 0.0, 1.0));
+    assert_eq!(engine.get_color_property_of_node("r", "border_color", WHITE), Color::new(0.0, 0.0, 1.0, 1.0));
+}
+
+#[test]
+fn test_words_stay_words() {
+    // `anchors`, `accepted_buttons`, `rendering`, `id` and `model` take words, not
+    // expressions: `fill` is not a Rust value.
+    let engine = rml!(
+        Node {
+            id: root
+            Text {
+                id: t
+                anchors: top | left
+                rendering: super
+            }
+            MouseArea {
+                id: ma
+                anchors: fill
+                accepted_buttons: none
+            }
+        }
+    );
+    let s = |id: &str, p: &str| engine.get_string_property_of_node(id, p, String::new());
+    assert_eq!(s("t", "anchors"), "top__left");
+    assert_eq!(s("t", "rendering"), "super");
+    assert_eq!(s("ma", "anchors"), "fill");
+    assert_eq!(s("ma", "accepted_buttons"), "none");
+}

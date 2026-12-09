@@ -22,7 +22,7 @@ pub use macroquad::miniquad::KeyMods;
 pub use model::RmlTableModel;
 use model::{FixedCountModel, ModelView, StoredModel, VirtualView};
 pub use properties::{AbstractValue, Property};
-pub use color::{color_to_hex, parse_color};
+pub use color::{color_to_hex, parse_color, rgb, rgba, ColorChannel};
 
 use macroquad::color::Color;
 use slotmap::{SecondaryMap, SlotMap};
@@ -2482,6 +2482,8 @@ pub mod prelude {
         decompose_color_string,
         emit,
         parse_color,
+        rgb,
+        rgba,
         get_key_event,
         // model methods are on RmlEngine: attach_model_fns, model_push, model_remove, model_get, model_iter
         get_mouse_event_pos,

@@ -225,6 +225,8 @@ The parts listed below barely works for some.
 
 * Keyboard: a key event carries the modifiers held when its key went down (`engine.key_modifiers()`), even if released within the same frame. A key handler runs once per frame for each key down: it handles the key of its event (`get_key_event!(engine)`). `engine.is_key_pressed(key)` and `engine.is_key_active(key, engine.now())` (press, then repetition) read the keys of the frame's events, so key handlers run in tests without a window ✅
 
+* A property value without braces is a Rust expression too, as in a block: `height: HDR_H` (a constant), `width: COLS as f32 * CELL_W`, `x: -$.grid.scroll_x`, `text: col_char($.this.index as usize).to_string()`; with `$`, a binding. So is a handler of one statement: `on_mouse_enter: $.cell._h = true`. Braces are needed for several statements only. Only `anchors`, `accepted_buttons` and `rendering` take words (`anchors: top | left`), and `id` and `model` names. `rgb(r, g, b)` and `rgba(r, g, b, a)` are functions of `rml_core::prelude`, usable in code: r, g, b in 0–255, `a` in 0–255 as an integer (`90`), in 0–1 as a decimal (`0.5`) ✅
+
 * As in QML, an assignment in RML code (`$.box.width = 50;`, `+=`...) replaces the binding of the property. The engine's setters (`engine.set_property_of_node`) keep it, and so do the assignments written in a component file: a component updates its own state (a Slider's value, a TextField's text) without removing a binding its user put there ✅
 
 ## Planned Features / TODO (not order by interest)

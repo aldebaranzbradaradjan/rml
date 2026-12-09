@@ -648,6 +648,28 @@ mod tests {
     }
 
     #[test]
+    fn a_value_without_braces_may_assign_in_a_component() {
+        // A component's assignments have a mark after their `$` (they keep the binding they
+        // write): a value without braces still ends where the next property starts.
+        let component = "Rectangle { id: c  number size: 1
+            MouseArea { id: c_area
+                on_click: $.c.size = 2
+                on_mouse_down: if $.c.size > 1.0 { $.c.size -= 1.0 }
+                number after: 3
+            }
+        }";
+        let tree = expand_with_component(component, "Node { id: root  Comp { id: a } }").unwrap();
+        let area = &tree.children[0].children[0];
+        let value = |name: &str| {
+            let (_, _, v) = area.properties.iter().find(|(_, k, _)| k.to_string() == name).unwrap();
+            v.to_string()
+        };
+        assert_eq!(value("on_click").replace(' ', ""), format!("${}.a.size=2", crate::format::KEEP_BINDING));
+        assert_eq!(value("on_mouse_down").matches(crate::format::KEEP_BINDING).count(), 1);
+        assert_eq!(value("after"), "3");
+    }
+
+    #[test]
     fn an_instance_cannot_retype_a_property_of_its_component() {
         let component = "Rectangle { id: c  number size: 1 }";
         assert!(expand_with_component(component, "Node { id: root  Comp { id: a  number size: 2 } }").is_ok());

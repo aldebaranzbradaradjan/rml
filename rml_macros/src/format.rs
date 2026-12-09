@@ -26,7 +26,7 @@ pub fn transform_dollar_tokens(
 }
 
 /// Placed after the `$` of an assignment by [`mark_keep_binding`].
-const KEEP_BINDING: &str = "__rml_keep_binding";
+pub(crate) const KEEP_BINDING: &str = "__rml_keep_binding";
 
 /// Mark the assignments of a component file (`$.node.prop = v`, `+=`, `-=`, `*=`, `/=`,
 /// `$.node.childrens[i].prop = v`, `$.repeater.model.role = v`): they keep the binding of
@@ -80,7 +80,7 @@ fn starts_assignment(t: &[TokenTree], mut i: usize) -> bool {
     }
 }
 
-fn is_keep_marker(token: Option<&TokenTree>) -> bool {
+pub(crate) fn is_keep_marker(token: Option<&TokenTree>) -> bool {
     matches!(token, Some(TokenTree::Ident(id)) if id == KEEP_BINDING)
 }
 
