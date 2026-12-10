@@ -6,7 +6,7 @@ fn window_conf() -> Conf {
     Conf {
         window_title: "7GUIs – 2. Temperature Converter".to_owned(),
         window_width: 540,
-        window_height: 160,
+        window_height: 220,
         window_resizable: false,
         platform: miniquad::conf::Platform {
             linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,

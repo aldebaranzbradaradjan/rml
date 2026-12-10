@@ -55,6 +55,16 @@ Rectangle {
         // at the next draw — no need to approximate here
     }
 
+    // A click on an item of the context menu unfocused the input, as any click does (the
+    // engine unfocuses before the click handlers): the field takes the focus back, as a field
+    // keeps it after its menu in any toolkit. Its edit is then the user's, like one made by a
+    // key (an app's on_text_changed may ignore the changes made while it isn't focused).
+    fn refocus() {
+        $.text_field_root_input.focused = true;
+        engine.set_focused_node($.text_field_root_input.id);
+        $.text_field_root.cursor_blink = true;
+    }
+
     fn cut() {
         use macroquad::miniquad::window::clipboard_set;
         let text_str = $.text_field_root_input.text.clone();
@@ -473,8 +483,8 @@ Rectangle {
     ContextMenu {
         id: text_field_root_ctx_menu
         z_index: 1
-        on_cut_changed: $.text_field_root.cut()
-        on_copy_changed: $.text_field_root.copy()
-        on_paste_changed: $.text_field_root.paste()
+        on_cut_changed: { $.text_field_root.refocus(); $.text_field_root.cut(); }
+        on_copy_changed: { $.text_field_root.refocus(); $.text_field_root.copy(); }
+        on_paste_changed: { $.text_field_root.refocus(); $.text_field_root.paste(); }
     }
 }
