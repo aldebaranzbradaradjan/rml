@@ -838,11 +838,15 @@ impl RmlEngine {
 
     /// Remove the row at `row` (position in the keys array) from a 1-D model.
     /// Calls `model.remove_row`, deletes the UI node, and re-notifies shifted rows.
+    /// A row outside the model is left alone.
     pub fn model_remove_row(&mut self, name: &str, row: usize) {
         {
             let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) else {
                 return;
             };
+            if row >= m.row_count() {
+                return;
+            }
             m.remove_row(row);
         }
         let (removed_key, views) = {
@@ -986,10 +990,11 @@ impl RmlEngine {
         }
     }
 
-    /// Push updated data for one cell (`row`, `col`) of a 2-D model.
+    /// Push updated data for one cell (`row`, `col`) of a 2-D model. A cell outside the
+    /// model is left alone.
     pub fn model_notify_cell(&mut self, name: &str, row: usize, col: usize) {
         let cols = match self.models.get(name) {
-            Some(StoredModel { kind: Some(m), .. }) => m.col_count(),
+            Some(StoredModel { kind: Some(m), .. }) if row < m.row_count() && col < m.col_count() => m.col_count(),
             _ => return,
         };
         // key = sequential position in the grid (position in keys array == key for fixed grids)
@@ -1012,7 +1017,8 @@ impl RmlEngine {
         }
     }
 
-    /// Call `set_data` on the model for one cell. Does NOT notify the UI.
+    /// Call `set_data` on the model for one cell. Does NOT notify the UI. A cell outside the
+    /// model is left alone: false.
     pub fn model_set_cell(
         &mut self,
         name: &str,
@@ -1021,17 +1027,21 @@ impl RmlEngine {
         role: &str,
         value: AbstractValue,
     ) -> bool {
-        if let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) {
-            m.set_data(row, col, role, value)
-        } else {
-            false
+        match self.models.get_mut(name) {
+            Some(StoredModel { kind: Some(m), .. }) if row < m.row_count() && col < m.col_count() => {
+                m.set_data(row, col, role, value)
+            }
+            _ => false,
         }
     }
 
-    /// Read one cell value directly from the model (bypasses UI nodes).
+    /// Read one cell value directly from the model (bypasses UI nodes): `Null` for a cell
+    /// outside the model.
     pub fn model_get_cell(&self, name: &str, row: usize, col: usize, role: &str) -> AbstractValue {
         match self.models.get(name) {
-            Some(StoredModel { kind: Some(m), .. }) => m.data(row, col, role),
+            Some(StoredModel { kind: Some(m), .. }) if row < m.row_count() && col < m.col_count() => {
+                m.data(row, col, role)
+            }
             _ => AbstractValue::Null,
         }
     }
