@@ -436,7 +436,7 @@ Rectangle {
 
         on_click: {
             // on_click fires AFTER engine auto-unfocus — re-focus here.
-            let (mx, _my) = engine.get_mouse_position();
+            let (mx, my) = engine.get_mouse_position();
             let is_right = matches!(
                 engine.current_event,
                 Some(rml_core::SystemEvent::Click { button, .. }) if button == macroquad::prelude::MouseButton::Right
@@ -445,11 +445,19 @@ Rectangle {
             engine.set_focused_node($.text_field_root_input.id);
             $.text_field_root.cursor_blink = true;
             if is_right {
-                let fx = $.text_field_root.computed_x;
-                let fh = $.text_field_root.computed_height;
+                // The menu opens at the click, below it and to its right. It is drawn in the
+                // window (README, "Known limitations"): on an axis where it would pass the
+                // window's edge, it opens on the other side of the click; if it fits on
+                // neither side, it is pushed back in (from the window's start, if it is
+                // bigger than the window).
+                let (menu_w, menu_h) = ($.text_field_root_ctx_menu.width, $.text_field_root_ctx_menu.height);
+                let (win_w, win_h) = (::macroquad::prelude::screen_width(), ::macroquad::prelude::screen_height());
+                let x = if mx + menu_w <= win_w { mx } else if mx >= menu_w { mx - menu_w } else { (win_w - menu_w).max(0.0) };
+                let y = if my + menu_h <= win_h { my } else if my >= menu_h { my - menu_h } else { (win_h - menu_h).max(0.0) };
                 $.text_field_root_ctx_menu.visible = true;
-                $.text_field_root_ctx_menu.x = (mx - fx).max(0.0);
-                $.text_field_root_ctx_menu.y = fh;
+                // Its position is in the field.
+                $.text_field_root_ctx_menu.x = x - $.text_field_root.computed_x;
+                $.text_field_root_ctx_menu.y = y - $.text_field_root.computed_y;
             } else {
                 $.text_field_root_ctx_menu.visible = false;
                 // Cursor was already positioned in on_mouse_down; here we only handle shift-click
@@ -479,7 +487,7 @@ Rectangle {
         on_click: $.text_field_root_ctx_menu.visible = false
     }
 
-    // Context menu — rendered outside clip area so it extends below the field
+    // Context menu: drawn over the rest, out of the field's clip, where on_click places it
     ContextMenu {
         id: text_field_root_ctx_menu
         z_index: 1

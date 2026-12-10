@@ -227,6 +227,10 @@ The parts listed below barely works for some.
 
 * Scenarios: an app driven in a virtual X screen (Xvfb, xdotool) through a journey written in TOML (clicks on node ids or texts, text typed, keys, captures), its captures compared with references or between two versions; written by hand or by an LLM from the app's code (`rml_drive`, see [docs/SCENARIOS.md](docs/SCENARIOS.md)) ✅
 
+## Known limitations
+
+* Menus, drop-down lists and dialogs are drawn inside the app's window, on top of the rest (nodes with a `z_index` above 0), as QML draws its popups by default (`Popup.Item`) and as macroquad draws its own `ui::widgets::Popup`. They can't extend past the window's edges the way the system's menus do: those are separate windows, and macroquad (miniquad) opens only one window. The TextField's menu opens at the click and stays in the window: on the other side of the click when it would pass an edge, or pushed back in when it fits on neither side; only a window smaller than the menu cuts it. The ComboBox's list opens below the box wherever it is: near the bottom of the window, it gets cut off.
+
 ## Planned Features / TODO (not order by interest)
 
 * Bind a property at runtime ✅ : `engine.bind_property_of_node("box", "width", |engine| ($.root.w * 2.0).into());`
