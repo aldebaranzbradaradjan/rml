@@ -213,6 +213,8 @@ The parts listed below barely works for some.
 
 * Basic data models ✅
 
+* A model's rows from RML code, by the name it is attached with (`engine.attach_table_model("tasks", …)`): `$.tasks.add("activity", text, "tag", tag)`, `$.tasks.get(row, "activity")`, `$.tasks.set(row, "activity", text)` then `$.tasks.notify(row)` to show it, `$.tasks.remove(row)`, `$.tasks.row_count()`. A row is a number; a negative one, like the `-1` of "no row", is no row. `get` gives the role with the type its ListView or Repeater declares (`model.activity: string`). The `engine.model_*` methods remain; this syntax doesn't apply to a name that is also a node's id ✅
+
 * Basic color palette ✅
 
 * Bindings follow what they read at run time: a property, the children of a node, a node created later, including through the functions they call ✅

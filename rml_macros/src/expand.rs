@@ -380,6 +380,17 @@ fn model_roles(props: &[(PropertyType, PropertyKey, Value)]) -> Vec<(String, Abs
         .collect()
 }
 
+/// The model a view shows: its `model: name` (or `model: "name"`).
+fn model_name(props: &[(PropertyType, PropertyKey, Value)]) -> Option<String> {
+    props.iter().rev().find_map(|(_, k, v)| match (k, v) {
+        (PropertyKey::Simple(key), Value::Ident(name)) if key == "model" => Some(name.to_string()),
+        (PropertyKey::Simple(key), Value::Lit(Lit::Str(name))) if key == "model" && !name.value().is_empty() => {
+            Some(name.value())
+        }
+        _ => None,
+    })
+}
+
 /// A component instance declaring model roles, whose first child (with an id) is the
 /// delegate of an inner Repeater: `$.instance.model.role` reads that delegate's roles.
 fn delegate_of(props: &[(PropertyType, PropertyKey, Value)], user_children: &[RmlNode]) -> Option<Delegate> {
@@ -462,6 +473,19 @@ pub fn type_map(node: &ENode, impure: &HashSet<String>) -> PreGenerated {
     }
 
     insert_default_props(&mut types, id, node.kind);
+
+    // `$.model.get(row, "role")` reads a role with the type a view of the model declares
+    // (`__model.{model}.{role}`). A Repeater without `model:` shows the model of its id.
+    let view_roles = if node.type_name == "Repeater" {
+        Some((model_name(&node.properties).unwrap_or_else(|| id.clone()), model_roles(&node.properties)))
+    } else {
+        node.delegate.as_ref().and_then(|d| Some((model_name(&node.properties)?, d.roles.clone())))
+    };
+    if let Some((model, roles)) = view_roles {
+        for (role, t) in roles {
+            types.insert(format!("__model.{model}.{role}"), t);
+        }
+    }
 
     // A component whose children are the delegate of its Repeater: its delegate root reads
     // the roles, and is the first child of the instance for `$.instance.model.role`.

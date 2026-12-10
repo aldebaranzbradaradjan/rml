@@ -711,6 +711,13 @@ impl RmlTableModel for Names {
             _ => AbstractValue::Null,
         }
     }
+    fn set_data(&mut self, row: usize, _col: usize, role: &str, value: AbstractValue) -> bool {
+        if role != "name" {
+            return false;
+        }
+        self.0[row] = value.to_string();
+        true
+    }
     fn insert_row(&mut self, at: usize, roles: &[(&str, AbstractValue)]) -> bool {
         let name = roles.iter().find(|(r, _)| *r == "name").map(|(_, v)| v.to_string());
         self.0.insert(at, name.unwrap_or_default());
@@ -776,6 +783,55 @@ fn model_rows_inserted_and_removed() {
     assert_eq!(shown_names(&engine), names(&["c", "d"]));
     // Each row is a Rectangle and a Text: one row added, two removed, nothing left behind.
     assert_eq!(engine.get_arena().len(), nodes_before + 2 - 4);
+}
+
+/// `$.model.method(…)`: a model's rows from RML, by the name it is attached with. A
+/// negative row (the `-1` of "no row") is no row, even for a model that indexes its rows
+/// without checking them (`Names`).
+#[test]
+fn a_model_from_rml_by_its_name() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            string first: ""
+            string missing: "?"
+            number count: 0
+            signal edit
+            on_edit: {
+                $.names_model.add("name", "d");
+                $.names_model.set(0, "name", "A");
+                $.names_model.notify(0);
+                $.names_model.remove(1);
+                $.root.first = $.names_model.get(0, "name");
+                $.root.missing = $.names_model.get(-1, "name");
+                $.names_model.set(-1, "name", "x");
+                $.names_model.notify(-1);
+                $.names_model.remove(-1);
+                $.root.count = $.names_model.row_count() as f32;
+            }
+            Repeater {
+                id: names
+                model: names_model
+                model.name: string
+                Rectangle {
+                    id: row
+                    Text {
+                        id: row_label
+                        text: { $.names.model.name.clone() }
+                    }
+                }
+            }
+        }
+    );
+    let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    engine.attach_table_model("names_model", Box::new(Names(names(&["a", "b", "c"]))));
+    engine.run_callbacks();
+    emit(&mut engine, "root", "edit");
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["A", "c", "d"]));
+    let text = |id: &str| engine.get_string_property_of_node("root", id, "?".to_string());
+    assert_eq!((text("first"), text("missing")), ("A".to_string(), String::new()));
+    assert_eq!(engine.get_number_property_of_node("root", "count", 0.0), 3.0);
 }
 
 #[test]

@@ -316,6 +316,20 @@ fn try_dollar(
         return None;
     }
 
+    // --- a model: $.model.add(…), get, set, notify, remove, row_count ---
+    // `model` names a table model (`engine.attach_table_model`) when no node has that id.
+    if let Some(TokenTree::Group(args)) = t.get(i + 5) {
+        if args.delimiter() == Delimiter::Parenthesis
+            && MODEL_METHODS.contains(&prop.as_str())
+            && !is_node(&node_id, pm, nh)
+        {
+            let raw: Vec<TokenTree> = args.stream().into_iter().collect();
+            let args: Vec<TokenStream> =
+                split_comma_args(&raw).iter().map(|arg| transform_slice(arg, this_id, parent_id, pm, nh)).collect();
+            return Some((model_call(&node_id, &prop, &args, pm, dollar_span), 6));
+        }
+    }
+
     if prop == "children_count" {
         let ts = quote! { engine.get_children_count_by_id(#id_tok) };
         return Some((ts, 5));
@@ -400,6 +414,100 @@ fn try_dollar(
     // --- read ---
     let getter = make_getter(&node_id, &prop, &key, pm, dollar_span)?;
     Some((getter, 5))
+}
+
+// ---------------------------------------------------------------------------
+// $.model.method(args)
+// ---------------------------------------------------------------------------
+
+/// The methods of `$.model.method(…)`.
+const MODEL_METHODS: [&str; 6] = ["add", "get", "set", "notify", "remove", "row_count"];
+
+/// Whether `id` is the id of a node: `$.id.…` is then that node, not a model.
+fn is_node(id: &str, pm: &HashMap<String, AbstractValue>, nh: &[(String, Vec<String>)]) -> bool {
+    pm.contains_key(&format!("{id}.node_name"))
+        || nh.iter().any(|(node, children)| node == id || children.iter().any(|child| child == id))
+}
+
+/// `$.model.method(args)`: a call to the 1-D table model named `model`, `args` resolved.
+/// A row is a number of RML: a negative one (the `-1` of "no row") is no row, and the
+/// engine leaves a row outside the model alone. `get` reads a role with the type a view of
+/// the model declares for it (`model.role: type` on its ListView or Repeater).
+fn model_call(model: &str, method: &str, args: &[TokenStream], pm: &HashMap<String, AbstractValue>, span: Span) -> TokenStream {
+    let row = |arg: &TokenStream| {
+        quote! {{
+            let _rml_row = (#arg) as f64;
+            if _rml_row >= 0.0 { _rml_row as usize } else { usize::MAX }
+        }}
+    };
+    let error = |message: String| quote_spanned! { span => compile_error!(#message) };
+    match (method, args) {
+        ("row_count", []) => quote! { engine.model_row_count(#model) },
+        ("add", pairs) if !pairs.is_empty() && pairs.len() % 2 == 0 => {
+            let roles = pairs.chunks(2).map(|pair| {
+                let (role, value) = (&pair[0], &pair[1]);
+                quote! { (#role, AbstractValue::from(#value)) }
+            });
+            quote! {{
+                let _rml_roles = [#(#roles),*];
+                engine.model_insert_row(#model, &_rml_roles)
+            }}
+        }
+        ("get", [r, role]) => {
+            let name = syn::parse2::<syn::LitStr>(role.clone()).ok().map(|lit| lit.value());
+            let (value, default) = match name.and_then(|name| pm.get(&format!("__model.{model}.{name}"))) {
+                Some(AbstractValue::String(_)) => (quote! { AbstractValue::String(_rml_v) }, quote! { String::new() }),
+                Some(AbstractValue::Number(_)) => (quote! { AbstractValue::Number(_rml_v) }, quote! { 0.0 }),
+                Some(AbstractValue::Bool(_)) => (quote! { AbstractValue::Bool(_rml_v) }, quote! { false }),
+                Some(AbstractValue::Color(_)) => (quote! { AbstractValue::Color(_rml_v) }, quote! { RED }),
+                _ => {
+                    return error(format!(
+                        "`$.{model}.get(row, role)` reads a role with the type a view of `{model}` declares for it \
+                         (`model.role: string` on its ListView or Repeater), the role written as a string: `\"role\"`. \
+                         Without one, read it with `engine.model_get_cell(\"{model}\", row, 0, role)`"
+                    ))
+                }
+            };
+            let r = row(r);
+            quote! {{
+                let _rml_row = #r;
+                match engine.model_get_cell(#model, _rml_row, 0, #role) { #value => _rml_v, _ => #default }
+            }}
+        }
+        ("set", [r, role, value]) => {
+            let r = row(r);
+            quote! {{
+                let _rml_row = #r;
+                let _rml_value = AbstractValue::from(#value);
+                engine.model_set_cell(#model, _rml_row, 0, #role, _rml_value)
+            }}
+        }
+        ("notify", [r]) => {
+            let r = row(r);
+            quote! {{
+                let _rml_row = #r;
+                engine.model_notify_cell(#model, _rml_row, 0)
+            }}
+        }
+        ("remove", [r]) => {
+            let r = row(r);
+            quote! {{
+                let _rml_row = #r;
+                engine.model_remove_row(#model, _rml_row)
+            }}
+        }
+        _ => {
+            let usage = match method {
+                "add" => "add(\"role\", value, …)",
+                "get" => "get(row, \"role\")",
+                "set" => "set(row, \"role\", value)",
+                "notify" => "notify(row)",
+                "remove" => "remove(row)",
+                _ => "row_count()",
+            };
+            error(format!("`$.{model}.{method}(…)`: expected `$.{model}.{usage}`"))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1153,5 +1261,94 @@ mod id_tests {
     fn a_user_ident_named_like_the_marker_is_kept() {
         let code = quote! { let __rml_id = 1; f(__rml_id) };
         assert_eq!(squash(strip_id_markers(code.clone())), squash(code));
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+
+    fn squash(ts: TokenStream) -> String {
+        ts.to_string().chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    /// `src` resolved, with a model `tasks` shown by a view (roles `activity`, `done`) and
+    /// a node `row`.
+    fn out(src: &str) -> String {
+        let pm = HashMap::from([
+            ("__model.tasks.activity".to_string(), AbstractValue::String(String::new())),
+            ("__model.tasks.done".to_string(), AbstractValue::Bool(false)),
+            ("row.node_name".to_string(), AbstractValue::String(String::new())),
+        ]);
+        squash(transform_dollar_tokens(src.parse().unwrap(), "", "", &pm, &[]))
+    }
+
+    #[test]
+    fn a_name_that_is_no_node_is_a_model() {
+        let row = quote! {{
+            let _rml_row = (r) as f64;
+            if _rml_row >= 0.0 { _rml_row as usize } else { usize::MAX }
+        }};
+        assert_eq!(out("$.tasks.row_count()"), squash(quote! { engine.model_row_count("tasks") }));
+        assert_eq!(
+            out("$.tasks.remove(r)"),
+            squash(quote! {{ let _rml_row = #row; engine.model_remove_row("tasks", _rml_row) }})
+        );
+        assert_eq!(
+            out("$.tasks.notify(r)"),
+            squash(quote! {{ let _rml_row = #row; engine.model_notify_cell("tasks", _rml_row, 0) }})
+        );
+        assert_eq!(
+            out(r#"$.tasks.set(r, "activity", a)"#),
+            squash(quote! {{
+                let _rml_row = #row;
+                let _rml_value = AbstractValue::from(a);
+                engine.model_set_cell("tasks", _rml_row, 0, "activity", _rml_value)
+            }})
+        );
+        // Pairs of a role and its value; a trailing comma is allowed.
+        assert_eq!(
+            out(r#"$.tasks.add("activity", a, "done", true,)"#),
+            squash(quote! {{
+                let _rml_roles = [("activity", AbstractValue::from(a)), ("done", AbstractValue::from(true))];
+                engine.model_insert_row("tasks", &_rml_roles)
+            }})
+        );
+    }
+
+    #[test]
+    fn get_reads_a_role_with_the_type_its_view_declares() {
+        let get = |role: &str, value: TokenStream, default: TokenStream| {
+            squash(quote! { match engine.model_get_cell("tasks", _rml_row, 0, #role) { #value => _rml_v, _ => #default } })
+        };
+        let text = out(r#"$.tasks.get(r, "activity")"#);
+        assert!(text.contains(&get("activity", quote! { AbstractValue::String(_rml_v) }, quote! { String::new() })), "{text}");
+        let done = out(r#"$.tasks.get(r, "done")"#);
+        assert!(done.contains(&get("done", quote! { AbstractValue::Bool(_rml_v) }, quote! { false })), "{done}");
+        // A role no view declares, or not written as a string: its type is unknown.
+        for src in [r#"$.tasks.get(r, "tag")"#, "$.tasks.get(r, role)", r#"$.sessions.get(r, "activity")"#] {
+            let error = out(src);
+            assert!(error.starts_with("compile_error!") && error.contains("declares"), "{src}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_call_says_how_to_write_it() {
+        for (src, usage) in [
+            (r#"$.tasks.add("activity")"#, r#"expected`$.tasks.add(\"role\",value,"#),
+            (r#"$.tasks.remove(r, "activity")"#, "expected`$.tasks.remove(row)`"),
+            (r#"$.tasks.notify("tasks", r, 0)"#, "expected`$.tasks.notify(row)`"),
+            ("$.tasks.row_count(1)", "expected`$.tasks.row_count()`"),
+        ] {
+            let error = out(src);
+            assert!(error.starts_with("compile_error!") && error.contains(usage), "{src}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_node_is_not_a_model() {
+        // `row` is a node: `$.row.add(1)` calls its function `add`, as before.
+        let call = out("$.row.add(1)");
+        assert_eq!(call, squash(quote! { row_add(engine, 1) }));
     }
 }
