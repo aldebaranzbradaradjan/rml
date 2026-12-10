@@ -16,7 +16,7 @@ Rectangle {
     // (on_text_changed): `$.field.text = ...` can't remove that path.
     string text: ""
     string placeholder: ""
-    number font_size: 16
+    number font_size: 15
     number padding: 8
     // Pixel offset of the visible window into the text (updated synchronously when cursor moves)
     number scroll_offset: 0

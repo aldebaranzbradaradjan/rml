@@ -356,7 +356,7 @@ async fn main() {
                         width: $.left_panel.computed_width - 76.0
                         height: 32
                         placeholder: "Nouveau todo…"
-                        font_size: 14
+                        font_size: 15
                         on_submit: $.vec_input_row.add_vec()
                     }
 
@@ -477,7 +477,7 @@ async fn main() {
                         width: $.right_panel.computed_width - 76.0
                         height: 32
                         placeholder: "Nouveau todo…"
-                        font_size: 14
+                        font_size: 15
                         on_submit: $.lazy_input_row.add_lazy()
                     }
 
@@ -604,11 +604,11 @@ async fn main() {
     engine.attach_table_model("vec_model", Box::new(VecTodoModel::new(10_000)));
     engine.attach_table_model("lazy_model", Box::new(LazyTodoModel::new()));
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+    let font = load_ttf_font("./NotoSans-Regular.ttf")
         .await
         .unwrap();
-    engine.add_font("liberation".to_string(), font);
-    engine.set_default_font("liberation");
+    engine.add_font("noto_sans".to_string(), font);
+    engine.set_default_font("noto_sans");
 
     loop {
         engine.process_events();

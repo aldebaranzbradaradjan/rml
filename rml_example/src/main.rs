@@ -41,7 +41,7 @@ async fn main() {
                     number top_margin: 0
                     text: format!("Counter: {}", $.this.counter)
                     on_click: { $.this.counter += 1.0; println!("Clicked ! {}", $.this.counter); }
-                    font: "liberation"
+                    font: "noto_sans"
                 }
 
                 Components::Button {
@@ -49,14 +49,14 @@ async fn main() {
                     number top_margin: 0
                     text: format!("Counter: {}", $.this.counter)
                     on_click: $.this.counter += 1.0
-                    font: "liberation"
+                    font: "noto_sans"
                 }
             }
         }
     );
     
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
-    engine.add_font("liberation".to_string(), font);
+    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    engine.add_font("noto_sans".to_string(), font);
 
     let texture = load_texture("./Adriaen_van_Ostade_006.png").await.unwrap();
     engine.add_texture("Adriaen".to_string(), texture);

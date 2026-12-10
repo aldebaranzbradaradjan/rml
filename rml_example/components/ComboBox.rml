@@ -35,7 +35,7 @@ Rectangle {
         id: root_combo_lbl
         anchors: vertical_center | left
         left_margin: 10
-        font_size: 14
+        font_size: 15
         text: if $.root_combo.selected.is_empty() { $.root_combo.placeholder } else { $.root_combo.selected }
         color: if $.root_combo.selected.is_empty() { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
             else { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
@@ -45,8 +45,8 @@ Rectangle {
         id: root_combo_arrow
         anchors: vertical_center | right
         right_margin: 10
-        font_size: 10
-        text: if $.root_combo.open { "▲".to_string() } else { "▼".to_string() }
+        font_size: 20
+        text: if $.root_combo.open { "˄".to_string() } else { "˅".to_string() }
         color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
     }
 
@@ -86,7 +86,7 @@ Rectangle {
                 Text {
                     anchors: vertical_center | left
                     left_margin: 10
-                    font_size: 14
+                    font_size: 15
                     color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
                     text: $.root_combo_rep.model.label
                 }

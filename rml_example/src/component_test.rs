@@ -54,7 +54,7 @@ async fn main() {
                 anchors: top | left
                 margins: 20
                 text: "Click Me !"
-                font: "liberation"
+                font: "noto_sans"
                 on_click: {
                     println!("Main button clicked!");
                     println!("Parent info: {}", $.parent.info);
@@ -66,7 +66,7 @@ async fn main() {
                 anchors: top | right
                 margins: 20
                 text: "Click Me 2 !"
-                font: "liberation"
+                font: "noto_sans"
                 on_click: {
                     println!("Second button clicked!");
                     $.info_card.content = "Second button clicked! (with unique ID) - see console output for more info about the event".to_string();
@@ -80,7 +80,7 @@ async fn main() {
                 anchors: bottom | left
                 margins: 20
                 text: "Click Me"
-                font: "liberation"
+                font: "noto_sans"
                 number count: 0
                 on_click: {
                     println!("Third button clicked!");
@@ -112,7 +112,7 @@ async fn main() {
                 width: 400
                 height: 150
                 title: "Welcome"
-                font: "liberation"
+                font: "noto_sans"
                 string content: "Multiple buttons test - each should have unique IDs!"
             }
         }
@@ -125,11 +125,11 @@ async fn main() {
     println!("RML Component Test initialized");
     //println!("node from macro:\n {:#?}", engine.get_arena());
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+    let font = load_ttf_font("./NotoSans-Regular.ttf")
         .await
         .unwrap();
-    engine.add_font("liberation".to_string(), font);
-    engine.set_default_font("liberation");
+    engine.add_font("noto_sans".to_string(), font);
+    engine.set_default_font("noto_sans");
 
     set_default_filter_mode(FilterMode::Linear);
 

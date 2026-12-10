@@ -98,7 +98,7 @@ async fn main() {
                 // Text property is typed as string
                 string text: format!("Counter: {}", $.root.counter)
                 // Font is not typed as string
-                font: "liberation"
+                font: "noto_sans"
 
                 // But they are string properties anyway.
                 // It's important to type the properties if they will be used somewhere with the dollar sugar syntax
@@ -115,7 +115,7 @@ async fn main() {
                 anchors: center | bottom
                 margins: 30
                 text: "Increment!"
-                font: "liberation"
+                font: "noto_sans"
 
                 // Emit a signal handled by the root node
                 on_click: emit(engine, "root", "clicked")
@@ -124,10 +124,10 @@ async fn main() {
     );
 
     // We add a font to use in the RML
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+    let font = load_ttf_font("./NotoSans-Regular.ttf")
         .await
         .unwrap();
-    engine.add_font("liberation".to_string(), font);
+    engine.add_font("noto_sans".to_string(), font);
 
     // We add a texture to use in the RML
     let texture = load_texture("./Adriaen_van_Ostade_006.png").await.unwrap();

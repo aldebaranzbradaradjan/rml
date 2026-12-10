@@ -114,9 +114,9 @@ async fn main() {
         }
     );
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
-    engine.add_font("liberation".to_string(), font);
-    engine.set_default_font("liberation");
+    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    engine.add_font("noto_sans".to_string(), font);
+    engine.set_default_font("noto_sans");
 
     loop {
         engine.process_events();

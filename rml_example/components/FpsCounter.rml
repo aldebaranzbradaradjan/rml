@@ -9,7 +9,7 @@ Rectangle {
     Text {
         anchors: right | vertical_center
         text: $.fps_root.fps_text
-        font_size: 14
+        font_size: 15
         color: Color::from_rgba(80, 80, 80, 255)
     }
 

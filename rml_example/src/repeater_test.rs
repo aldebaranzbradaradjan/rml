@@ -31,7 +31,7 @@ async fn main() {
             UI::Button {
                 anchors: center | bottom
                 text: "Increment!"
-                font: "liberation"
+                font: "noto_sans"
 
                 on_click: {
                     $.root.childrens[0].text = format!("Clicked !");
@@ -52,7 +52,7 @@ async fn main() {
                     UI::Button {
                         base_color: rgba(220, 60, 60, 255)
                         text: format!("Item {}", $.this.index)
-                        font: "liberation"
+                        font: "noto_sans"
 
                         on_click: {
                             println!("Runtime generated button {} clicked!", $.this.id);
@@ -87,10 +87,10 @@ async fn main() {
         }
     );
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+    let font = load_ttf_font("./NotoSans-Regular.ttf")
         .await
         .unwrap();
-    engine.add_font("liberation".to_string(), font);
+    engine.add_font("noto_sans".to_string(), font);
 
     loop {
         engine.process_events();

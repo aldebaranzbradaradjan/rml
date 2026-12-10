@@ -81,7 +81,7 @@ Rectangle {
             Text {
                 anchors: center
                 text: "‹"
-                font_size: 16
+                font_size: 15
                 color: if $.dp_root.enabled {
                         $.palette_color("text", Color::from_rgba(50, 50, 50, 255))
                     } else {
@@ -133,7 +133,7 @@ Rectangle {
             Text {
                 anchors: center
                 text: "›"
-                font_size: 16
+                font_size: 15
                 color: if $.dp_root.enabled {
                         $.palette_color("text", Color::from_rgba(50, 50, 50, 255))
                     } else {

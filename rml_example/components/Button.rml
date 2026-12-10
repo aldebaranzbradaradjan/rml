@@ -26,7 +26,7 @@ Rectangle {
         color: if $.root_btn_template.enabled { WHITE }
             else { $.palette_color("text_disabled", Color::from_rgba(150, 150, 155, 255)) }
 
-        font_size: 16
+        font_size: 15
     }
 
     MouseArea {

@@ -64,7 +64,7 @@ async fn main() {
                     height: 36
                     placeholder: "Celsius"
                     text_color: rgba(30, 30, 30, 255)
-                    font_size: 16
+                    font_size: 15
 
                     on_text_changed: {
                         if !$.celsius_input.focused { return; }
@@ -80,7 +80,7 @@ async fn main() {
                     id: eq_lbl
                     anchors: vertical_center
                     text: "Celsius ="
-                    font_size: 16
+                    font_size: 15
                     color: rgba(60, 60, 60, 255)
                 }
 
@@ -90,7 +90,7 @@ async fn main() {
                     height: 36
                     placeholder: "Fahrenheit"
                     text_color: rgba(30, 30, 30, 255)
-                    font_size: 16
+                    font_size: 15
 
                     on_text_changed: {
                         if !$.fahrenheit_input.focused { return; }
@@ -106,16 +106,16 @@ async fn main() {
                     id: fahr_lbl
                     anchors: vertical_center
                     text: "Fahrenheit"
-                    font_size: 16
+                    font_size: 15
                     color: rgba(60, 60, 60, 255)
                 }
             }
         }
     );
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
-    engine.add_font("liberation".to_string(), font);
-    engine.set_default_font("liberation");
+    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    engine.add_font("noto_sans".to_string(), font);
+    engine.set_default_font("noto_sans");
 
     loop {
         engine.process_events();

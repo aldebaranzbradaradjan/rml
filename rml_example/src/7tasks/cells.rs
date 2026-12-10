@@ -742,11 +742,11 @@ async fn main() {
 
     engine.attach_table_model("cells_model", Box::new(SpreadsheetModel::new()));
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+    let font = load_ttf_font("./NotoSans-Regular.ttf")
         .await
         .unwrap();
-    engine.add_font("liberation".to_string(), font);
-    engine.set_default_font("liberation");
+    engine.add_font("noto_sans".to_string(), font);
+    engine.set_default_font("noto_sans");
 
     let mut frame: u32 = 0;
     let mut acc_ev = 0u128;

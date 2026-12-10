@@ -28,7 +28,7 @@ Rectangle {
         anchors: center
         text: $.root_info_card.content
         color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
-        font_size: 14
+        font_size: 15
         width: $.root_info_card.width - 20.0
         string font: $.root_info_card.font
     }

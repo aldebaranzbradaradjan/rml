@@ -60,7 +60,7 @@ async fn main() {
                     anchors: center
                     text: "Increment"
                     color color: WHITE
-                    font_size: 14
+                    font_size: 15
                 }
                 
                 MouseArea {
@@ -86,7 +86,7 @@ async fn main() {
                     anchors: center
                     text: "Decrement"
                     color color: WHITE
-                    font_size: 14
+                    font_size: 15
                 }
                 
                 MouseArea {
@@ -111,7 +111,7 @@ async fn main() {
                     anchors: center
                     text: "Reset"
                     color color: WHITE
-                    font_size: 14
+                    font_size: 15
                 }
                 
                 MouseArea {
@@ -131,7 +131,7 @@ async fn main() {
                 margins: 20
                 text: "Click buttons to test $ syntax - check console for debug output"
                 color color: Color::new(0.2, 0.2, 0.2, 1.0)
-                font_size: 14
+                font_size: 15
             }
         }
     );

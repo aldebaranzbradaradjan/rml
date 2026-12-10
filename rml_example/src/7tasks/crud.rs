@@ -78,7 +78,7 @@ async fn main() {
                     id: prefix_lbl
                     anchors: vertical_center
                     text: "Filter prefix:"
-                    font_size: 14
+                    font_size: 15
                     color: rgba(60, 60, 60, 255)
                 }
                 TextField {
@@ -86,7 +86,7 @@ async fn main() {
                     width: 180
                     height: 32
                     placeholder: "surname prefix..."
-                    font_size: 14
+                    font_size: 15
                 }
             }
 
@@ -94,7 +94,7 @@ async fn main() {
                 id: name_lbl
                 number x: 20
                 number y: 100
-                font_size: 14
+                font_size: 15
                 color: rgba(60, 60, 60, 255)
                 text: "Name:"
             }
@@ -102,7 +102,7 @@ async fn main() {
                 id: surname_lbl
                 number x: 230
                 number y: 100
-                font_size: 14
+                font_size: 15
                 color: rgba(60, 60, 60, 255)
                 text: "Surname:"
             }
@@ -114,7 +114,7 @@ async fn main() {
                 width: 200
                 height: 32
                 placeholder: "First name"
-                font_size: 14
+                font_size: 15
             }
 
             TextField {
@@ -124,7 +124,7 @@ async fn main() {
                 width: 200
                 height: 32
                 placeholder: "Last name"
-                font_size: 14
+                font_size: 15
             }
 
             Rectangle {
@@ -162,7 +162,7 @@ async fn main() {
                                 id: crud_row_text
                                 number x: 10
                                 anchors: vertical_center
-                                font_size: 14
+                                font_size: 15
                                 text: format!("{}, {}", $.crud_list.model.surname, $.crud_list.model.name)
                                 color: rgba(30, 30, 30, 255)
                             }
@@ -231,9 +231,9 @@ async fn main() {
         }
     );
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
-    engine.add_font("liberation".to_string(), font);
-    engine.set_default_font("liberation");
+    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    engine.add_font("noto_sans".to_string(), font);
+    engine.set_default_font("noto_sans");
 
     let mut db: Vec<(String, String)> = vec![
         ("Emil".to_string(), "Hans".to_string()),

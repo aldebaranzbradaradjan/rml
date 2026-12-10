@@ -179,7 +179,7 @@ async fn main() {
         }
     );
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
+    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
     engine.add_font("regular".to_string(), font);
 
     loop {

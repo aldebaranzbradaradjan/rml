@@ -79,7 +79,7 @@ async fn main() {
                 // Text property is typed as string
                 string text: format!("Counter: {}", $.root.counter)
                 // Font is not typed as string
-                font: "liberation"
+                font: "noto_sans"
 
                 // But they are string properties anyway.
                 // It's important to type the properties if they will be used somewhere with the dollar sugar syntax
@@ -96,7 +96,7 @@ async fn main() {
                 anchors: center | bottom
                 margins: 50
                 text: "Increment!"
-                font: "liberation"
+                font: "noto_sans"
 
                 on_click: {
                     // Emit a signal handled by the root node
@@ -122,7 +122,7 @@ async fn main() {
                     base_color: rgba(220, 60, 60, 255)
                     number index: 0
                     text: format!("Item {}", $.this.index)
-                    font: "liberation"
+                    font: "noto_sans"
                     anchors: horizontal_center | top
                     top_margin: $.this.index as f32 * 60.0 + 50.0
                     on_click: {
@@ -142,7 +142,7 @@ async fn main() {
                     number top_margin: 0
                     text: format!("Counter: {}", $.this.counter)
                     on_click: { $.this.counter += 1.0; println!("Clicked ! {}", $.this.counter); }
-                    font: "liberation"
+                    font: "noto_sans"
                 }
 
                 UI::Button {
@@ -150,17 +150,17 @@ async fn main() {
                     number top_margin: 0
                     text: format!("Counter: {}", $.this.counter)
                     on_click: $.this.counter += 1.0
-                    font: "liberation"
+                    font: "noto_sans"
                 }
             }
         }
     );
 
     // We add a font to use in the RML
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+    let font = load_ttf_font("./NotoSans-Regular.ttf")
         .await
         .unwrap();
-    engine.add_font("liberation".to_string(), font);
+    engine.add_font("noto_sans".to_string(), font);
 
     // We add a texture to use in the RML
     let texture = load_texture("./Adriaen_van_Ostade_006.png").await.unwrap();

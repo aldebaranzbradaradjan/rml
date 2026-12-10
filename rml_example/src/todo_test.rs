@@ -50,7 +50,7 @@ async fn main() {
                     placeholder: "New todo..."
                     color: WHITE
                     text_color: rgba(30, 30, 30, 255)
-                    font_size: 16
+                    font_size: 15
 
                     on_submit: {
                         let text = $.todo_input.text.clone();
@@ -75,7 +75,7 @@ async fn main() {
                         id: add_btn_label
                         text: "Add"
                         anchors: center
-                        font_size: 16
+                        font_size: 15
                         color: WHITE
                     }
 
@@ -142,7 +142,7 @@ async fn main() {
                             text: $.todo_row.todo_text.clone()
                             width: 320
                             //height: 30
-                            font_size: 16
+                            font_size: 15
                             color: if $.todo_row.done {
                                     Color::from_rgba(160, 160, 160, 255)
                                 } else {
@@ -161,7 +161,7 @@ async fn main() {
                                 id: todo_delete_label
                                 text: "x"
                                 anchors: center
-                                font_size: 16
+                                font_size: 15
                                 color: WHITE
                             }
 
@@ -177,9 +177,9 @@ async fn main() {
         }
     );
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
-    engine.add_font("liberation".to_string(), font);
-    engine.set_default_font("liberation");
+    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    engine.add_font("noto_sans".to_string(), font);
+    engine.set_default_font("noto_sans");
 
     loop {
         engine.process_events();

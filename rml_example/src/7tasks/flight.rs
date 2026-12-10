@@ -55,7 +55,7 @@ async fn main() {
                     Text {
                         anchors: center
                         text: "One-way"
-                        font_size: 14
+                        font_size: 15
                         color: rgba(255, 255, 255, 255)
                     }
                     MouseArea {
@@ -74,7 +74,7 @@ async fn main() {
                     Text {
                         anchors: center
                         text: "Return flight"
-                        font_size: 14
+                        font_size: 15
                         color: rgba(255, 255, 255, 255)
                     }
                     MouseArea {
@@ -90,7 +90,7 @@ async fn main() {
                 text: "Date de départ :"
                 number x: 60
                 number y: 103
-                font_size: 14
+                font_size: 15
                 color: rgba(60, 60, 60, 255)
             }
 
@@ -105,7 +105,7 @@ async fn main() {
                 text: "Date de retour :"
                 number x: 60
                 number y: 405
-                font_size: 14
+                font_size: 15
                 color: if $.root.is_return { Color::from_rgba(60, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) }
             }
 
@@ -142,7 +142,7 @@ async fn main() {
                     }
                 }
                 on_click: $.root.status_msg = match $.root.is_return {
-                        true  => format!("Réservé aller-retour : {} → {}", $.t1_input.text, $.t2_input.text),
+                        true  => format!("Réservé aller-retour : {} – {}", $.t1_input.text, $.t2_input.text),
                         false => format!("Réservé aller simple le {}", $.t1_input.text),
                     }
             }
@@ -151,16 +151,16 @@ async fn main() {
                 id: status_lbl
                 anchors: horizontal_center | top
                 top_margin: 755
-                font_size: 14
+                font_size: 15
                 color: rgba(60, 160, 60, 255)
                 text: $.root.status_msg.clone()
             }
         }
     );
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf").await.unwrap();
-    engine.add_font("liberation".to_string(), font);
-    engine.set_default_font("liberation");
+    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    engine.add_font("noto_sans".to_string(), font);
+    engine.set_default_font("noto_sans");
 
     loop {
         engine.process_events();

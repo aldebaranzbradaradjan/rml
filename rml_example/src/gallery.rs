@@ -326,7 +326,7 @@ async fn main() {
                         Text {
                             anchors: horizontal_center
                             text: format!("Valeur : {:.2}", $.gallery_slider.value)
-                            font_size: 14
+                            font_size: 15
                             color: $.palette.text_muted
                         }
                     }
@@ -370,7 +370,7 @@ async fn main() {
                                     format!("Choisi : {}", $.gallery_combo.selected)
                                 }
 
-                            font_size: 14
+                            font_size: 15
                             color: $.palette.text_muted
                         }
                     }
@@ -414,7 +414,7 @@ async fn main() {
                         id: popup_result
                         anchors: vertical_center
                         text: "En attente..."
-                        font_size: 14
+                        font_size: 15
                         color: $.palette.text_muted
                     }
                 }
@@ -427,7 +427,7 @@ async fn main() {
                 title: "Confirmation"
                 on_confirm: {
                     $.gallery_popup.popup_open = false;
-                    $.popup_result.text = "Confirmé ✓".to_string();
+                    $.popup_result.text = "Confirmé".to_string();
                 }
                 on_cancel: {
                     $.gallery_popup.popup_open = false;
@@ -441,11 +441,11 @@ async fn main() {
         labels: ["Rust", "C++", "Go", "Python", "Zig"].iter().map(|s| s.to_string()).collect(),
     }));
 
-    let font = load_ttf_font("./LiberationSerif-Regular.ttf")
+    let font = load_ttf_font("./NotoSans-Regular.ttf")
         .await
         .unwrap();
-    engine.add_font("liberation".to_string(), font);
-    engine.set_default_font("liberation");
+    engine.add_font("noto_sans".to_string(), font);
+    engine.set_default_font("noto_sans");
 
     loop {
         engine.process_events();
