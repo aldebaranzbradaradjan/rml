@@ -1,0 +1,29 @@
+# 7GUIs Temperature: the Celsius field and what it refuses. Each text typed in Celsius that
+# parses as an f64 (Rust's parse: "-40", "37", "1e3") converts into Fahrenheit, shown with at
+# most 6 decimals; any other text ("-", "abc", "") empties Fahrenheit, which then shows its
+# placeholder. The first conversion from Celsius also renames the title (fn add).
+# temperature.toml already captures the start and 100 °C.
+app = "7guis_temperature"
+description = "Celsius: negative, decimals, exponent, a lone minus, letters, emptied, too long"
+mask = [{ id = "*_cursor" }]
+
+steps = [
+  { click = "celsius_input" },
+  { type = "-40" },
+  { capture = "minus_40_both_scales" },
+  { key = "ctrl+a" },
+  { type = "37" },
+  { capture = "body_temperature_98_6" },
+  { key = "ctrl+a" },
+  { type = "1e3", note = "Rust's f64 parse takes an exponent: 1000 °C" },
+  { capture = "exponent_accepted" },
+  { key = "ctrl+a" },
+  { type = "-", note = "a lone minus doesn't parse: Fahrenheit emptied" },
+  { capture = "lone_minus_refused" },
+  { type = "x" },
+  { capture = "letters_refused" },
+  { key = "ctrl+a BackSpace" },
+  { capture = "celsius_emptied" },
+  { type = "123456789012345", note = "longer than both fields: Celsius scrolls to its caret" },
+  { capture = "text_longer_than_fields" },
+]

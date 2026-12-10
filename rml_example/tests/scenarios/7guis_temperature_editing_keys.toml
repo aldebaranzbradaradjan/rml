@@ -1,0 +1,27 @@
+# 7GUIs Temperature: editing keys of the TextFields, each edit converting again. Arrows,
+# BackSpace, Home, Delete, shift+End selecting, ctrl+c / ctrl+v from one field to the other,
+# ctrl+x emptying a field, Escape doing nothing (the TextField's cancel has no handler here).
+app = "7guis_temperature"
+description = "Arrows, BackSpace, Delete, selection, copy, cut and paste across the fields, Escape"
+mask = [{ id = "*_cursor" }]
+
+steps = [
+  { click = "celsius_input" },
+  { type = "1234" },
+  { key = "Left Left BackSpace", note = "1234 -> 134" },
+  { capture = "backspace_mid_text" },
+  { key = "Home Delete", note = "134 -> 34" },
+  { capture = "delete_at_start" },
+  { key = "shift+End" },
+  { capture = "celsius_selected" },
+  { key = "ctrl+c" },
+  { click = "fahrenheit_input" },
+  { key = "ctrl+a ctrl+v", note = "93.2 replaced by the 34 copied" },
+  { key = "Escape", note = "no on_cancel: nothing changes" },
+  { capture = "pasted_into_fahrenheit" },
+  { key = "ctrl+a ctrl+x" },
+  { capture = "fahrenheit_cut_celsius_emptied" },
+  { click = "celsius_input" },
+  { key = "ctrl+v" },
+  { capture = "cut_text_pasted_into_celsius" },
+]

@@ -1,0 +1,22 @@
+# 7GUIs Temperature: the Fahrenheit field converts into Celsius, with at most 6 decimals,
+# trailing zeros removed. Unlike Celsius, it doesn't call fn add: the title stays
+# "Temperature Converter". Then Celsius, holding a converted value, is edited in turn.
+app = "7guis_temperature"
+description = "Fahrenheit to Celsius: repeating decimals, 212, then editing the converted Celsius"
+mask = [{ id = "*_cursor" }]
+
+steps = [
+  { click = "fahrenheit_input" },
+  { type = "100" },
+  { capture = "fahrenheit_100_title_unchanged" },
+  { key = "ctrl+a" },
+  { type = "0" },
+  { capture = "fahrenheit_0_negative_celsius" },
+  { key = "ctrl+a" },
+  { type = "212" },
+  { capture = "boiling_point" },
+  { click = "celsius_input", note = "Celsius holds 100, converted: its caret goes where the click is" },
+  { key = "End" },
+  { type = "5" },
+  { capture = "converted_value_edited" },
+]
