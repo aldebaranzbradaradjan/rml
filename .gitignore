@@ -11,6 +11,8 @@ target/
 
 # Visual test snapshots (generated locally, not committed)
 rml_example/tests/snapshots/
+# The references of the scenarios, the same (docs/SCENARIOS.md)
+rml_example/tests/scenarios/snapshots/
 
 # RustRover
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can

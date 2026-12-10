@@ -16,6 +16,11 @@ path = "tests/compile_error_tests.rs"
 name = "regression_tests"
 path = "tests/regression_tests.rs"
 
+# The scenarios of tests/scenarios/, played when RML_SCENARIOS is set (docs/SCENARIOS.md).
+[[test]]
+name = "scenarios"
+path = "tests/scenarios.rs"
+
 [[bin]]
 name = "main"
 path = "src/main.rs"
@@ -108,3 +113,4 @@ macroquad = { version = "0.4.16" }
 
 [dev-dependencies]
 trybuild = { version = "1", features = ["diff"] }
+rml_drive = { path = "../rml_drive" }

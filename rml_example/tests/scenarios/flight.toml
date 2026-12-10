@@ -1,0 +1,17 @@
+# 7GUIs 3, Flight Booker: a one-way flight, then a return flight, which can't come back
+# before it leaves. The calendars open on a fixed month.
+app = "7guis_flight"
+description = "Book a one-way flight, then a return flight"
+
+steps = [
+  { capture = "start" },
+  { click = { id = "t1_input_cell_lbl_*", text = "12", up = 1 } },
+  { click = "book_btn" },
+  { capture = "booked_one_way" },
+  { click = "return_btn" },
+  { click = { id = "t2_input_cell_lbl_*", text = "5", up = 1 } },
+  { capture = "return_before_departure" },
+  { click = { id = "t2_input_cell_lbl_*", text = "20", up = 1 } },
+  { click = "book_btn" },
+  { capture = "booked_return" },
+]

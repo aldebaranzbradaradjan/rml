@@ -1,0 +1,31 @@
+# 7GUIs 5, CRUD: create, filter, update and delete names.
+app = "7guis_crud"
+description = "Create a name, filter by a prefix, update and delete a row"
+mask = [{ id = "*_cursor" }]
+
+steps = [
+  { capture = "start" },
+  { click = "name_input" },
+  { type = "Ada" },
+  { click = "surname_input" },
+  { type = "Lovelace" },
+  { click = "create_btn" },
+  { capture = "created" },
+
+  { click = "prefix_input" },
+  { type = "M" },
+  { capture = "filtered" },
+  { key = "BackSpace" },
+  { capture = "unfiltered" },
+
+  { click = { text = "Roman, Tisch" } },
+  { capture = "selected" },
+  { double_click = "name_input" },
+  { key = "ctrl+a" },
+  { type = "Romy" },
+  { click = "update_btn" },
+  { capture = "updated" },
+  { click = { text = "Hans, Emil" } },
+  { click = "delete_btn" },
+  { capture = "deleted" },
+]

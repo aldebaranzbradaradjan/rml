@@ -1,0 +1,18 @@
+# 7GUIs 5, CRUD: the keyboard shortcuts of a text field.
+app = "7guis_crud"
+description = "Shift+Left, Ctrl+A, Ctrl+C, Ctrl+V in a field, then a row of the list selected"
+mask = [{ id = "*_cursor" }]
+
+steps = [
+  { click = "surname_input" },
+  { type = "abc" },
+  { key = "shift+Left" },
+  { type = "X" },
+  { capture = "shift_left" },
+  { key = "ctrl+a ctrl+c End ctrl+v" },
+  { capture = "pasted" },
+  { key = "ctrl+a ctrl+v" },
+  { capture = "pasted_over" },
+  { click = "crud_row_1" },
+  { capture = "row_selected" },
+]

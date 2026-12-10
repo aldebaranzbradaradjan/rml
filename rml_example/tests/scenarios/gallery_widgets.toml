@@ -1,0 +1,46 @@
+# Each component of the gallery used once: hover, ComboBox, CheckBox, Slider, the context
+# menu of a TextField (copy, paste), a selection dragged out of the field, the Popup.
+app = "gallery"
+description = "The gallery's components, one after the other"
+mask = [{ text = "FPS: *", up = 1 }, { id = "*_cursor" }]
+
+steps = [
+  { move = "btn_normal" },
+  { capture = "hover_button" },
+
+  { click = "gallery_combo" },
+  { move = { text = "Go" } },
+  { capture = "combo_open" },
+  { click = { text = "Zig" } },
+  { capture = "combo_zig" },
+
+  { click = "chk_a" },
+  { capture = "checkbox" },
+
+  { drag = { from = "gallery_slider_thumb", to = { id = "gallery_slider", point = [0.75, 0.5] } } },
+  { capture = "slider" },
+
+  { click = { text = "Saisir du texte..." } },
+  { type = "hello world" },
+  { key = "ctrl+a" },
+  { right_click = { text = "hello world", index = -1 } },
+  { capture = "menu" },
+  { click = { text = "Copier" } },
+  { key = "End" },
+  { right_click = { text = "hello world", index = -1, point = [0.9, 0.5] } },
+  { click = { text = "Coller" } },
+  { capture = "pasted" },
+
+  { drag = { from = { text = "hello world*", index = -1, point = [0, 0.5] }, to = [700, 500] }, note = "a selection released out of the field" },
+  { capture = "selection_dragged_out" },
+  { click = [245, 680], note = "an empty place: the field loses the focus" },
+  { capture = "unfocused" },
+
+  { click = { text = "Ouvrir le Popup" } },
+  { move = "gallery_popup_cancel_bg" },
+  { capture = "popup" },
+  { click = [180, 650], note = "out of the popup, which is modal: it stays" },
+  { capture = "popup_click_outside" },
+  { click = "gallery_popup_cancel_bg" },
+  { capture = "popup_cancelled" },
+]

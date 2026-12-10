@@ -225,6 +225,8 @@ The parts listed below barely works for some.
 
 * As in QML, an assignment in RML code (`$.box.width = 50;`, `+=`...) replaces the binding of the property. The engine's setters (`engine.set_property_of_node`) keep it, and so do the assignments written in a component file: a component updates its own state (a Slider's value, a TextField's text) without removing a binding its user put there ✅
 
+* Scenarios: an app driven in a virtual X screen (Xvfb, xdotool) through a journey written in TOML (clicks on node ids or texts, text typed, keys, captures), its captures compared with references or between two versions; written by hand or by an LLM from the app's code (`rml_drive`, see [docs/SCENARIOS.md](docs/SCENARIOS.md)) ✅
+
 ## Planned Features / TODO (not order by interest)
 
 * Bind a property at runtime ✅ : `engine.bind_property_of_node("box", "width", |engine| ($.root.w * 2.0).into());`

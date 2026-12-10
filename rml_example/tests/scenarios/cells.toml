@@ -1,0 +1,30 @@
+# 7GUIs 7, Cells: a spreadsheet. A cell is edited by a double click; the cells are
+# virtual: `cell_<n>` is the n-th cell shown (row by row), not a fixed one.
+app = "7guis_cells"
+description = "Edit cells (double click, Ctrl+A, Backspace), select one, move by the keyboard"
+mask = [{ text = "FPS: *", up = 1 }]
+
+steps = [
+  { capture = "start" },
+  { double_click = "cell_0" },
+  { type = "5" },
+  { key = "Return" },
+  { double_click = "cell_0" },
+  { key = "ctrl+a BackSpace" },
+  { type = "9" },
+  { key = "Return" },
+  { double_click = "cell_1" },
+  { key = "ctrl+a" },
+  { key = "BackSpace" },
+  { type = "7" },
+  { key = "Return" },
+  { capture = "edited" },
+
+  { click = "cell_31" },
+  { move = [10, 10], note = "nothing hovered" },
+  { capture = "selected" },
+  { key = "Right", repeat = 12 },
+  { capture = "moved_right" },
+  { key = "Left", repeat = 15 },
+  { capture = "moved_left" },
+]

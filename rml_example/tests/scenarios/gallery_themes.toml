@@ -1,0 +1,14 @@
+# The component gallery in each theme of its palette.
+app = "gallery"
+description = "Switch the palette: Dracula, Alucard, Warm"
+mask = [{ text = "FPS: *", up = 1 }]
+
+steps = [
+  { capture = "start" },
+  { click = { text = "Dracula" } },
+  { capture = "dracula" },
+  { click = { text = "Alucard" } },
+  { capture = "alucard" },
+  { click = { text = "Warm" } },
+  { capture = "warm" },
+]

@@ -1,0 +1,18 @@
+# 7GUIs 2, Temperature Converter: each field converts into the other.
+app = "7guis_temperature"
+description = "Celsius to Fahrenheit, back, and a text that is not a number"
+mask = [{ id = "*_cursor" }]
+
+steps = [
+  { capture = "start" },
+  { click = "celsius_input" },
+  { type = "100" },
+  { capture = "celsius_100" },
+  { click = "fahrenheit_input" },
+  { key = "ctrl+a" },
+  { type = "32" },
+  { capture = "fahrenheit_32" },
+  { key = "ctrl+a" },
+  { type = "abc" },
+  { capture = "not_a_number" },
+]

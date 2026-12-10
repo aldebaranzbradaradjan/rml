@@ -1,0 +1,13 @@
+# 7GUIs 4, Timer: the time passes, so what shows it is masked. A duration set below the
+# elapsed time stops it there (the gauge is full); a reset brings it back to 0, where a
+# duration of 0 keeps it.
+app = "7guis_timer"
+description = "The duration set to 0 by the slider, then the timer reset"
+
+steps = [
+  { capture = "start", mask = ["elapsed_lbl", "gauge_track"] },
+  { drag = { from = "dur_slider_thumb", to = { id = "dur_slider", point = [0, 0.5], offset = [-20, 0] } } },
+  { capture = "zero", mask = ["elapsed_lbl"] },
+  { click = "reset_btn" },
+  { capture = "reset" },
+]

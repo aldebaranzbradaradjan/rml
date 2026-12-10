@@ -1,0 +1,11 @@
+# 7GUIs 1, Counter: the button counts its clicks.
+app = "7guis_counter"
+description = "Count clicks, one then three more"
+
+steps = [
+  { capture = "start" },
+  { click = "count_btn" },
+  { capture = "one" },
+  { click = "count_btn", repeat = 3 },
+  { capture = "four" },
+]

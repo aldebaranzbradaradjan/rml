@@ -1,0 +1,21 @@
+# 7GUIs 6, Circle Drawer: a click adds a circle, a right click on it opens a dialog to
+# adjust its diameter; the dialog takes the clicks made on it.
+app = "7guis_circles"
+description = "Add a circle, adjust its diameter, undo"
+
+steps = [
+  { click = { id = "canvas_node", point = [0.16, 0.89] } },
+  { capture = "one_circle" },
+  { right_click = { id = "canvas_node", point = [0.16, 0.89] } },
+  { capture = "dialog" },
+  { click = { id = "adj_dialog", point = [0.1, 0.15] }, note = "on the dialog: no circle added under it" },
+  { capture = "dialog_clicked" },
+  { drag = { from = { id = "adj_track", point = [0.3, 0.5] }, to = { id = "adj_track", point = [0.8, 0.5] } } },
+  { capture = "diameter_changed" },
+  { click = "adj_ok_btn" },
+  { capture = "adjusted" },
+  { click = "undo_btn" },
+  { capture = "undone" },
+  { click = "redo_btn" },
+  { capture = "redone" },
+]

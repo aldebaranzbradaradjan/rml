@@ -294,11 +294,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rml_drive"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "rml_example"
 version = "0.1.1"
 dependencies = [
  "macroquad",
  "rml_core",
+ "rml_drive",
  "rml_macros",
  "trybuild",
 ]
@@ -324,6 +334,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]
