@@ -2,6 +2,7 @@ pub mod arena;
 mod binding;
 pub mod color;
 pub mod draw;
+pub mod drive;
 pub mod events;
 pub mod layout;
 pub mod model;
@@ -238,6 +239,8 @@ pub struct RmlEngine {
     fonts_generation: u32,
     /// Frames in a row whose layout didn't settle (see `layout::LOOP_FRAMES`).
     unsettled_frames: u32,
+    /// What a test driver asked to see of each frame (see [`drive`]).
+    drive: Option<Box<drive::DriveState>>,
     /// Report of the first layout loop met.
     layout_loop: Option<String>,
 
@@ -302,6 +305,7 @@ impl RmlEngine {
             draw_dpi: 1.0,
             fonts_generation: 0,
             unsettled_frames: 0,
+            drive: drive::DriveState::from_env(),
             layout_loop: None,
             t_ev_input: 0, t_ev_enter: 0, t_ev_events: 0, t_ev_callbacks: 0,
             t_draw_pass1: 0, t_draw_pass2: 0, t_layout: 0,

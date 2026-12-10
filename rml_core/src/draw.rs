@@ -44,6 +44,7 @@ pub fn draw_root(engine: &mut RmlEngine) {
     }
     pass2.add_to(&mut engine.t_draw_pass2);
     painter.use_default_material();
+    engine.publish_drive_state();
 }
 
 /// Lay out the children of `node_id` as if it were at `parent_pos`, then draw them (the
