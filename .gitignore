@@ -13,6 +13,9 @@ target/
 rml_example/tests/snapshots/
 # The references of the scenarios, the same (docs/SCENARIOS.md)
 rml_example/tests/scenarios/snapshots/
+# The files of the time tracker (src/time_tracker.rs), run in rml_example/
+rml_example/temps.csv
+rml_example/taches.csv
 
 # RustRover
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
