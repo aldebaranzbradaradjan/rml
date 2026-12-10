@@ -1043,14 +1043,15 @@ fn split_comma_args(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
     groups.into_iter().filter(|g| !g.is_empty()).collect()
 }
 
+/// True when the call already passes `engine`: its first argument is `engine` or
+/// `&mut engine`. An argument that only starts with it is not: `$.node.prop` becomes
+/// `engine.get_…(…)`, and `f($.node.prop)` still needs `engine`.
 fn first_arg_is_engine(tokens: &[TokenTree]) -> bool {
-    let mut iter = tokens.iter();
-    match iter.next() {
-        Some(TokenTree::Ident(i)) if i == "engine" => true,
-        Some(TokenTree::Punct(p)) if p.as_char() == '&' => {
-            matches!(iter.next(), Some(TokenTree::Ident(i)) if i == "mut")
-                && matches!(iter.next(), Some(TokenTree::Ident(i)) if i == "engine")
-        }
+    let first = split_comma_args(tokens).into_iter().next().unwrap_or_default();
+    let is = |tok: &TokenTree, name: &str| matches!(tok, TokenTree::Ident(i) if i == name);
+    match first.as_slice() {
+        [engine] => is(engine, "engine"),
+        [TokenTree::Punct(amp), mutable, engine] => amp.as_char() == '&' && is(mutable, "mut") && is(engine, "engine"),
         _ => false,
     }
 }
@@ -1130,6 +1131,22 @@ mod id_tests {
                 emit(engine, "row", "click");
             })
         );
+    }
+
+    #[test]
+    fn engine_is_passed_unless_the_call_passes_it() {
+        let functions = ["f".to_string()];
+        // A first argument starting with `engine`, what `$.node.prop` becomes.
+        let call = quote! { f(engine.get_number_property_of_node("row", "row", 0.0)) };
+        assert_eq!(
+            squash(inject_engine_calls_ts(call, &functions)),
+            squash(quote! {
+                { let _rml_arg_0 = engine.get_number_property_of_node("row", "row", 0.0); f(engine, _rml_arg_0) }
+            })
+        );
+        for call in [quote! { f(engine, 1.0) }, quote! { f(&mut engine, 1.0) }] {
+            assert_eq!(squash(inject_engine_calls_ts(call.clone(), &functions)), squash(call));
+        }
     }
 
     #[test]
