@@ -43,20 +43,20 @@ window 540 460 1
 node	root		Node	0	0 0 540 460	0 0 540 460	
 node	name_input	root	Rectangle	0	20 118 200 32	20 118 200 32	
 node	name_input_input	name_input	TextInput	1	20 118 0 0	20 118 0 0	
-node	name_input_display	name_input_clip_area	Text	0	28 128.5 59.493164 11	28 128.5 59.493164 11	First name
+node	name_input_display	name_input_clip_area	Text	0	28 128 75 13	28 128 75 13	First name
 node	name_input_focus_area	name_input	MouseArea	1	20 118 200 32	20 118 200 32	
 node	crud_row_0	crud_list	Rectangle	0	20 165 500 32	20 165 500 32	
-node	crud_row_text_0	crud_row_0	Text	0	30 174.5 62.993164 13	30 174.5 62.993164 13	Hans, Emil
+node	crud_row_text_0	crud_row_0	Text	0	30 174 74 14	30 174 74 14	Hans, Emil
 node	crud_row_ma_0	crud_row_0	MouseArea	1	20 165 500 32	20 165 500 32	
 node	create_btn	btn_row	Rectangle	0	110 400 100 36	110 400 100 36	
-node	generated_id_21	create_btn	Text	0	139.125 412 41.75 12	139.125 412 41.75 12	Create
+node	generated_id_21	create_btn	Text	0	137 412 46 12	137 412 46 12	Create
 node	generated_id_22	create_btn	MouseArea	1	110 400 100 36	110 400 100 36	
 ```
 
 - `window`: the window's width and height, and its scale.
 - Then a line per node drawn: `node`, its id, its parent's id, its type, whether it takes
-  the mouse (`1` or `0`), its box (`x y width height`, in the window), the part of its box
-  shown, its text.
+  the mouse (`1` or `0`), its box as drawn (`x y width height`, in the window, on the
+  pixels it covers), the part of its box shown, its text.
 - The root comes first, then the nodes in drawing order: a node is drawn over those before
   it, so what comes last is on top (a dialog, a menu).
 - Only what is drawn is listed: a node with `visible: false`, and all it contains, is absent

@@ -57,8 +57,9 @@ at the same time, each on its own screen), `-v` (print each step).
   of it, nothing hovered.
 - **State.** The app is started with `RML_DRIVE_STATE=<dir>/state`. At each frame
   `draw_root` writes the frame's number to `state.frame`, and, when the tree changed, the
-  nodes drawn to `state`: id, parent, type, whether it takes the mouse, its box, the part
-  of it shown (clipped by its ancestors), its text (the format is in
+  nodes drawn to `state`: id, parent, type, whether it takes the mouse, its box as drawn
+  (on the pixels it covers, so that a mask hides what it paints), the part of it shown
+  (clipped by its ancestors), its text (the format is in
   `rml_core/src/drive.rs`). A step finds its target there, and waits for frames, not for a
   time. An app without the state (another toolkit, an RML build before this one) can only
   be aimed at by points, and the steps wait by time (`settle_ms`).

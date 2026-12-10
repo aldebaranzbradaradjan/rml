@@ -11,9 +11,12 @@
 //!   root first, then in drawing order (the node drawn last is on top). Its fields are
 //!   separated by tabs: `node`, the node's id, the id of its parent (empty for the root),
 //!   its type, `1` if it takes the mouse events (an enabled MouseArea or TextInput) or `0`,
-//!   its box `x y w h`, the part of the box shown (clipped by its ancestors) `x y w h`,
-//!   in the logical pixels of the window, and its text (Text and TextInput; `\`, tab and
-//!   new line written `\\`, `\t` and `\n`).
+//!   its box `x y w h` as drawn, moved to the pixel edges it covers
+//!   ([`Geometry::on_pixels`]), the part of the box shown (clipped by its ancestors, as
+//!   drawn) `x y w h`, in the logical pixels of the window, and its text (Text and
+//!   TextInput; `\`, tab and new line written `\\`, `\t` and `\n`). A region masked
+//!   from these boxes covers what the node paints: its layout box can be a fraction of a
+//!   pixel off (a child is placed in the box drawn of its parent).
 //!
 //! The nodes file is written before the frame file: a frame number read means that the
 //! nodes of that frame, or of a later one, are there.
@@ -71,7 +74,7 @@ impl RmlEngine {
             match op {
                 PaintOp::Node(nid) => self.drive_node(nid, clips.last(), &mut out),
                 PaintOp::Clip(nid) | PaintOp::RoundedClip(nid) => {
-                    let g = self.arena.get_node(nid).map(|node| node.geometry).unwrap_or_default();
+                    let g = self.arena.get_node(nid).map(|node| on_pixels(node.draw_box, self.draw_dpi)).unwrap_or_default();
                     clips.push(clips.last().map_or(g, |outer| outer.intersection(&g)));
                 }
                 PaintOp::EndClip | PaintOp::EndRoundedClip(_) => {
@@ -89,7 +92,7 @@ impl RmlEngine {
         let parent = node.parent.and_then(|p| self.arena.get_node(p)).map_or("", |p| p.id.as_str());
         let kind = node.node_type;
         let mouse = matches!(kind, ItemTypeEnum::MouseArea | ItemTypeEnum::TextInput) && self.is_node_enabled(nid);
-        let g = node.geometry;
+        let g = on_pixels(node.draw_box, self.draw_dpi);
         let shown = clip.map_or(g, |clip| clip.intersection(&g));
         let text = match kind {
             ItemTypeEnum::Text | ItemTypeEnum::TextInput => self.str_of(nid, names().text).unwrap_or_default(),
@@ -112,6 +115,13 @@ impl RmlEngine {
             escape(&text),
         );
     }
+}
+
+/// The box `g` drawn, on the pixel edges it covers, without negative zeros (a box at x = 0
+/// would be written `-0`).
+fn on_pixels(g: Geometry, dpi: f32) -> Geometry {
+    let g = g.on_pixels(dpi);
+    Geometry { x: g.x + 0.0, y: g.y + 0.0, width: g.width + 0.0, height: g.height + 0.0 }
 }
 
 /// `text` with `\`, tab, carriage return and new line written `\\`, `\t`, `\r` and `\n`.
@@ -150,7 +160,8 @@ mod tests {
             ("root", Node, None, false, [0.0, 0.0, 200.0, 100.0]),
             ("panel", Rectangle, Some("root"), true, [10.0, 10.0, 50.0, 50.0]),
             ("area", MouseArea, Some("panel"), false, [40.0, 40.0, 40.0, 40.0]),
-            ("label", Text, Some("root"), false, [100.0, 0.0, 30.0, 12.0]),
+            // Drawn a fraction of a pixel off: published on the pixels it covers.
+            ("label", Text, Some("root"), false, [100.4, 0.6, 30.2, 12.0]),
         ];
         for (id, kind, parent, clip, [x, y, w, h]) in rows {
             let nid = engine.create_node(id.to_string(), kind).unwrap();
@@ -159,9 +170,7 @@ mod tests {
                 engine.add_child(pid, nid);
             }
             engine.create_property(nid, "clip", AbstractValue::Bool(clip));
-            for (name, v) in [("computed_x", x), ("computed_y", y), ("computed_width", w), ("computed_height", h)] {
-                engine.set_property_of_node(id, name, v.into());
-            }
+            engine.arena.get_node_mut(nid).unwrap().draw_box = Geometry { x, y, width: w, height: h };
         }
         engine.set_property_of_node("label", "text", AbstractValue::String("a\tb\\c".into()));
 
@@ -178,7 +187,7 @@ mod tests {
         assert_eq!(lines[4], "node\tpanel\troot\tRectangle\t0\t10 10 50 50\t10 10 50 50\t");
         // Clipped by the panel: only its top left quarter is shown.
         assert_eq!(lines[5], "node\tarea\tpanel\tMouseArea\t1\t40 40 40 40\t40 40 20 20\t");
-        assert_eq!(lines[6], "node\tlabel\troot\tText\t0\t100 0 30 12\t100 0 30 12\ta\\tb\\\\c");
+        assert_eq!(lines[6], "node\tlabel\troot\tText\t0\t100 1 31 12\t100 1 31 12\ta\\tb\\\\c");
         assert_eq!(lines.len(), 7);
         assert_eq!(std::fs::read_to_string(dir.join("state.frame")).unwrap(), "1\n");
 

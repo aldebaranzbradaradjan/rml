@@ -51,7 +51,7 @@ pub struct Node {
     pub kind: String,
     /// It takes the mouse events (an enabled MouseArea or TextInput).
     pub mouse: bool,
-    /// Its box, in the logical pixels of the window.
+    /// Its box as drawn, on the pixels it covers, in the logical pixels of the window.
     pub bbox: Rect,
     /// The part of its box shown (clipped by its ancestors).
     pub shown: Rect,
