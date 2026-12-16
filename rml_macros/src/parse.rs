@@ -206,6 +206,7 @@ fn takes_words(key: &PropertyKey) -> bool {
         }
         PropertyKey::Composed { base, .. } => base == "model",
         PropertyKey::Signal(_) => true,
+        PropertyKey::Animate(_) => false,
     }
 }
 
@@ -288,6 +289,26 @@ pub fn property_parse(content: &ParseBuffer, key: &PropertyKey) -> Result<Value,
             format!("expected the value of `{}`: an expression, a block {{ … }} or a color #RRGGBB ({})", key, e),
         )),
     }
+}
+
+/// The duration (ms) and the easing of `animate width: 200 ease_in`, as the code of a pair.
+fn animation_parse(content: &ParseBuffer) -> syn::Result<Value> {
+    let (duration, _) = parse_value_expr(content)
+        .map_err(|e| syn::Error::new(e.span(), format!("expected the duration of the animation, in milliseconds ({e})")))?;
+    let mut variant = "EaseOut";
+    // A word that isn't the next property or node.
+    if content.peek(Ident) && !content.peek2(Token![:]) {
+        let word = content.fork().parse::<Ident>()?.to_string();
+        if let Some((_, v)) = rml_types::EASINGS.iter().find(|(name, _)| *name == word) {
+            content.parse::<Ident>()?;
+            variant = v;
+        } else if word.starts_with("ease") || word.starts_with("lin") {
+            let words: Vec<&str> = rml_types::EASINGS.iter().map(|(name, _)| *name).collect();
+            return Err(content.error(format!("`{word}` is not an easing: expected {}", words.join(", "))));
+        }
+    }
+    let easing = Ident::new(variant, Span::call_site());
+    Ok(Value::Block(quote! { ((#duration) as f32, Easing::#easing) }))
 }
 
 /// `fn name(params) -> Ret { body }`, kept as tokens: the body may use the `$` syntax.
@@ -417,6 +438,16 @@ impl Parse for RmlNode {
                         content.parse::<Token![,]>().ok();
                         // add signal as a special property
                         properties.push((PropertyType::Signal, PropertyKey::Signal(signal_name), Value::Ident(Ident::new("signal", Span::call_site()))));
+                        continue;
+                    }
+
+                    if keyword == "animate" && content.peek2(Ident) {
+                        content.parse::<Ident>()?; // "animate"
+                        let property: Ident = content.parse()?;
+                        content.parse::<Token![:]>()?;
+                        let value = animation_parse(&content)?;
+                        content.parse::<Token![,]>().ok();
+                        properties.push((PropertyType::Unknown, PropertyKey::Animate(property), value));
                         continue;
                     }
 

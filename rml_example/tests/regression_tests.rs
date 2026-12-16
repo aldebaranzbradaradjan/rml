@@ -1960,3 +1960,59 @@ fn a_date_is_chosen_with_the_keyboard() {
     assert_eq!(choose(&[up, page_up]), "28.01.2027");
     assert_eq!(choose(&[page_up]), "28.12.2026");
 }
+
+// ---------------------------------------------------------------------------
+// Animations
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_animated_property_goes_to_the_value_of_its_binding() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            bool open: false
+            number speed: 100
+            on_ready: $.root.open = true
+
+            Rectangle {
+                id: menu
+                width: if $.root.open { 200.0 } else { 0.0 }
+                animate width: $.root.speed linear
+                color: if $.root.open { rgb(0, 0, 0) } else { rgb(255, 255, 255) }
+                animate color: 50 + 50 ease_in_out
+                opacity: 1
+                animate opacity: 100 linear
+                height: 10
+
+                // Follows the width shown.
+                Rectangle { id: inside  width: $.menu.width / 2.0 }
+            }
+            Repeater {
+                id: items
+                item_count: 2
+                Rectangle { id: item  x: if $.root.open { 10.0 } else { 0.0 }  animate x: 100 linear }
+            }
+        }
+    );
+    let number = |engine: &RmlEngine, id: &str, prop: &str| engine.get_number_property_of_node(id, prop, -1.0);
+    engine.layout((400.0, 300.0));
+    // What `on_ready` changed is not animated.
+    assert_eq!(number(&engine, "menu", "width"), 200.0);
+
+    engine.set_property_of_node("root", "open", AbstractValue::Bool(false));
+    engine.run_callbacks();
+    assert_eq!(number(&engine, "menu", "width"), 200.0);
+    engine.advance_animations(0.05);
+    assert_eq!(number(&engine, "menu", "width"), 100.0);
+    assert_eq!(number(&engine, "inside", "width"), 50.0);
+    assert_eq!(engine.get_color_property_of_node("menu", "color", RED).r, 0.5);
+    assert_eq!((number(&engine, "item_0", "x"), number(&engine, "item_1", "x")), (5.0, 5.0));
+    engine.advance_animations(0.1);
+    assert_eq!(number(&engine, "menu", "width"), 0.0);
+    assert!(!engine.is_animating());
+
+    // An assignment is animated too.
+    engine.assign_property_of_node("menu", "opacity", AbstractValue::Number(0.0));
+    engine.advance_animations(0.15);
+    assert!((number(&engine, "menu", "opacity") - 0.5).abs() < 0.001);
+}

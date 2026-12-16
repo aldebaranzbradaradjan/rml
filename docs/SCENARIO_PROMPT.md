@@ -229,7 +229,8 @@ window, last. Never a `generated_id_*`, never a delegate's index for a given ite
 
 **Make each capture the same at each run.**
 - Mask what changes by itself: a frame rate (`{ text = "FPS: *", up = 1 }`), a clock, a
-  time elapsed, a caret (`{ id = "*_cursor" }`), an animation, anything random.
+  time elapsed, a caret (`{ id = "*_cursor" }`), an animation made with a Timer, anything random
+  (`animate` is off in a scenario: the values change at once).
 - Wait for what comes later, a text a timer writes, a dialog shown after a delay:
   `{ wait_for = { text = "Saved" } }`, then the capture. A `wait_for` is also a check: it
   fails when its target never shows.

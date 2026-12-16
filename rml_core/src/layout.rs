@@ -626,6 +626,7 @@ impl RmlEngine {
             self.mark_root_layout(NEEDS_LAYOUT);
         }
         self.settle_layout();
+        self.animations.layout_done();
     }
 
     /// Lay out the children of `node` as if it were at `parent_pos`, whatever changed, then
@@ -651,6 +652,7 @@ impl RmlEngine {
             }
             layout(self);
         }
+        self.animations.layout_done();
         // Placed where the tree doesn't put them: a layout of the tree places them again.
         self.mark_layout(node, NEEDS_SUBTREE);
     }

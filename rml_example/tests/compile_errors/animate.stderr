@@ -1,0 +1,29 @@
+error: `text` can't be animated: only the numbers and the colors that are not computed
+ --> tests/compile_errors/animate.rs:9:46
+  |
+9 |             Text { id: t  text: "a"  animate text: 100 }
+  |                                              ^^^^
+
+error: Rectangle `r` has no property `widht` to animate
+  --> tests/compile_errors/animate.rs:10:40
+   |
+10 |             Rectangle { id: r  animate widht: 100  animate opacity: 100  animate computed_x: 100 }
+   |                                        ^^^^^
+
+error: `animate opacity`: the Rectangle `r` is given no `opacity`
+  --> tests/compile_errors/animate.rs:10:60
+   |
+10 |             Rectangle { id: r  animate widht: 100  animate opacity: 100  animate computed_x: 100 }
+   |                                                            ^^^^^^^
+
+error: `computed_x` can't be animated: only the numbers and the colors that are not computed
+  --> tests/compile_errors/animate.rs:10:82
+   |
+10 |             Rectangle { id: r  animate widht: 100  animate opacity: 100  animate computed_x: 100 }
+   |                                                                                  ^^^^^^^^^^
+
+error: `ease_out_in` is not an easing: expected linear, ease_in, ease_out, ease_in_out
+  --> tests/compile_errors/animate.rs:14:52
+   |
+14 |         Rectangle { id: easing  animate width: 100 ease_out_in }
+   |                                                    ^^^^^^^^^^^

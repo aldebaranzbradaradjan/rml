@@ -224,6 +224,8 @@ The parts listed below barely works for some.
 
 * `opacity` (0 to 1) on any node: applies to the node and all it contains, multiplied from parent to child. As in QML, it changes neither the layout nor the mouse events (at 0, a button can still be clicked: `visible: false` removes it), and what overlaps inside a translucent node shows through ✅
 
+* `animate width: 200` in a node: when its `width` gets a new value (from its binding, or `$.box.width = 50`), it goes there over 200 ms. For the numbers and the colors, with `linear`, `ease_in`, `ease_out` (the default) or `ease_in_out` after the duration: `animate color: 150 linear`. What a node is created with is not animated; another value on the way starts from where the property is; reading the property gives the value shown. An instance replaces the animation of its component (`animate color: 0`: none). `engine.set_animations_enabled(false)` turns them all off, as the scenarios do. See the `animations` example ✅
+
 * An unknown property is a compile error: a property given without a type must be one its node's type has or the engine reads (`rml_types`: `ItemTypeEnum::knows`), or one its component declares; a new one is declared with its type (`number size: 4`). The words of `anchors`, `elide`, `accepted_buttons` and `rendering` must be known too. The error names the closest one: ``Rectangle `r` has no property `raduis` (did you mean `radius`?)`` ✅
 
 * Add tests (normalss test and visual test with diff check) ✅

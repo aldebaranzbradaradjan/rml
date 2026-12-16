@@ -1,4 +1,4 @@
-//! `opacity`.
+//! `opacity`, and `animate`: properties that go to their new values over a duration.
 
 use macroquad::prelude::*;
 use rml_core::prelude::*;
@@ -26,30 +26,59 @@ async fn main() {
 
             Palette { id: palette }
 
-            Column {
+            Row {
                 anchors: top | left
                 margins: 24
-                spacing: 20
+                spacing: 40
 
-                Slider {
-                    id: fade
-                    value: 0.5
+                // `opacity` applies to the card and all it contains.
+                Column {
+                    anchors: top
+                    spacing: 20
+
+                    Slider {
+                        id: fade
+                        anchors: left
+                        value: 0.5
+                    }
+
+                    Card {
+                        width: 230
+                        height: 160
+                        title: "Opacity"
+                        content: format!("{:.0} %", $.fade.value * 100.0)
+                        opacity: $.fade.value
+
+                        Button {
+                            anchors: bottom | horizontal_center
+                            margins: 12
+                            width: 120
+                            text: "Inside"
+                        }
+                    }
                 }
 
-                // Its opacity applies to all it contains.
-                Card {
-                    id: card
-                    width: 240
-                    height: 160
-                    title: "Opacity"
-                    content: format!("{:.0} %", $.fade.value * 100.0)
-                    opacity: $.fade.value
+                // `animate`: a new value is reached over a duration (ms).
+                Column {
+                    anchors: top
+                    spacing: 20
 
                     Button {
-                        anchors: bottom | horizontal_center
-                        margins: 12
-                        width: 120
-                        text: "Inside"
+                        anchors: left
+                        text: if $.panel.open { "Close" } else { "Open" }
+                        on_click: $.panel.open = !$.panel.open
+                    }
+
+                    Rectangle {
+                        id: panel
+                        anchors: left
+                        bool open: false
+                        width: if $.panel.open { 230.0 } else { 60.0 }
+                        animate width: 400
+                        height: 160
+                        radius: 8
+                        color: if $.panel.open { $.palette.accent } else { $.palette.success }
+                        animate color: 400 linear
                     }
                 }
             }

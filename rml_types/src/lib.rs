@@ -118,6 +118,18 @@ impl ItemTypeEnum {
         }
     }
 
+    /// Whether property `name` of the nodes of this type can be animated: a number or a
+    /// color, that the engine doesn't compute.
+    pub fn animates(self, name: &str) -> bool {
+        let computed = name.starts_with("computed_") || name.starts_with("implicit_");
+        let value = COMMON_PROPS.iter().chain(self.default_props()).find(|(n, _)| *n == name).map(|(_, v)| v);
+        match value {
+            Some(DefaultValue::Number(_) | DefaultValue::Color(_)) => !computed,
+            Some(_) => false,
+            None => self.knows(name) && OPTIONAL_NUMBERS.contains(&name),
+        }
+    }
+
     /// Whether the nodes of this type have property `name`, or the engine reads it on them
     /// (see [`Self::optional_props`]).
     pub fn knows(self, name: &str) -> bool {
@@ -145,6 +157,15 @@ pub const OPTIONAL_PROPS: &[&str] = &[
     "tab_scope",
     "keeps_tab",
 ];
+
+/// The properties of [`OPTIONAL_PROPS`] and [`ItemTypeEnum::optional_props`] that are numbers.
+pub const OPTIONAL_NUMBERS: &[&str] = &[
+    "z_index", "opacity", "stretch", "min_width", "max_width", "min_height", "max_height", "radius", "line_height",
+];
+
+/// The words of `animate width: 200 ease_in`, with the variants of `rml_core::Easing`.
+pub const EASINGS: &[(&str, &str)] =
+    &[("linear", "Linear"), ("ease_in", "EaseIn"), ("ease_out", "EaseOut"), ("ease_in_out", "EaseInOut")];
 
 /// The words a property that takes words accepts (`anchors: top | left`), when it has a
 /// fixed set of them.

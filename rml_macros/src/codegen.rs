@@ -346,6 +346,16 @@ pub fn generate(
         .iter()
         .map(|(_t, k, v)| {
             let k_string = k.to_string();
+            if let (PropertyKey::Animate(property), Value::Block(block)) = (k, v) {
+                let block_ts = resolve_block(block.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
+                let name = property.to_string();
+                return check_block_syntax(&block_ts, &format!("`{k_string}` in node '{id}'")).unwrap_or(quote! {
+                    {
+                        let (duration, easing): (f32, Easing) = { #block_ts };
+                        engine.animate_property(#temp_node, #name, duration, easing);
+                    }
+                });
+            }
             let k_ident = k.to_ident();
 
             if !k_string.starts_with("on_") && !k_string.ends_with("_changed") {
@@ -499,6 +509,7 @@ pub fn generate(
     let properties: Vec<proc_macro2::TokenStream> = node
         .properties
         .iter()
+        .filter(|(_, k, _)| !matches!(k, PropertyKey::Animate(_)))
         .map(|(_t, k, v)| {
             let k_string = k.to_string();
             let k_ident = k.to_ident();
@@ -511,7 +522,7 @@ pub fn generate(
             let is_model_decl = match k {
                 PropertyKey::Simple(ident) => ident == "model",
                 PropertyKey::Composed { base, .. } => base == "model",
-                PropertyKey::Signal(_) => false,
+                PropertyKey::Signal(_) | PropertyKey::Animate(_) => false,
             };
             if is_model_decl && matches!(_t, PropertyType::Unknown) {
                 return quote! {};

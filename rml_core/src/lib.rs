@@ -1,3 +1,4 @@
+mod animation;
 pub mod arena;
 mod binding;
 pub mod color;
@@ -14,6 +15,7 @@ pub mod properties;
 mod timing;
 
 use arena::ArenaNodeId;
+pub use animation::Easing;
 pub use arena::{ArenaNode, ArenaTree, ItemTypeEnum, NodeId, PropertyName};
 pub use binding::BindingId;
 use binding::{Bindings, Job};
@@ -173,6 +175,8 @@ pub struct RmlEngine {
     callback_attachments: HashMap<CallbackId, u32>,
     /// Property bindings, with what they read.
     binds: Bindings,
+    /// The animated properties.
+    animations: animation::Animations,
     /// Work queued by changes: watchers to call, bindings to evaluate again.
     jobs: Vec<Job>,
     // Callback ids are never reused (a removed id may still be referenced by a handler).
@@ -273,6 +277,7 @@ impl Default for RmlEngine {
 
 impl RmlEngine {
     pub fn new() -> Self {
+        let drive = drive::DriveState::from_env();
         Self {
             arena: ArenaTree::new(),
             properties: SlotMap::with_key(),
@@ -281,6 +286,8 @@ impl RmlEngine {
             node_callbacks: SecondaryMap::new(),
             callback_attachments: HashMap::new(),
             binds: Bindings::default(),
+            // Captures are taken of what is settled.
+            animations: animation::Animations::new(drive.is_none()),
             jobs: Vec::new(),
             next_callback_id: 0,
             binding_loop: None,
@@ -318,7 +325,7 @@ impl RmlEngine {
             draw_dpi: 1.0,
             fonts_generation: 0,
             unsettled_frames: 0,
-            drive: drive::DriveState::from_env(),
+            drive,
             layout_loop: None,
             t_ev_input: 0,
             t_ev_enter: 0,
@@ -665,6 +672,7 @@ impl RmlEngine {
             self.properties.remove(pid);
             self.watchers.remove(pid);
             self.binds.forget_prop(pid);
+            self.animations.forget_prop(pid);
         }
         for &nid in &removed {
             self.binds.forget_node(nid);
@@ -1725,6 +1733,20 @@ impl RmlEngine {
         else {
             return false;
         };
+        let Some(property) = self.properties.get(property_id) else {
+            return false;
+        };
+        if !self.laying_out {
+            if let Some(changed) = self.animations.go(property_id, &property.value, &value, self.now) {
+                return changed;
+            }
+        }
+        self.write_property(nid, name, property_id, value)
+    }
+
+    /// Set property `name` of `nid` (`property_id`) to `value` now, animated or not. Returns
+    /// whether it changed.
+    fn write_property(&mut self, nid: NodeId, name: PropName, property_id: PropertyId, value: AbstractValue) -> bool {
         let Some(property) = self.properties.get_mut(property_id) else {
             return false;
         };
@@ -1929,6 +1951,7 @@ impl RmlEngine {
         self.properties.remove(id);
         self.watchers.remove(id);
         self.binds.forget_prop(id);
+        self.animations.forget_prop(id);
     }
 
     pub fn get_property_by_name(&self, node_id: NodeId, name: &str) -> Option<&Property> {
@@ -2457,6 +2480,8 @@ impl RmlEngine {
         // Run any property change callbacks that might have been triggered by a property set
         self.run_callbacks();
 
+        self.advance_animations(self.now);
+
         // Process Timer tick callbacks
         let dt = macroquad::prelude::get_frame_time();
         let now = macroquad::prelude::get_time();
@@ -2706,6 +2731,7 @@ pub mod prelude {
         rgb,
         rgba,
         AbstractValue,
+        Easing,
         EventType,
         ItemTypeEnum,
         KeyMods,

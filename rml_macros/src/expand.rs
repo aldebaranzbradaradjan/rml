@@ -472,6 +472,8 @@ pub fn type_map(node: &ENode, impure: &HashSet<String>) -> PreGenerated {
                 PropertyType::Bool => AbstractValue::Bool(false),
                 PropertyType::String => AbstractValue::String(String::new()),
                 PropertyType::Color => AbstractValue::Color(RED),
+                // `opacity: 1` without a type: the engine's own.
+                _ if rml_types::OPTIONAL_NUMBERS.contains(&k.to_string().as_str()) => AbstractValue::Number(0.0),
                 _ => return None,
             };
             Some((format!("{}.{}", id, k), value_type))
@@ -663,6 +665,10 @@ pub fn ids_under(node: &ENode) -> Vec<&str> {
 pub fn check_props(root: &ENode) -> syn::Result<()> {
     fn visit(node: &ENode, errors: &mut Vec<syn::Error>) {
         for (prop_type, key, value) in &node.properties {
+            if let PropertyKey::Animate(property) = key {
+                errors.extend(check_animate(node, property).err());
+                continue;
+            }
             let PropertyKey::Simple(ident) = key else {
                 continue;
             };
@@ -717,6 +723,25 @@ pub fn check_props(root: &ENode) -> syn::Result<()> {
         }
         None => Ok(()),
     }
+}
+
+/// `animate property: …` is for a number or a color that `node` has.
+fn check_animate(node: &ENode, property: &Ident) -> syn::Result<()> {
+    let name = property.to_string();
+    let given = node.properties.iter().filter(|(_, k, _)| matches!(k, PropertyKey::Simple(i) if i == property));
+    let typed = given.clone().find(|(t, _, _)| t.keyword().is_some()).map(|(t, _, _)| t);
+    let msg = match typed {
+        Some(PropertyType::Number | PropertyType::Color) => return Ok(()),
+        None if node.kind.animates(&name) => {
+            if given.count() > 0 || !rml_types::OPTIONAL_NUMBERS.contains(&name.as_str()) {
+                return Ok(());
+            }
+            format!("`animate {name}`: the {} `{}` is given no `{name}`", node.type_name, node.id)
+        }
+        None if !node.kind.knows(&name) => format!("{} `{}` has no property `{name}` to animate", node.type_name, node.id),
+        _ => format!("`{name}` can't be animated: only the numbers and the colors that are not computed"),
+    };
+    Err(syn::Error::new(property.span(), msg))
 }
 
 /// `words` for a message: "`a`, `b` or `c`".

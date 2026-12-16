@@ -3,6 +3,7 @@
 //! names a file, each frame drawn by [`crate::draw::draw_root`] publishes there the nodes
 //! drawn, with their boxes in the window, so that a scenario can click a node by its id;
 //! and the number of the frame, so that the driver knows when what it did has been drawn.
+//! The animations are off (see [`RmlEngine::set_animations_enabled`]).
 //!
 //! Two files, each written whole (a temporary file renamed over it):
 //! - `<path>.frame`: the number of the last frame drawn, written at each frame;

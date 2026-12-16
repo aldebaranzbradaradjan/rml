@@ -84,6 +84,9 @@ pub enum PropertyKey {
         field: Ident 
     },
     Signal(Ident),
+    /// `animate width: 200 ease_in`: the property. The value is the code of the duration and
+    /// the easing, `((200) as f32, Easing::EaseIn)`.
+    Animate(Ident),
 }
 
 // struct to represent an import statement
@@ -110,6 +113,7 @@ impl std::fmt::Display for PropertyKey {
             PropertyKey::Simple(ident) => write!(f, "{}", ident),
             PropertyKey::Composed { base, field } => write!(f, "{}_{}", base, field),
             PropertyKey::Signal(ident) => write!(f, "{}", ident),
+            PropertyKey::Animate(ident) => write!(f, "animate {}", ident),
         }
     }
 }
@@ -127,7 +131,7 @@ impl PropertyKey {
     /// Source location of the key, for error messages.
     pub fn span(&self) -> proc_macro2::Span {
         match self {
-            PropertyKey::Simple(ident) | PropertyKey::Signal(ident) => ident.span(),
+            PropertyKey::Simple(ident) | PropertyKey::Signal(ident) | PropertyKey::Animate(ident) => ident.span(),
             PropertyKey::Composed { base, .. } => base.span(),
         }
     }
