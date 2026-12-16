@@ -4,7 +4,7 @@
 //!
 //! Two passes: the nodes with `z_index` 0 or less, then those above 0 (overlays) with their
 //! subtrees, in tree order. A node is drawn before its children, the children in their
-//! order. An overlay escapes the clipping of its ancestors.
+//! order. An overlay escapes the clipping of its ancestors, not their `opacity`.
 //!
 //! The list is kept until something changes in the engine (the same counter as the layout).
 
@@ -16,8 +16,9 @@ use crate::{ItemTypeEnum, RmlEngine};
 /// A step of drawing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PaintOp {
-    /// Draw the node itself, not its children.
-    Node(NodeId),
+    /// Draw the node itself, not its children, with this opacity: its own times those of its
+    /// ancestors.
+    Node(NodeId, f32),
     /// Clip what is drawn until the matching [`PaintOp::EndClip`] to the node's box.
     Clip(NodeId),
     EndClip,
@@ -57,9 +58,10 @@ impl RmlEngine {
         list.ops.clear();
         list.hits.clear();
         if let Some(root) = self.get_root_node_id() {
-            self.paint_ops(root, false, &mut list.ops);
+            let opacity = self.opacity_of(root);
+            self.paint_ops(root, opacity, false, &mut list.ops);
             list.overlays_start = list.ops.len();
-            self.paint_ops(root, true, &mut list.ops);
+            self.paint_ops(root, opacity, true, &mut list.ops);
         } else {
             list.overlays_start = 0;
         }
@@ -67,7 +69,7 @@ impl RmlEngine {
         let mut clips: Vec<Geometry> = Vec::new();
         for &op in &list.ops {
             match op {
-                PaintOp::Node(nid) => {
+                PaintOp::Node(nid, _) => {
                     let takes_mouse = self.arena.get_node(nid).is_some_and(|node| {
                         matches!(node.node_type, ItemTypeEnum::MouseArea | ItemTypeEnum::TextInput)
                     });
@@ -88,10 +90,16 @@ impl RmlEngine {
         self.paint = list;
     }
 
+    /// The `opacity` of the node itself, 0 to 1.
+    pub(crate) fn opacity_of(&self, nid: NodeId) -> f32 {
+        self.number_of(nid, names().opacity, 1.0).clamp(0.0, 1.0)
+    }
+
     /// Append the drawing of the children of `parent` and their subtrees to `ops`: in the
     /// first pass (`overlay` false) those with z 0 or less; in the second one the overlays
-    /// (z > 0), found through the nodes that have one below them.
-    pub(crate) fn paint_ops(&self, parent: NodeId, overlay: bool, ops: &mut Vec<PaintOp>) {
+    /// (z > 0), found through the nodes that have one below them. `opacity`: that of
+    /// `parent`, with its ancestors.
+    pub(crate) fn paint_ops(&self, parent: NodeId, opacity: f32, overlay: bool, ops: &mut Vec<PaintOp>) {
         let n = names();
         let Some(node) = self.arena.get_node(parent) else {
             return;
@@ -103,30 +111,31 @@ impl RmlEngine {
             if !self.bool_of(nid, n.visible, true) {
                 continue;
             }
+            let opacity = opacity * self.opacity_of(nid);
             let z = child.z_index_cache;
             if overlay && z <= 0.0 {
                 if child.has_overlay_descendant {
-                    self.paint_ops(nid, true, ops);
+                    self.paint_ops(nid, opacity, true, ops);
                 }
                 continue;
             }
             if !overlay && z > 0.0 {
                 continue;
             }
-            ops.push(PaintOp::Node(nid));
+            ops.push(PaintOp::Node(nid, opacity));
             let clip = self.bool_of(nid, n.clip, false);
             if clip && self.number_of(nid, n.radius, 0.0) > 0.0 {
                 // Drawn into a texture: the overlays below are not drawn here.
                 ops.push(PaintOp::RoundedClip(nid));
-                self.paint_ops(nid, false, ops);
+                self.paint_ops(nid, opacity, false, ops);
                 ops.push(PaintOp::EndRoundedClip(nid));
             } else {
                 if clip {
                     ops.push(PaintOp::Clip(nid));
                 }
-                self.paint_ops(nid, false, ops);
+                self.paint_ops(nid, opacity, false, ops);
                 if overlay {
-                    self.paint_ops(nid, true, ops);
+                    self.paint_ops(nid, opacity, true, ops);
                 }
                 if clip {
                     ops.push(PaintOp::EndClip);
@@ -192,7 +201,7 @@ mod tests {
             ("escaping", Rectangle, Some("clipper"), 2.0, false, all),
             ("last", MouseArea, Some("root"), 0.0, false, all),
         ]);
-        let node = |name: &str| PaintOp::Node(engine.get_node_id(name).unwrap());
+        let node = |name: &str| PaintOp::Node(engine.get_node_id(name).unwrap(), 1.0);
         let expected = [
             // A node below 0 is drawn in the first pass only (it was drawn in both).
             node("below"),
@@ -216,5 +225,38 @@ mod tests {
         };
         assert_eq!(names(&mut engine, 25.0, 25.0), ["in_overlay", "last", "clipped"]);
         assert_eq!(names(&mut engine, 75.0, 75.0), ["in_overlay", "last"]);
+    }
+
+    #[test]
+    fn the_opacity_of_a_node_applies_to_what_it_contains() {
+        use ItemTypeEnum::{MouseArea, Node, Rectangle};
+        let all = [0.0, 0.0, 100.0, 100.0];
+        let mut engine = tree(&[
+            ("root", Node, None, 0.0, false, all),
+            ("card", Rectangle, Some("root"), 0.0, false, all),
+            ("label", Rectangle, Some("card"), 0.0, false, all),
+            ("overlay", Rectangle, Some("label"), 1.0, false, all),
+            ("gone", MouseArea, Some("root"), 0.0, false, all),
+            ("over", Rectangle, Some("root"), 0.0, false, all),
+        ]);
+        for (id, opacity) in [("card", 0.5), ("label", 0.5), ("gone", 0.0), ("over", 3.0)] {
+            let nid = engine.get_node_id(id).unwrap();
+            engine.create_property(nid, "opacity", AbstractValue::Number(opacity));
+        }
+        let drawn = |engine: &mut RmlEngine| -> Vec<(String, f32)> {
+            engine.refresh_paint_list();
+            let name = |nid| engine.get_node(nid).unwrap().id.clone();
+            engine.paint.ops.iter().filter_map(|op| match op {
+                PaintOp::Node(nid, opacity) => Some((name(*nid), *opacity)),
+                _ => None,
+            }).collect()
+        };
+        let expected = [("card", 0.5), ("label", 0.25), ("gone", 0.0), ("over", 1.0), ("overlay", 0.25)];
+        assert_eq!(drawn(&mut engine), expected.map(|(id, o)| (id.to_string(), o)));
+        // Seen through, but still there for the mouse.
+        assert_eq!(engine.nodes_at(50.0, 50.0), [engine.get_node_id("gone").unwrap()]);
+
+        engine.set_property_of_node("card", "opacity", AbstractValue::Number(1.0));
+        assert_eq!(drawn(&mut engine)[..2], [("card".to_string(), 1.0), ("label".to_string(), 0.5)]);
     }
 }

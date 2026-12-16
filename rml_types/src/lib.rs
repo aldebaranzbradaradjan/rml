@@ -132,6 +132,7 @@ impl ItemTypeEnum {
 /// otherwise (see [`ItemTypeEnum::optional_props`]).
 pub const OPTIONAL_PROPS: &[&str] = &[
     "z_index",
+    "opacity",
     "clip",
     "debug",
     "debug_color",

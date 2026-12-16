@@ -69,10 +69,10 @@ impl RmlEngine {
         let (width, height) = self.layout_window.unwrap_or_default();
         let mut out = format!("rml-drive 1\nframe {frame}\nwindow {width} {height} {}\n", self.draw_dpi);
         let mut clips: Vec<Geometry> = Vec::new();
-        let root = self.get_root_node_id().into_iter().map(PaintOp::Node);
+        let root = self.get_root_node_id().into_iter().map(|root| PaintOp::Node(root, 1.0));
         for op in root.chain(self.paint.ops.iter().copied()) {
             match op {
-                PaintOp::Node(nid) => self.drive_node(nid, clips.last(), &mut out),
+                PaintOp::Node(nid, _) => self.drive_node(nid, clips.last(), &mut out),
                 PaintOp::Clip(nid) | PaintOp::RoundedClip(nid) => {
                     let g = self.arena.get_node(nid).map(|node| on_pixels(node.draw_box, self.draw_dpi)).unwrap_or_default();
                     clips.push(clips.last().map_or(g, |outer| outer.intersection(&g)));

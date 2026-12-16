@@ -26,7 +26,7 @@ pub fn draw_root(engine: &mut RmlEngine) {
         return;
     };
     let g = draw_box(engine, root);
-    let color = engine.color_of(root, names().color, RED);
+    let color = faded(engine.color_of(root, names().color, RED), engine.opacity_of(root));
     let mut painter = Painter::new();
     draw_rectangle(g.x, g.y, g.width, g.height, color);
 
@@ -56,8 +56,14 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
     engine.set_draw_dpi(screen_dpi_scale());
     engine.layout_subtree(nid, parent_pos);
     let mut ops = Vec::new();
-    engine.paint_ops(nid, false, &mut ops);
-    engine.paint_ops(nid, true, &mut ops);
+    let mut opacity = 1.0;
+    let mut above = Some(nid);
+    while let Some(id) = above {
+        opacity *= engine.opacity_of(id);
+        above = engine.arena.get_node(id).and_then(|node| node.parent);
+    }
+    engine.paint_ops(nid, opacity, false, &mut ops);
+    engine.paint_ops(nid, opacity, true, &mut ops);
     let mut painter = Painter::new();
     for op in ops {
         paint_op(engine, op, &mut painter);
@@ -127,10 +133,12 @@ struct RoundedClip {
 /// Do a step of the paint list.
 fn paint_op(engine: &mut RmlEngine, op: PaintOp, painter: &mut Painter) {
     match op {
-        PaintOp::Node(nid) => {
+        PaintOp::Node(nid, opacity) => {
             if let Some(node) = engine.arena.get_node(nid) {
                 let (kind, g) = (node.node_type, node.draw_box);
-                paint_node(engine, nid, kind, g, painter);
+                if opacity > 0.0 {
+                    paint_node(engine, nid, kind, g, opacity, painter);
+                }
             }
         }
         PaintOp::Clip(nid) => {
@@ -165,18 +173,24 @@ fn draw_box(engine: &RmlEngine, nid: NodeId) -> Geometry {
     engine.arena.get_node(nid).map(|n| n.draw_box).unwrap_or_default()
 }
 
+/// `color` seen through by `opacity` (0: not drawn, 1: as it is).
+fn faded(color: Color, opacity: f32) -> Color {
+    Color { a: color.a * opacity, ..color }
+}
+
 /// Draw the node itself (not its children). The rectangles with rounded corners have their
-/// own material, the rest macroquad's.
-fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, painter: &mut Painter) {
+/// own material, the rest macroquad's. `opacity`: of the node with its ancestors.
+fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, opacity: f32, painter: &mut Painter) {
     let n = names();
+    let color_of = |name, default| faded(engine.color_of(nid, name, default), opacity);
     let Geometry { x, y, width, height } = g;
     match kind {
         ItemTypeEnum::Rectangle => {
-            let color = engine.color_of(nid, n.color, WHITE);
+            let color = color_of(n.color, WHITE);
             let radius = engine.number_of(nid, n.radius, 0.0);
             let border_width = engine.number_of(nid, n.border_width, 0.0);
             let border = (border_width > 0.0).then(|| {
-                (border_width, engine.color_of(nid, n.border_color, Color::from_rgba(0, 0, 0, 255)))
+                (border_width, color_of(n.border_color, Color::from_rgba(0, 0, 0, 255)))
             });
             if radius > 0.0 {
                 draw_rounded_rect(g, radius, border, color, painter);
@@ -200,7 +214,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
                 font: engine.get_effective_font(&cache.font),
                 font_size: lines.draw_size,
                 font_scale: lines.scale,
-                color: engine.color_of(nid, n.color, WHITE),
+                color: color_of(n.color, WHITE),
                 ..Default::default()
             };
             painter.use_shapes_material();
@@ -211,7 +225,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
         }
         ItemTypeEnum::MouseArea => {
             if engine.bool_of(nid, n.debug, false) {
-                let debug_color = engine.color_of(nid, n.debug_color, Color::from_rgba(255, 0, 0, 50));
+                let debug_color = color_of(n.debug_color, Color::from_rgba(255, 0, 0, 50));
                 painter.use_shapes_material();
                 draw_rectangle(x, y, width, height, debug_color);
             }
@@ -226,7 +240,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
             }
             if let Some(texture) = engine.get_texture(&texture_name) {
                 painter.use_shapes_material();
-                draw_texture_ex(texture, tx, ty, WHITE, DrawTextureParams { dest_size: Some(Vec2::new(tw, th)), ..Default::default() });
+                draw_texture_ex(texture, tx, ty, faded(WHITE, opacity), DrawTextureParams { dest_size: Some(Vec2::new(tw, th)), ..Default::default() });
             }
         }
         _ => {}

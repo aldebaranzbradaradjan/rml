@@ -155,7 +155,7 @@ macro_rules! known_names {
 
 known_names!(
     x, y, width, height, anchors, margins, top_margin, bottom_margin, left_margin, right_margin,
-    spacing, visible, enabled, clip, radius, z_index, color, border_width, border_color,
+    spacing, visible, enabled, clip, radius, z_index, opacity, color, border_width, border_color,
     stretch, min_width, max_width, min_height, max_height,
     text, font, font_size, line_height, elide, rendering, debug, debug_color, source,
     keep_aspect_ratio, computed_x, computed_y, computed_width, computed_height,

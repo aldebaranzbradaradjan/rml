@@ -222,6 +222,8 @@ The parts listed below barely works for some.
 
 * `elide: right` (`left`, `middle`) on a Text with a width: one line, cut with « … » where it doesn't fit, as QML's `elide`. Without it, a Text with a width breaks its text into lines ✅
 
+* `opacity` (0 to 1) on any node: applies to the node and all it contains, multiplied from parent to child. As in QML, it changes neither the layout nor the mouse events (at 0, a button can still be clicked: `visible: false` removes it), and what overlaps inside a translucent node shows through ✅
+
 * An unknown property is a compile error: a property given without a type must be one its node's type has or the engine reads (`rml_types`: `ItemTypeEnum::knows`), or one its component declares; a new one is declared with its type (`number size: 4`). The words of `anchors`, `elide`, `accepted_buttons` and `rendering` must be known too. The error names the closest one: ``Rectangle `r` has no property `raduis` (did you mean `radius`?)`` ✅
 
 * Add tests (normalss test and visual test with diff check) ✅
