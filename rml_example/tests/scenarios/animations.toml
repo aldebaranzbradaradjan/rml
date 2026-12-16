@@ -1,0 +1,18 @@
+# The opacity and the animated properties. The animations are off in a scenario: the captures
+# show where they end.
+app = "animations"
+description = "Opacity, an animated panel, a popup"
+
+steps = [
+  { capture = "start" },
+  { click = "fade" },
+  { key = "End" },
+  { click = { text = "Open" } },
+  { click = "check" },
+  { capture = "opened" },
+  { click = { text = "Close" } },
+  { click = { text = "Popup" } },
+  { capture = "popup" },
+  { key = "Tab Return" },
+  { capture = "closed" },
+]

@@ -80,7 +80,31 @@ async fn main() {
                         color: if $.panel.open { $.palette.accent } else { $.palette.success }
                         animate color: 400 linear
                     }
+
+                    // Some components have their own animations.
+                    Button {
+                        anchors: left
+                        text: "Popup"
+                        on_click: $.popup.visible = true
+                    }
+
+                    CheckBox {
+                        id: check
+                        anchors: left
+                        on_change: $.check.checked = !$.check.checked
+                    }
                 }
+            }
+
+            Popup {
+                id: popup
+                title: "Fades in"
+                box_top: 100
+                box_height: 140
+                confirm_label: "OK"
+                cancel_label: "Cancel"
+                on_confirm: $.popup.visible = false
+                on_cancel: $.popup.visible = false
             }
         }
     );

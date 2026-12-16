@@ -6,6 +6,9 @@ Rectangle {
     anchors: fill
     color: $.palette_color("overlay", Color::from_rgba(0, 0, 0, 90))
     bool visible: false
+    // Fades in; hidden at once.
+    opacity: if $.popup_root.visible { 1.0 } else { 0.0 }
+    animate opacity: 150
     string title: "Popup"
     string confirm_label: tr("Valider")
     string cancel_label: tr("Annuler")

@@ -29,18 +29,21 @@ Rectangle {
         radius: $.palette_number("radius_sm", 4.0)
         color: if $.root_checkbox.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
             else { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
+        animate color: 100
 
         border_width: 1.5
         border_color: if $.root_checkbox.checked || $.root_checkbox.hovered || $.root_checkbox.focused { $.root_checkbox.check_color }
             else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+        animate border_color: 100
 
         Rectangle {
             anchors: center
             width: $.root_checkbox.size * 0.4
             height: $.root_checkbox.size * 0.4
             radius: $.root_checkbox.size * 0.2
-            color: if $.root_checkbox.checked { $.root_checkbox.check_color }
-                else { $.root_checkbox_box.color }
+            color: $.root_checkbox.check_color
+            opacity: if $.root_checkbox.checked { 1.0 } else { 0.0 }
+            animate opacity: 100
         }
     }
 
