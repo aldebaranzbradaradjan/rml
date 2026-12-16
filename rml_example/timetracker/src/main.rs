@@ -22,11 +22,6 @@ fn window_conf() -> Conf {
         window_title: "Suivi du temps".to_owned(),
         window_width: 640,
         window_height: 540,
-        window_resizable: true,
-        platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
-            ..Default::default()
-        },
         ..Default::default()
     }
 }
@@ -114,7 +109,10 @@ async fn main() {
         }
     );
 
-    engine.attach_table_model("reports", Box::new(TabFile::load("rapports.csv", REPORT_ROLES)));
+    engine.attach_table_model(
+        "reports",
+        Box::new(TabFile::load("rapports.csv", REPORT_ROLES)),
+    );
 
     // The texts of the code are in French.
     for (language, texts) in [
@@ -124,7 +122,11 @@ async fn main() {
     ] {
         engine.add_language(language, texts).unwrap();
     }
-    engine.set_language(if system_language() == "fr" { "fr" } else { "en" });
+    engine.set_language(if system_language() == "fr" {
+        "fr"
+    } else {
+        "en"
+    });
 
     let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);

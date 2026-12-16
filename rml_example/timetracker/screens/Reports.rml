@@ -145,10 +145,8 @@ Node {
                         spacing: 12
 
                         Column {
-                            stretch: 3
-
-                            Text { anchors: left | right  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.name }
-                            Text { anchors: left | right  elide: right  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.description }
+                            Text { elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.name }
+                            Text { elide: right  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.description }
                         }
                         // A long path keeps its end: the name of the file.
                         Column {
