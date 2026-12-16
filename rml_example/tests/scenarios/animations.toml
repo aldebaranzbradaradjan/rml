@@ -1,5 +1,5 @@
 # The opacity and the animated properties. The animations are off in a scenario: the captures
-# show where they end.
+# show where they end. (The check box would turn them on: it is not clicked.)
 app = "animations"
 description = "Opacity, an animated panel, a popup"
 
@@ -8,7 +8,6 @@ steps = [
   { click = "fade" },
   { key = "End" },
   { click = { text = "Open" } },
-  { click = "check" },
   { capture = "opened" },
   { click = { text = "Close" } },
   { click = { text = "Popup" } },

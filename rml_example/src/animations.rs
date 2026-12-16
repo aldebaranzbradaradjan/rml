@@ -88,10 +88,25 @@ async fn main() {
                         on_click: $.popup.visible = true
                     }
 
-                    CheckBox {
-                        id: check
+                    // Turns all the animations on or off.
+                    Row {
                         anchors: left
-                        on_change: $.check.checked = !$.check.checked
+                        spacing: 10
+
+                        CheckBox {
+                            id: animated
+                            checked: engine.animations_enabled()
+                            on_change: {
+                                let on = !$.animated.checked;
+                                engine.set_animations_enabled(on);
+                                $.animated.checked = on;
+                            }
+                        }
+
+                        Text {
+                            text: "Animations"
+                            color: $.palette.text
+                        }
                     }
                 }
             }
