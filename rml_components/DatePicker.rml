@@ -6,7 +6,9 @@ Rectangle {
     color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
     radius: $.palette_number("radius_sm", 4.0)
     border_width: 1
-    border_color: if $.dp_root.enabled {
+    border_color: if $.dp_root.focused {
+            $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255))
+        } else if $.dp_root.enabled {
             $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
         } else {
             $.palette_color("border", Color::from_rgba(225, 225, 232, 255))
@@ -20,16 +22,79 @@ Rectangle {
     number _sel_month: 0
     number _sel_year: 0
 
+    // With the keyboard: Tab, then the arrows move `_cursor`, a day of the month shown, into
+    // the other months too; Page Up / Down change the month (the year with Shift), Home and
+    // End go to the first and the last day, Enter or Space chooses.
+    number _cursor: 1
+    tab_stop: true
+    bool focused: false
+
     // Days in current month
-    number _dim: {
-        let y = $.dp_root._year as u32;
-        let m = $.dp_root._month as u32;
-        (match m {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31u32,
-            4 | 6 | 9 | 11 => 30u32,
-            2 => if y % 400 == 0 || (y % 4 == 0 && y % 100 != 0) { 29u32 } else { 28u32 },
-            _ => 30u32,
-        }) as f32
+    number _dim: $.dp_root.days_in($.dp_root._year, $.dp_root._month)
+
+    fn days_in(year: f32, month: f32) -> f32 {
+        let y = year as u32;
+        match month as u32 {
+            4 | 6 | 9 | 11 => 30.0,
+            2 => if y % 400 == 0 || (y % 4 == 0 && y % 100 != 0) { 29.0 } else { 28.0 },
+            _ => 31.0,
+        }
+    }
+
+    // Show the month `by` months later (before, if negative).
+    fn move_month(by: f32) {
+        let months = $.dp_root._year * 12.0 + $.dp_root._month - 1.0 + by;
+        let (year, month) = ((months / 12.0).floor(), months % 12.0 + 1.0);
+        $.dp_root._year = year;
+        $.dp_root._month = month;
+        $.dp_root._cursor = $.dp_root._cursor.min($.dp_root.days_in(year, month));
+    }
+
+    fn move_day(by: f32) {
+        let day = $.dp_root._cursor + by;
+        let days = $.dp_root.days_in($.dp_root._year, $.dp_root._month);
+        if day < 1.0 {
+            $.dp_root.move_month(-1.0);
+            $.dp_root._cursor = day + $.dp_root.days_in($.dp_root._year, $.dp_root._month);
+        } else if day > days {
+            $.dp_root.move_month(1.0);
+            $.dp_root._cursor = day - days;
+        } else {
+            $.dp_root._cursor = day;
+        }
+    }
+
+    // Choose a day of the month shown.
+    fn choose(day: f32) {
+        $.dp_root._cursor = day;
+        $.dp_root._day = day;
+        $.dp_root._sel_month = $.dp_root._month;
+        $.dp_root._sel_year = $.dp_root._year;
+        let (month, year) = ($.dp_root._month, $.dp_root._year);
+        $.dp_root.text = format!("{day:02}.{month:02}.{year:04}");
+    }
+
+    on_key_down: {
+        use ::macroquad::prelude::KeyCode;
+        let Some(key) = get_key_event!(engine) else { return; };
+        // Its press, then its repetition while held.
+        if !engine.is_key_active(key, engine.now()) { return; }
+        let months = if engine.key_modifiers().shift { 12.0 } else { 1.0 };
+        match key {
+            KeyCode::Left => $.dp_root.move_day(-1.0),
+            KeyCode::Right => $.dp_root.move_day(1.0),
+            KeyCode::Up => $.dp_root.move_day(-7.0),
+            KeyCode::Down => $.dp_root.move_day(7.0),
+            KeyCode::PageUp => $.dp_root.move_month(-months),
+            KeyCode::PageDown => $.dp_root.move_month(months),
+            KeyCode::Home => { $.dp_root._cursor = 1.0; }
+            KeyCode::End => { $.dp_root._cursor = $.dp_root.days_in($.dp_root._year, $.dp_root._month); }
+            KeyCode::Enter | KeyCode::KpEnter | KeyCode::Space if engine.is_key_pressed(key) => {
+                let day = $.dp_root._cursor;
+                $.dp_root.choose(day);
+            }
+            _ => {}
+        }
     }
 
     // First weekday of month: 0=Monday … 6=Sunday
@@ -93,14 +158,7 @@ Rectangle {
                 anchors: fill
                 on_mouse_enter: $.dp_root_prev._h = true
                 on_mouse_leave: $.dp_root_prev._h = false
-                on_click: if $.dp_root.enabled {
-                        if $.dp_root._month as u32 == 1 {
-                            $.dp_root._month = 12.0;
-                            $.dp_root._year -= 1.0;
-                        } else {
-                            $.dp_root._month -= 1.0;
-                        }
-                    }
+                on_click: if $.dp_root.enabled { $.dp_root.move_month(-1.0) }
             }
         }
 
@@ -145,14 +203,7 @@ Rectangle {
                 anchors: fill
                 on_mouse_enter: $.dp_root_next._h = true
                 on_mouse_leave: $.dp_root_next._h = false
-                on_click: if $.dp_root.enabled {
-                        if $.dp_root._month as u32 == 12 {
-                            $.dp_root._month = 1.0;
-                            $.dp_root._year += 1.0;
-                        } else {
-                            $.dp_root._month += 1.0;
-                        }
-                    }
+                on_click: if $.dp_root.enabled { $.dp_root.move_month(1.0) }
             }
         }
     }
@@ -301,21 +352,25 @@ Rectangle {
                         }
                 }
 
+                // The day the keys are on.
+                Rectangle {
+                    visible: $.dp_root.focused && $.dp_root._cursor == $.dp_root_cell._d
+                    anchors: fill
+                    margins: 2
+                    radius: 3
+                    color: Color::from_rgba(0, 0, 0, 0)
+                    border_width: 2
+                    border_color: if $.dp_root_cell._sel { WHITE }
+                        else { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
+                }
+
                 MouseArea {
                     id: dp_root_cell_ma
                     anchors: fill
                     enabled: $.dp_root_cell._d > 0.0
                     on_mouse_enter: $.dp_root_cell._h = true
                     on_mouse_leave: $.dp_root_cell._h = false
-                    on_click: if $.dp_root.enabled {
-                            $.dp_root._day       = $.dp_root_cell._d;
-                            $.dp_root._sel_month = $.dp_root._month;
-                            $.dp_root._sel_year  = $.dp_root._year;
-                            let d = $.dp_root._day as u32;
-                            let m = $.dp_root._month as u32;
-                            let y = $.dp_root._year as u32;
-                            $.dp_root.text = format!("{:02}.{:02}.{:04}", d, m, y);
-                        }
+                    on_click: if $.dp_root.enabled { $.dp_root.choose($.dp_root_cell._d) }
                 }
             }
         }

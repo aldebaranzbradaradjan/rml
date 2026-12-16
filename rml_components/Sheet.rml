@@ -5,8 +5,9 @@
 //
 // A cell shows the role `value` of the model; the editor reads and writes its role
 // `edit_role`. A click selects a cell, a double click or Enter edits it; Enter then writes it
-// and goes down, a click elsewhere writes it, Escape leaves it as it was. Arrows and Tab
-// move, Delete clears. Several sheets can show the same model.
+// and goes down, a click elsewhere writes it, Escape leaves it as it was. Tab and
+// Shift+Tab write it too, and go to the next or the previous cell. Arrows and Tab move,
+// Delete clears; Ctrl+Tab and Ctrl+Shift+Tab leave the sheet. Several sheets can show the same model.
 Rectangle {
     id: sheet
 
@@ -112,6 +113,11 @@ Rectangle {
             $.sheet.cancel();
             $.sheet.write($.sheet_editor.text);
         }
+    }
+
+    fn commit_and_move(cols: f32) {
+        $.sheet.commit();
+        $.sheet.select($.sheet.row, $.sheet.col + cols);
     }
 
     fn cancel() {
@@ -398,7 +404,9 @@ Rectangle {
         radius: $.sheet.radius
         color: Color::from_rgba(0, 0, 0, 0)
         border_width: 1
-        border_color: $.sheet._line
+        // The keys go to the sheet.
+        border_color: if $.sheet_keys.focused || $.sheet.editing { $.palette_color("border_active", Color::from_rgba(66, 133, 244, 255)) }
+            else { $.sheet._line }
     }
 
     // ── Editor, over the cell selected ────────────────────────────────────────
@@ -425,6 +433,8 @@ Rectangle {
                 $.sheet.commit();
                 $.sheet.select($.sheet.row + 1.0, $.sheet.col);
             }
+            on_tab: $.sheet.commit_and_move(1.0)
+            on_backtab: $.sheet.commit_and_move(-1.0)
             on_cancel: $.sheet.cancel()
         }
     }
@@ -446,14 +456,17 @@ Rectangle {
     // handler gave it the focus.
     TextInput {
         id: sheet_keys
-        tab_stop: false // Tab goes to the next cell
+        keeps_tab: true // it goes to the next cell
         width: 0
         height: 0
         on_submit: $.sheet.edit()
         on_key_pressed: if let Some(key) = get_key_event!(engine) {
             use ::macroquad::input::KeyCode;
             let (row, col) = ($.sheet.row, $.sheet.col);
+            let mods = engine.key_modifiers();
             match key {
+                KeyCode::Tab if mods.ctrl => engine.focus_next(mods.shift),
+                KeyCode::Tab if mods.shift => $.sheet.select(row, col - 1.0),
                 KeyCode::Up => $.sheet.select(row - 1.0, col),
                 KeyCode::Down => $.sheet.select(row + 1.0, col),
                 KeyCode::Left => $.sheet.select(row, col - 1.0),

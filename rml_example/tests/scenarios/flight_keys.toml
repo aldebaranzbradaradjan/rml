@@ -1,0 +1,14 @@
+# 7GUIs 3, Flight booker, with the keyboard only: Tab, the arrows in the calendar, Enter.
+app = "7guis_flight"
+description = "A date chosen with the keyboard"
+
+steps = [
+  { key = "Tab Tab" },
+  { capture = "focused" },
+  { key = "Right Down Return" },
+  { capture = "chosen" },
+  { key = "Next Up" },
+  { capture = "moved" },
+  { key = "Return Tab" },
+  { capture = "left" },
+]

@@ -142,6 +142,7 @@ pub const OPTIONAL_PROPS: &[&str] = &[
     "max_height",
     "tab_stop",
     "tab_scope",
+    "keeps_tab",
 ];
 
 /// The words a property that takes words accepts (`anchors: top | left`), when it has a

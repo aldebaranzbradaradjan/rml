@@ -1,7 +1,7 @@
 # 7GUIs 7, Cells: a spreadsheet. A cell is edited by a double click; the cells are
 # virtual: `cells_cell_<n>` is the n-th cell shown (row by row), not a fixed one.
 app = "7guis_cells"
-description = "Edit cells (double click, Ctrl+A, Backspace), select one, move by the keyboard"
+description = "Edit cells (double click, Ctrl+A, Backspace), select one, move by the keyboard, Tab"
 mask = [{ text = "FPS: *", up = 1 }]
 
 steps = [
@@ -27,4 +27,12 @@ steps = [
   { capture = "moved_right" },
   { key = "Left", repeat = 15 },
   { capture = "moved_left" },
+
+  { key = "Return" },
+  { type = "1" },
+  { key = "Tab", note = "writes the cell, goes to the next one" },
+  { key = "Return" },
+  { type = "2" },
+  { key = "shift+Tab", note = "writes it, goes back" },
+  { capture = "tabbed" },
 ]

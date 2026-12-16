@@ -639,7 +639,7 @@ fn try_childrens_assign(
     };
 
     match t.get(after)? {
-        TokenTree::Punct(p) if p.as_char() == '=' => {
+        TokenTree::Punct(p) if p.as_char() == '=' && !matches!(t.get(after + 1), Some(TokenTree::Punct(p2)) if p2.as_char() == '>') => {
             if matches!(t.get(after + 1), Some(TokenTree::Punct(p2)) if p2.as_char() == '=') {
                 return None; // `==`
             }
@@ -725,7 +725,7 @@ fn try_assign(
     let av = pm.get(key)?;
 
     match t.get(after)? {
-        TokenTree::Punct(p) if p.as_char() == '=' => {
+        TokenTree::Punct(p) if p.as_char() == '=' && !matches!(t.get(after + 1), Some(TokenTree::Punct(p2)) if p2.as_char() == '>') => {
             if matches!(t.get(after + 1), Some(TokenTree::Punct(p2)) if p2.as_char() == '=') {
                 return None; // `==`
             }
@@ -1200,6 +1200,14 @@ mod tests {
         ] {
             assert!(!marked(src).contains(KEEP_BINDING), "{src}");
         }
+    }
+
+    #[test]
+    fn the_arrow_of_a_match_arm_is_not_an_assignment() {
+        let pm = HashMap::from([("a.b".to_string(), AbstractValue::Bool(false))]);
+        let out = transform_dollar_tokens("match x { _ if !$.a.b => 1, _ if $.a.b == true => 2 }".parse().unwrap(), "", "", &pm, &[]).to_string();
+        assert!(!out.contains("assign_property_of_node"), "{out}");
+        assert_eq!(out.matches("get_bool_property_of_node").count(), 2, "{out}");
     }
 
     #[test]

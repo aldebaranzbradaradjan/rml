@@ -10,6 +10,39 @@ Rectangle {
     bool dragging: false
     signal change
 
+    // With the keyboard: Tab (or a click), then the arrows move by `key_step` (0: a twentieth
+    // of the range), Page Up / Down by five times as much, Home and End go to the ends.
+    number key_step: 0
+    tab_stop: true
+    bool focused: false
+
+    fn focus() {
+        engine.set_focused_node($.root_slider.id);
+    }
+
+    on_key_down: {
+        use ::macroquad::prelude::KeyCode;
+        let Some(key) = get_key_event!(engine) else { return; };
+        // Its press, then its repetition while held.
+        if !engine.is_key_active(key, engine.now()) { return; }
+        let (value, min, max) = ($.root_slider.value, $.root_slider.min, $.root_slider.max);
+        let step = if $.root_slider.key_step > 0.0 { $.root_slider.key_step } else { (max - min) / 20.0 };
+        let to = match key {
+            KeyCode::Left | KeyCode::Down => value - step,
+            KeyCode::Right | KeyCode::Up => value + step,
+            KeyCode::PageDown => value - 5.0 * step,
+            KeyCode::PageUp => value + 5.0 * step,
+            KeyCode::Home => min,
+            KeyCode::End => max,
+            _ => return,
+        };
+        let to = to.min(max).max(min);
+        if to != value {
+            $.root_slider.value = to;
+            emit(engine, $.root_slider.id, "change");
+        }
+    }
+
     MouseArea {
         anchors: fill
         enabled: $.root_slider.visible
@@ -55,6 +88,17 @@ Rectangle {
             ratio * ($.root_slider.computed_width - 18.0_f32)
         }
         color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
+
+        Rectangle {
+            visible: $.root_slider.focused
+            anchors: center
+            width: 24
+            height: 24
+            radius: 12
+            color: Color::from_rgba(0, 0, 0, 0)
+            border_width: 2
+            border_color: $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255))
+        }
     }
 
     MouseArea {
@@ -75,5 +119,6 @@ Rectangle {
             }
 
         on_mouse_up: $.root_slider.dragging = false
+        on_click: $.root_slider.focus()
     }
 }

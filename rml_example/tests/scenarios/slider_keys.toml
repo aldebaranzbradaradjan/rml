@@ -1,0 +1,14 @@
+# The slider of the gallery with the keyboard: a click on it, then the arrows.
+app = "gallery"
+description = "A slider moved with the keyboard"
+mask = [{ text = "FPS: *", up = 1 }]
+
+steps = [
+  { click = "gallery_slider" },
+  { key = "Home" },
+  { capture = "home" },
+  { key = "Right Right Prior" },
+  { capture = "moved" },
+  { key = "Tab" },
+  { capture = "left" },
+]

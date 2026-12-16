@@ -2,7 +2,7 @@
 //!
 //! Tab goes through the nodes with `tab_stop: true` and the TextInputs, in the order of the
 //! tree. `tab_stop: false` takes a node out with what it contains. A focused node that is no
-//! stop keeps the Tab key for itself. While a node with `tab_scope: true` is shown (a
+//! stop, or has `keeps_tab: true`, gets the Tab key itself (a sheet: its next cell). While a node with `tab_scope: true` is shown (a
 //! dialog), Tab stays in it.
 
 use crate::names::names;
@@ -68,7 +68,7 @@ impl RmlEngine {
         if mods.ctrl || mods.alt || mods.logo {
             return false;
         }
-        let is_its_own = |node| !self.is_tab_stop(node);
+        let is_its_own = |node| !self.is_tab_stop(node) || self.bool_of(node, names().keeps_tab, false);
         if self.event_manager.get_focused_node().is_some_and(is_its_own) {
             return false;
         }
@@ -122,7 +122,9 @@ impl RmlEngine {
             .filter(|&ancestor| self.bool_of(ancestor, n.clip, false))
             .any(|ancestor| {
                 let [cx, cy, cw, ch] = rect(ancestor);
-                cw > 0.0 && ch > 0.0 && (x >= cx + cw || x + w <= cx || y >= cy + ch || y + h <= cy)
+                // A node without a size (an input that only takes the keys) is where it is.
+                let (right, bottom) = (x + w.max(1.0), y + h.max(1.0));
+                cw > 0.0 && ch > 0.0 && (x >= cx + cw || right <= cx || y >= cy + ch || bottom <= cy)
             })
     }
 }

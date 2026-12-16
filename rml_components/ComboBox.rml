@@ -6,8 +6,8 @@ Rectangle {
     color: if $.root_combo.open || $.root_combo.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
         else { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
 
-    border_width: if $.root_combo.open { 2.0 } else { 1.0 }
-    border_color: if $.root_combo.open { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
+    border_width: if $.root_combo.open || $.root_combo.focused { 2.0 } else { 1.0 }
+    border_color: if $.root_combo.open || $.root_combo.focused { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
         else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
 
     string selected: ""
@@ -17,7 +17,64 @@ Rectangle {
     bool open: false
     bool hovered: false
 
+    // The item under the mouse, or reached with the arrows.
+    number _current: -1
+
+    // With the keyboard: Tab, then Enter, Space or an arrow opens it; the arrows move, Enter
+    // or Space chooses, Escape closes.
+    tab_stop: true
+    bool focused: false
+    // A click elsewhere, or Tab, closes it.
+    on_focused_changed: if !$.root_combo.focused { $.root_combo.open = false }
+
     signal change
+
+    fn focus() {
+        engine.set_focused_node($.root_combo.id);
+    }
+
+    fn label(row: f32) -> String {
+        let model = $.root_combo.model_name;
+        engine.model_get_cell(&model, row as usize, 0, "label").to_string()
+    }
+
+    fn choose(row: f32) {
+        $.root_combo.selected = $.root_combo.label(row);
+        $.root_combo.selected_index = row;
+        $.root_combo.open = false;
+        emit(engine, $.root_combo.id, "change");
+    }
+
+    on_key_down: {
+        use ::macroquad::prelude::KeyCode;
+        let Some(key) = get_key_event!(engine) else { return; };
+        // Its press, then its repetition while held.
+        if !engine.is_key_active(key, engine.now()) { return; }
+        let pressed = engine.is_key_pressed(key);
+        let count = engine.model_row_count(&$.root_combo.model_name);
+        let current = $.root_combo._current;
+        let last = count as f32 - 1.0;
+        if last < 0.0 { return; }
+        match key {
+            KeyCode::Enter | KeyCode::KpEnter | KeyCode::Space | KeyCode::Up | KeyCode::Down if !$.root_combo.open => {
+                if pressed {
+                    // On the item selected, which the app may have set by its text.
+                    let selected = $.root_combo.selected;
+                    let row = (0..count).find(|&row| $.root_combo.label(row as f32) == selected);
+                    $.root_combo._current = row.unwrap_or(0) as f32;
+                    $.root_combo.open = true;
+                }
+            }
+            _ if !$.root_combo.open => {}
+            KeyCode::Up => { $.root_combo._current = (current - 1.0).clamp(0.0, last); }
+            KeyCode::Down => { $.root_combo._current = (current + 1.0).clamp(0.0, last); }
+            KeyCode::Home => { $.root_combo._current = 0.0; }
+            KeyCode::End => { $.root_combo._current = last; }
+            KeyCode::Enter | KeyCode::KpEnter | KeyCode::Space if pressed && current >= 0.0 => $.root_combo.choose(current),
+            KeyCode::Escape => { $.root_combo.open = false; }
+            _ => {}
+        }
+    }
 
     MouseArea {
         anchors: fill
@@ -57,7 +114,11 @@ Rectangle {
     MouseArea {
         id: root_combo_header_ma
         anchors: fill
-        on_click: $.root_combo.open = !$.root_combo.open
+        on_click: {
+            $.root_combo._current = -1.0;
+            $.root_combo.open = !$.root_combo.open;
+            $.root_combo.focus();
+        }
         on_mouse_enter: $.root_combo.hovered = true
         on_mouse_leave: $.root_combo.hovered = false
     }
@@ -85,7 +146,10 @@ Rectangle {
                 height: 30
                 y: $.this.index * 30.0
                 anchors: left | right
-                color: Color::from_rgba(0, 0, 0, 0)
+                color: if $.root_combo._current == $.this.index {
+                        let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255));
+                        Color::new(c.r, c.g, c.b, 0.1_f32)
+                    } else { Color::from_rgba(0, 0, 0, 0) }
 
                 Text {
                     anchors: vertical_center | left
@@ -97,17 +161,9 @@ Rectangle {
 
                 MouseArea {
                     anchors: fill
-                    on_mouse_enter: {
-                        let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255));
-                        $.root_combo_item.color = Color::new(c.r, c.g, c.b, 0.1_f32);
-                    }
-                    on_mouse_leave: $.root_combo_item.color = Color::from_rgba(0, 0, 0, 0)
-                    on_click: {
-                        $.root_combo.selected = $.root_combo_rep.model.label;
-                        $.root_combo.selected_index = $.this.index;
-                        $.root_combo.open = false;
-                        emit(engine, $.root_combo.id, "change");
-                    }
+                    on_mouse_enter: $.root_combo._current = $.this.index
+                    on_mouse_leave: if $.root_combo._current == $.this.index { $.root_combo._current = -1.0 }
+                    on_click: $.root_combo.choose($.this.index)
                 }
             }
         }

@@ -1858,3 +1858,105 @@ fn the_arrows_move_the_current_row_of_a_list() {
     press_key(&mut engine, KeyCode::Down, false);
     assert_eq!(state(&engine), (17.0, 300.0));
 }
+
+/// A table of texts that can be written: the roles `label` and `value`.
+struct Texts(Vec<Vec<String>>);
+
+impl RmlTableModel for Texts {
+    fn row_count(&self) -> usize { self.0.len() }
+    fn col_count(&self) -> usize { self.0[0].len() }
+    fn data(&self, row: usize, col: usize, _role: &str) -> AbstractValue { AbstractValue::String(self.0[row][col].clone()) }
+    fn set_data(&mut self, row: usize, col: usize, _role: &str, value: AbstractValue) -> bool {
+        self.0[row][col] = value.to_string();
+        true
+    }
+}
+
+fn texts(rows: &[&[&str]]) -> Box<Texts> {
+    Box::new(Texts(rows.iter().map(|row| row.iter().map(|text| text.to_string()).collect()).collect()))
+}
+
+#[test]
+fn a_combo_box_is_used_with_the_keyboard() {
+    let mut engine = rml!(
+        import "../rml_components"
+        Node {
+            id: root
+            number changes: 0
+            ComboBox { id: combo  model_name: "langs"  selected: "Go"  on_change: $.root.changes += 1.0 }
+            Button { id: next }
+        }
+    );
+    engine.attach_table_model("langs", texts(&[&["Rust"], &["Go"], &["Zig"]]));
+    engine.run_callbacks();
+    let state = |engine: &RmlEngine| (engine.get_bool_property_of_node("combo", "open", false), text_of(engine, "combo", "selected"));
+    let press = |engine: &mut RmlEngine, key| press_key(engine, key, false);
+    press(&mut engine, KeyCode::Tab);
+    assert_eq!(focused_id(&engine), "combo");
+    // Escape leaves the choice as it was.
+    for key in [KeyCode::Enter, KeyCode::Down] { press(&mut engine, key); }
+    assert!(state(&engine).0);
+    press(&mut engine, KeyCode::Escape);
+    assert_eq!(state(&engine), (false, "Go".to_string()));
+    // It opens on the text selected.
+    for key in [KeyCode::Space, KeyCode::Down, KeyCode::Down, KeyCode::Enter] { press(&mut engine, key); }
+    assert_eq!(state(&engine), (false, "Zig".to_string()));
+    assert_eq!((engine.get_number_property_of_node("combo", "selected_index", -1.0), num(&engine, "changes")), (2.0, 1.0));
+    // Tab closes it.
+    press(&mut engine, KeyCode::Down);
+    assert!(state(&engine).0);
+    press(&mut engine, KeyCode::Tab);
+    assert_eq!((focused_id(&engine), state(&engine).0), ("next".to_string(), false));
+}
+
+#[test]
+fn a_slider_is_moved_with_the_keyboard() {
+    let mut engine = rml!(
+        import "../rml_components"
+        Node {
+            id: root
+            number changes: 0
+            Slider { id: slider  min: 10  max: 30  value: 20  on_change: $.root.changes += 1.0 }
+            Slider { id: fine  key_step: 0.5  max: 2 }
+        }
+    );
+    engine.run_callbacks();
+    let value = |engine: &RmlEngine, id: &str| engine.get_number_property_of_node(id, "value", -1.0);
+    press_key(&mut engine, KeyCode::Tab, false);
+    assert_eq!(focused_id(&engine), "slider");
+    let expected = [(KeyCode::Right, 21.0), (KeyCode::Up, 22.0), (KeyCode::Left, 21.0), (KeyCode::PageDown, 16.0), (KeyCode::PageUp, 21.0), (KeyCode::End, 30.0), (KeyCode::Right, 30.0), (KeyCode::Home, 10.0), (KeyCode::Down, 10.0)];
+    for (key, to) in expected {
+        press_key(&mut engine, key, false);
+        assert_eq!(value(&engine, "slider"), to, "{key:?}");
+    }
+    // Nothing changed at the ends.
+    assert_eq!(num(&engine, "changes"), 7.0);
+    press_key(&mut engine, KeyCode::Tab, false);
+    press_key(&mut engine, KeyCode::Right, false);
+    assert_eq!(value(&engine, "fine"), 0.5);
+}
+
+#[test]
+fn a_date_is_chosen_with_the_keyboard() {
+    let mut engine = rml!(
+        import "../rml_components"
+        Node { id: root  DatePicker { id: date  _year: 2027  _month: 12 } }
+    );
+    engine.run_callbacks();
+    let mut choose = |keys: &[(KeyCode, bool)]| {
+        for &(key, shift) in keys.iter().chain(&[(KeyCode::Enter, false)]) { press_key(&mut engine, key, shift); }
+        text_of(&engine, "date", "text")
+    };
+    let [left, right, up, down, page_up, page_down, end] =
+        [KeyCode::Left, KeyCode::Right, KeyCode::Up, KeyCode::Down, KeyCode::PageUp, KeyCode::PageDown, KeyCode::End].map(|key| (key, false));
+    assert_eq!(choose(&[(KeyCode::Tab, false)]), "01.12.2027");
+    assert_eq!(choose(&[right, down]), "09.12.2027");
+    assert_eq!(choose(&[end, right]), "01.01.2028");
+    assert_eq!(choose(&[left]), "31.12.2027");
+    // The last day of a shorter month, of a leap year.
+    assert_eq!(choose(&[page_down, page_down]), "29.02.2028");
+    assert_eq!(choose(&[(KeyCode::PageUp, true)]), "28.02.2027");
+    assert_eq!(choose(&[down]), "07.03.2027");
+    assert_eq!(choose(&[up, page_up]), "28.01.2027");
+    assert_eq!(choose(&[page_up]), "28.12.2026");
+}

@@ -26,6 +26,9 @@ Rectangle {
     color placeholder_color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
     signal submit
     signal cancel
+    // Tab and Shift+Tab, for a field with `tab_stop: false`: they don't move the focus.
+    signal tab
+    signal backtab
     bool focused: $.text_field_root_input.focused
     bool cursor_blink: false
 
@@ -244,6 +247,10 @@ Rectangle {
                 // Escape cancels editing
                 KeyCode::Escape if pressed => {
                     emit(engine, $.text_field_root.id, "cancel");
+                    return;
+                }
+                KeyCode::Tab if pressed && !ctrl => {
+                    emit(engine, $.text_field_root.id, if shift { "backtab" } else { "tab" });
                     return;
                 }
                 _ => return,
