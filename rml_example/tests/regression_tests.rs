@@ -1779,3 +1779,82 @@ fn a_node_that_is_no_tab_stop_keeps_the_tab_key() {
     engine.dispatch_events(&key_press(KeyCode::Tab, ctrl));
     assert_eq!(focused_id(&engine), "input");
 }
+
+#[test]
+fn the_arrows_move_the_current_row_of_a_list() {
+    struct Rows(usize);
+    impl RmlTableModel for Rows {
+        fn row_count(&self) -> usize { self.0 }
+        fn col_count(&self) -> usize { 1 }
+        fn data(&self, row: usize, _col: usize, _role: &str) -> AbstractValue { AbstractValue::String(format!("row {row}")) }
+    }
+    let mut engine = rml!(
+        import "../rml_components"
+        Node {
+            id: root
+            width: 200
+            height: 200
+            number changes: 0
+            number activated: -1
+            signal show_last
+            on_show_last: $.list.current = 19.0
+            ListView {
+                id: list
+                width: 100
+                height: 100
+                model: rows
+                model.label: string
+                item_height: 20
+                pool_size: 7
+                tab_stop: true
+                on_current_changed: $.root.changes += 1.0
+                on_activate: $.root.activated = $.list.current
+                Rectangle {
+                    id: item
+                    string label: $.list.model.label
+                    width: 100
+                    height: 20
+                    MouseArea { anchors: fill  on_click: $.list.choose($.item.row) }
+                }
+            }
+        }
+    );
+    engine.attach_table_model("rows", Box::new(Rows(20)));
+    engine.run_callbacks();
+    engine.layout((200.0, 200.0));
+    let state = |engine: &RmlEngine| (engine.get_number_property_of_node("list", "current", 0.0), engine.get_number_property_of_node("list", "content_y", 0.0));
+    press_key(&mut engine, KeyCode::Tab, false);
+    assert_eq!(focused_id(&engine), "list");
+    // Nothing to activate yet.
+    press_key(&mut engine, KeyCode::Enter, false);
+    assert_eq!(num(&engine, "activated"), -1.0);
+    press_key(&mut engine, KeyCode::Down, false);
+    assert_eq!(state(&engine), (0.0, 0.0));
+    press_key(&mut engine, KeyCode::Up, false);
+    assert_eq!(state(&engine), (0.0, 0.0));
+    // The list scrolls to the row, as little as needed.
+    press_key(&mut engine, KeyCode::PageDown, false);
+    assert_eq!(state(&engine), (5.0, 20.0));
+    press_key(&mut engine, KeyCode::Up, false);
+    assert_eq!(state(&engine), (4.0, 20.0));
+    press_key(&mut engine, KeyCode::Enter, false);
+    assert_eq!(num(&engine, "activated"), 4.0);
+    press_key(&mut engine, KeyCode::End, false);
+    press_key(&mut engine, KeyCode::Down, false);
+    assert_eq!(state(&engine), (19.0, 300.0));
+    press_key(&mut engine, KeyCode::Home, false);
+    assert_eq!(state(&engine), (0.0, 0.0));
+    assert_eq!(num(&engine, "changes"), 5.0);
+    // A row the app makes current is shown too.
+    emit(&mut engine, "root", "show_last");
+    engine.run_callbacks();
+    assert_eq!(state(&engine), (19.0, 300.0));
+    // A click on a row: the arrows go on from it.
+    engine.set_focused_node("");
+    engine.layout((200.0, 200.0));
+    press(&mut engine, MouseButton::Left, 50.0, 30.0);
+    release(&mut engine, MouseButton::Left, 50.0, 30.0);
+    assert_eq!((focused_id(&engine).as_str(), state(&engine)), ("list", (16.0, 300.0)));
+    press_key(&mut engine, KeyCode::Down, false);
+    assert_eq!(state(&engine), (17.0, 300.0));
+}

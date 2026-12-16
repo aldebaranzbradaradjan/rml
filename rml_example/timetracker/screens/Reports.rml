@@ -15,6 +15,11 @@ Node {
     bool editing: false
     number edited: -1
 
+    fn open(row: f32) {
+        $.page.row = row;
+        emit(engine, $.page.id, "open");
+    }
+
     fn edit(row: f32) {
         // A row outside the model reads as "".
         $.page_name.text = $.reports.get(row, "name");
@@ -53,7 +58,7 @@ Node {
 
     fn close_popup() {
         $.page.editing = false;
-        engine.set_focused_node("");
+        $.page_list.focus();
     }
 
     Column {
@@ -121,6 +126,8 @@ Node {
                 model.times: string
                 model.tasks: string
                 item_height: 52
+                tab_stop: true
+                on_activate: $.page.open($.page_list.current)
                 pool_size: ($.page_frame.computed_height / 52.0).ceil() + 2.0
 
                 Rectangle {
@@ -129,13 +136,7 @@ Node {
                     height: 52
                     color: rgba(0, 0, 0, 0)
 
-                    MouseArea {
-                        anchors: fill
-                        on_click: {
-                            $.page.row = $.page_item.row;
-                            emit(engine, $.page.id, "open");
-                        }
-                    }
+                    MouseArea { anchors: fill  on_click: $.page.open($.page_item.row) }
 
                     Row {
                         anchors: fill
@@ -168,8 +169,10 @@ Node {
                                 Text { stretch: 1  elide: left  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.tasks }
                             }
                         }
+                        // Tab stops at the buttons of the current row only.
                         Button {
                             id: page_item_times
+                            tab_stop: $.page_list.current == $.page_item.row
                             width: 60
                             height: 26
                             text: tr("Temps")
@@ -178,15 +181,19 @@ Node {
                                 emit(engine, $.page.id, "open_times");
                             }
                         }
-                        Button { id: page_item_edit  width: 30  height: 26  text: "E"  on_click: $.page.edit($.page_item.row) }
+                        Button { id: page_item_edit  tab_stop: $.page_list.current == $.page_item.row  width: 30  height: 26  text: "E"  on_click: $.page.edit($.page_item.row) }
                         // The report leaves the list; its files stay.
                         Button {
                             id: page_item_delete
+                            tab_stop: $.page_list.current == $.page_item.row
                             width: 30
                             height: 26
                             text: "X"
                             base_color: $.palette.danger
-                            on_click: $.reports.remove($.page_item.row)
+                            on_click: {
+                                $.reports.remove($.page_item.row);
+                                $.page_list.focus();
+                            }
                         }
                     }
                 }

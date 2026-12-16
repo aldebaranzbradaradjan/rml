@@ -11,6 +11,60 @@ Node {
     number content_y: 0
     number _total_rows: 0
 
+    // With the keyboard, for a list that declares `tab_stop: true`: the arrows, Page Up / Down,
+    // Home and End move `current` (a row, -1: none), Enter or Space emits `activate`.
+    number current: -1
+    bool focused: false
+    signal activate
+
+    fn focus() {
+        engine.set_focused_node(&$.root.node_id);
+    }
+
+    // For the click on a row: the arrows go on from it.
+    fn choose(row: f32) {
+        $.root.current = row;
+        $.root.focus();
+    }
+
+    // Scroll as little as needed to show the current row.
+    fn show_current() {
+        let (row, item_h, view_h) = ($.root.current, $.root.item_height, $.root.computed_height);
+        if row < 0.0 || view_h <= 0.0 { return; }
+        let top = row * item_h;
+        let y = $.root.content_y.min(top).max(top + item_h - view_h);
+        if y != $.root.content_y {
+            $.root.content_y = y;
+            engine.virtual_list_scroll(&$.root.node_id, y);
+        }
+    }
+
+    on_key_down: {
+        use ::macroquad::input::KeyCode;
+        let Some(key) = get_key_event!(engine) else { return; };
+        let (row, last) = ($.root.current, $.root._total_rows - 1.0);
+        // Its press, then its repetition while held.
+        if last < 0.0 || !engine.is_key_active(key, engine.now()) { return; }
+        let page = ($.root.computed_height / $.root.item_height).floor().max(1.0);
+        let to = match key {
+            KeyCode::Up if row < 0.0 => last,
+            KeyCode::Up => row - 1.0,
+            KeyCode::Down => row + 1.0,
+            KeyCode::PageUp => row - page,
+            KeyCode::PageDown => row + page,
+            KeyCode::Home => 0.0,
+            KeyCode::End => last,
+            KeyCode::Enter | KeyCode::KpEnter | KeyCode::Space => {
+                if engine.is_key_pressed(key) && row >= 0.0 && row <= last {
+                    emit(engine, $.root.id, "activate");
+                }
+                return;
+            }
+            _ => return,
+        };
+        $.root.current = to.clamp(0.0, last);
+    }
+
     // ── Pool Repeater ─────────────────────────────────────────────────────────
     // model is renamed root_lv_pool → {id}_lv_pool at instantiation.
     // The caller's Children become the per-slot delegate template.
@@ -18,6 +72,22 @@ Node {
         id: root_pool_rep
         model: root_lv_pool
         Children { id: root_slot, replace: true }
+    }
+
+    // ── Focus: around the current row, or the list when there is none ─────────
+    Rectangle {
+        id: root_focus_frame
+        number current: $.root.current
+        on_current_changed: $.root.show_current()
+        bool has_row: $.root.current >= 0.0 && $.root.current < $.root._total_rows
+        visible: $.root.focused
+        y: if $.root_focus_frame.has_row { $.root.current * $.root.item_height - $.root.content_y } else { 0.0 }
+        width: $.root.computed_width
+        height: if $.root_focus_frame.has_row { $.root.item_height } else { $.root.computed_height }
+        radius: $.palette_number("radius_sm", 4.0)
+        color: rgba(0, 0, 0, 0)
+        border_width: 2
+        border_color: $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255))
     }
 
     // ── Wheel scroll MouseArea (topmost z so it captures before children) ─────

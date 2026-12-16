@@ -42,6 +42,7 @@ Node {
 
     // ── Tasks ─────────────────────────────────────────────────────────────────
     fn select(row: f32) {
+        $.page_list.current = row;
         $.session.selected = row;
         $.page.task = [$.tasks.get(row, "activity"), $.tasks.get(row, "category"), $.tasks.get(row, "tag")].join("\t");
     }
@@ -86,7 +87,7 @@ Node {
 
     fn close_task() {
         $.page.edited = -1.0;
-        engine.set_focused_node("");
+        $.page_list.focus();
     }
 
     fn delete_task(row: f32) {
@@ -97,6 +98,7 @@ Node {
         } else if selected > row {
             $.page.select(selected - 1.0);
         }
+        $.page_list.focus();
     }
 
     fn tick() {
@@ -205,6 +207,8 @@ Node {
                 model.category: string
                 model.tag: string
                 item_height: 36
+                tab_stop: true
+                on_current_changed: $.page.select($.page_list.current)
                 pool_size: ($.page_frame.computed_height / 36.0).ceil() + 2.0
 
                 Rectangle {
@@ -214,7 +218,7 @@ Node {
                     color: if $.session.selected == $.page_item.row { let c = $.palette.accent; Color::new(c.r, c.g, c.b, 0.2) }
                         else { Color::from_rgba(0, 0, 0, 0) }
 
-                    MouseArea { anchors: fill  on_click: $.page.select($.page_item.row) }
+                    MouseArea { anchors: fill  on_click: $.page_list.choose($.page_item.row) }
 
                     // The three columns share what the buttons leave.
                     Row {
@@ -226,9 +230,11 @@ Node {
                         Text { stretch: 1  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.activity }
                         Text { stretch: 1  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.category }
                         Text { stretch: 1  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.tag }
-                        Button { id: page_item_edit  width: 30  height: 26  text: "E"  on_click: $.page.edit_task($.page_item.row) }
+                        // Tab stops at the buttons of the current row only.
+                        Button { id: page_item_edit  tab_stop: $.page_list.current == $.page_item.row  width: 30  height: 26  text: "E"  on_click: $.page.edit_task($.page_item.row) }
                         Button {
                             id: page_item_delete
+                            tab_stop: $.page_list.current == $.page_item.row
                             width: 30
                             height: 26
                             text: "X"
