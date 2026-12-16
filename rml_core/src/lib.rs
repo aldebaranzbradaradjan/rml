@@ -4,6 +4,7 @@ pub mod color;
 pub mod draw;
 pub mod drive;
 pub mod events;
+pub mod i18n;
 pub mod layout;
 pub mod model;
 pub mod names;
@@ -188,6 +189,7 @@ pub struct RmlEngine {
     fonts: HashMap<String, macroquad::prelude::Font>,
     default_font: Option<String>,
     textures: HashMap<String, macroquad::prelude::Texture2D>,
+    translations: i18n::Translations,
 
     models: HashMap<String, StoredModel>,
     virtual_views: HashMap<String, VirtualView>,
@@ -289,6 +291,7 @@ impl RmlEngine {
             fonts: HashMap::new(),
             default_font: None,
             textures: HashMap::new(),
+            translations: Default::default(),
             models: HashMap::new(),
             virtual_views: HashMap::new(),
             loader_of: HashMap::new(),
@@ -2697,6 +2700,7 @@ pub mod prelude {
         get_mouse_event_pos,
         get_mouse_wheel_delta_x,
         get_mouse_wheel_delta_y,
+        i18n::system_language,
         invert_color,
         lighter_color,
         parse_color,

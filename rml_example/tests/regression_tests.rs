@@ -1635,3 +1635,57 @@ fn using_a_page_not_loaded_is_reported() {
         set_bool(&mut engine, "root", "shown", false);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Translation
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_texts_follow_the_language() {
+    let mut engine = rml!(
+        import "../rml_components"
+        Node {
+            id: root
+            number count: 1
+            string lines: tr("{n} lignes", n: $.root.count)
+            string named: tr("{who} : {what}", who: double($.root.count), what: tr("rien"))
+            fn double(x: f32) -> f32 { $.root.count + x }
+            fn title() -> String { tr("rien") }
+            string from_fn: title()
+            Popup { id: popup  confirm_label: tr("rien") }
+        }
+    );
+    let texts = |engine: &RmlEngine| {
+        [("root", "lines"), ("root", "named"), ("root", "from_fn"), ("popup", "confirm_label"), ("popup", "cancel_label")]
+            .map(|(node, name)| text_of(engine, node, name))
+    };
+    assert_eq!(texts(&engine), ["1 lignes", "2 : rien", "rien", "rien", "Annuler"]);
+    let en = "\"rien\" = \"nothing\"\n\"Annuler\" = \"Cancel\"\n\"{who} : {what}\" = \"{what}: {who}\"\n\
+              \"{n} lignes\" = { one = \"{n} line\", other = \"{n} lines\" }";
+    engine.add_language("en", en).unwrap();
+    engine.set_language("en");
+    engine.run_callbacks();
+    assert_eq!(texts(&engine), ["1 line", "nothing: 2", "nothing", "nothing", "Cancel"]);
+    engine.set_property_of_node("root", "count", AbstractValue::Number(3.0));
+    engine.run_callbacks();
+    assert_eq!(texts(&engine)[0], "3 lines");
+    engine.set_language("");
+    engine.run_callbacks();
+    assert_eq!(texts(&engine)[..2], ["3 lignes", "6 : rien"]);
+}
+
+#[test]
+fn a_text_has_a_translation_by_context() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            string time: tr("Temps")
+            string weather: tr("Temps", context: "météo")
+            string other: tr("Temps", context: "sport")
+        }
+    );
+    engine.add_language("en", "\"Temps\" = \"Time\"\n[\"@météo\"]\n\"Temps\" = \"Weather\"").unwrap();
+    engine.set_language("en");
+    engine.run_callbacks();
+    assert_eq!(["time", "weather", "other"].map(|name| text_of(&engine, "root", name)), ["Time", "Weather", "Time"]);
+}

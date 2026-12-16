@@ -65,14 +65,25 @@ Node {
         Row {
             anchors: left | right
             height: 36
+            spacing: 8
 
-            Text { stretch: 1  font_size: 22  color: $.palette.text  text: "Rapports" }
+            Text { stretch: 1  font_size: 22  color: $.palette.text  text: tr("Rapports") }
+            Button {
+                id: page_language_btn
+                width: 44
+                height: 36
+                text: if engine.language() == "fr" { "EN" } else { "FR" }
+                on_click: {
+                    let other = if engine.language() == "fr" { "en" } else { "fr" };
+                    engine.set_language(other);
+                }
+            }
             Button {
                 id: page_new_btn
                 visible: $.page_list._total_rows > 0.0
                 width: 160
                 height: 36
-                text: "Nouveau rapport"
+                text: tr("Nouveau rapport")
                 on_click: $.page.edit(-1.0)
             }
         }
@@ -95,9 +106,9 @@ Node {
                 Text {
                     font_size: 15
                     color: $.palette.text_muted
-                    text: "Aucun rapport : un rapport réunit des tâches et le temps passé dessus."
+                    text: tr("Aucun rapport : un rapport réunit des tâches et le temps passé dessus.")
                 }
-                Button { id: page_first_btn  width: 180  height: 36  text: "Créer un rapport"  on_click: $.page.edit(-1.0) }
+                Button { id: page_first_btn  width: 180  height: 36  text: tr("Créer un rapport")  on_click: $.page.edit(-1.0) }
             }
 
             ListView {
@@ -146,14 +157,14 @@ Node {
                                 anchors: left | right
                                 spacing: 4
 
-                                Text { font_size: 13  color: $.palette.text_muted  text: "temps :" }
+                                Text { font_size: 13  color: $.palette.text_muted  text: tr("temps :") }
                                 Text { stretch: 1  elide: left  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.times }
                             }
                             Row {
                                 anchors: left | right
                                 spacing: 4
 
-                                Text { font_size: 13  color: $.palette.text_muted  text: "tâches :" }
+                                Text { font_size: 13  color: $.palette.text_muted  text: tr("tâches :") }
                                 Text { stretch: 1  elide: left  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.tasks }
                             }
                         }
@@ -161,7 +172,7 @@ Node {
                             id: page_item_times
                             width: 60
                             height: 26
-                            text: "Temps"
+                            text: tr("Temps")
                             on_click: {
                                 $.page.row = $.page_item.row;
                                 emit(engine, $.page.id, "open_times");
@@ -186,11 +197,11 @@ Node {
     Popup {
         id: page_popup
         visible: $.page.editing
-        title: if $.page.edited >= 0.0 { "Modifier le rapport" } else { "Nouveau rapport" }
+        title: if $.page.edited >= 0.0 { tr("Modifier le rapport") } else { tr("Nouveau rapport") }
         box_width: 520
         box_height: 320
         box_top: 100
-        confirm_label: "Enregistrer"
+        confirm_label: tr("Enregistrer")
         on_confirm: $.page.save()
         on_cancel: $.page.close_popup()
 
@@ -199,10 +210,10 @@ Node {
             top_margin: $.page_popup.box_top + 60.0
             spacing: 8
 
-            TextField { id: page_name  width: 460  placeholder: "Nom"  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
-            TextField { id: page_description  width: 460  placeholder: "Description"  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
-            TextField { id: page_times  width: 460  placeholder: "Fichier des temps : temps_{yyyy}-{mm}.csv, {dd} {hh} {ww}…"  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
-            TextField { id: page_tasks  width: 460  placeholder: "Fichier des tâches (vide : <nom>_taches.csv)"  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
+            TextField { id: page_name  width: 460  placeholder: tr("Nom")  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
+            TextField { id: page_description  width: 460  placeholder: tr("Description")  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
+            TextField { id: page_times  width: 460  placeholder: tr("Fichier des temps : temps_{yyyy}-{mm}.csv, {dd} {hh} {ww}…")  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
+            TextField { id: page_tasks  width: 460  placeholder: tr("Fichier des tâches (vide : <nom>_taches.csv)")  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
         }
     }
 }

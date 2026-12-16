@@ -1,0 +1,38 @@
+# Reports
+"Rapports" = "Reports"
+"Nouveau rapport" = "New report"
+"Modifier le rapport" = "Edit report"
+"Créer un rapport" = "Create a report"
+"Aucun rapport : un rapport réunit des tâches et le temps passé dessus." = "No report yet: a report gathers tasks and the time spent on them."
+"temps :" = "times:"
+"tâches :" = "tasks:"
+"Temps" = "Times"
+"Nom" = "Name"
+"Description" = "Description"
+"Fichier des temps : temps_{yyyy}-{mm}.csv, {dd} {hh} {ww}…" = "File of the times: times_{yyyy}-{mm}.csv, {dd} {hh} {ww}…"
+"Fichier des tâches (vide : <nom>_taches.csv)" = "File of the tasks (empty: <name>_taches.csv)"
+"Enregistrer" = "Save"
+
+# Tracker
+"< Rapports" = "< Reports"
+"Activité" = "Activity"
+"Catégorie" = "Category"
+"Étiquette" = "Tag"
+"Ajouter" = "Add"
+"Ajoute une tâche : activité, catégorie, étiquette." = "Add a task: activity, category, tag."
+"Modifier la tâche" = "Edit task"
+"Choisis une tâche dans la liste." = "Choose a task in the list."
+"depuis {time}" = "since {time}"
+"Ce qui a été fait" = "What was done"
+"Les sessions sont ajoutées à {file}." = "Sessions are added to {file}."
+"Ajouté à {file} : {task}, {minutes} min." = "Added to {file}: {task}, {minutes} min."
+"Impossible d'écrire dans {file}." = "Can't write to {file}."
+
+# Times
+"< Retour" = "< Back"
+"Temps : {report}" = "Times: {report}"
+"Ajouter une ligne" = "Add a line"
+"Supprimer la ligne" = "Delete the line"
+"{n} lignes" = { one = "{n} line", other = "{n} lines" }
+"{file} · double-clic ou Entrée : modifier · Suppr : effacer" = "{file} · double-click or Enter: edit · Del: clear"
+"Activité\tDébut\tFin\tMinutes\tCatégorie\tDescription\tÉtiquettes" = "Activity\tStart\tEnd\tMinutes\tCategory\tDescription\tTags"

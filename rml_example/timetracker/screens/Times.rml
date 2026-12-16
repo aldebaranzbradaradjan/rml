@@ -22,13 +22,14 @@ Node {
         }
         engine.attach_table_model("time_files", Box::new(Labels(files)));
         $.page_files.selected = current.clone();
-        $.page.title = format!("Temps : {}", $.reports.get(row, "name"));
+        $.page.title = tr("Temps : {report}", report: $.reports.get(row, "name"));
         $.page.show(current);
     }
 
     fn show(file: String) {
         let times = TimesSheet::load(&file);
-        $.page.columns = times.titles();
+        $.page.columns = times.titles()
+            .unwrap_or_else(|| tr("Activité\tDébut\tFin\tMinutes\tCatégorie\tDescription\tÉtiquettes"));
         engine.attach_table_model("times", Box::new(times));
         $.page.file = file;
         $.page_sheet.cancel();
@@ -46,7 +47,7 @@ Node {
         let rows = $.times.row_count();
         let minutes = |row| engine.model_get_cell("times", row, MINUTES, "value").to_string().trim().parse::<f64>().ok();
         let minutes = (0..rows).filter_map(minutes).sum::<f64>().round() as i64;
-        $.page.total = format!("{rows} ligne{} · {} h {:02} min", if rows > 1 { "s" } else { "" }, minutes / 60, minutes % 60);
+        $.page.total = format!("{} · {} h {:02} min", tr("{n} lignes", n: rows), minutes / 60, minutes % 60);
     }
 
     fn add_line() {
@@ -77,7 +78,7 @@ Node {
             anchors: left | right
             spacing: 12
 
-            Button { id: page_back_btn  width: 110  height: 32  text: "< Retour"  on_click: $.page.close() }
+            Button { id: page_back_btn  width: 110  height: 32  text: tr("< Retour")  on_click: $.page.close() }
             Text { stretch: 1  elide: right  font_size: 20  color: $.palette.text  text: $.page.title }
             ComboBox { id: page_files  width: 240  model_name: "time_files"  on_change: $.page.show($.page_files.selected) }
         }
@@ -86,12 +87,12 @@ Node {
             anchors: left | right
             spacing: 8
 
-            Button { id: page_add_btn  width: 150  height: 32  text: "Ajouter une ligne"  on_click: $.page.add_line() }
+            Button { id: page_add_btn  width: 150  height: 32  text: tr("Ajouter une ligne")  on_click: $.page.add_line() }
             Button {
                 id: page_delete_btn
                 width: 170
                 height: 32
-                text: "Supprimer la ligne"
+                text: tr("Supprimer la ligne")
                 base_color: $.palette.danger
                 enabled: $.page_sheet.row < $.page_sheet_grid._total_rows
                 on_click: $.page.delete_line()
@@ -116,7 +117,7 @@ Node {
             elide: left
             font_size: 13
             color: $.palette.text_muted
-            text: format!("{} · double-clic ou Entrée : modifier · Suppr : effacer", $.page.file)
+            text: tr("{file} · double-clic ou Entrée : modifier · Suppr : effacer", file: $.page.file)
         }
     }
 }

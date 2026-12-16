@@ -183,6 +183,8 @@ The parts listed below barely works for some.
 
 * `Loader`: creates its child, a page, while `active` (true by default) and removes it otherwise, with its bindings, timers and state: `Loader { id: times_loader  active: $.root.screen == "times"  on_loaded: $.times_page.open()  Times { id: times_page } }`. The page is used by its id, as any node, checked at compile time. Not loaded, its properties read as empty (a binding follows when it is loaded), a write is lost and a function called still runs: in debug, both are reported on stderr; `$.times_loader.loaded` tells. One page per Loader, not in a Repeater's delegate; what must outlive the page belongs outside it ✅
 
+* Translation: `tr("Bonjour {name}", name: $.user.text)`, as Qt's `qsTr`: the text is its own key, shown as it is when not translated, and a binding follows the language (a text assigned by a handler doesn't). The argument `n` chooses the plural. A language is a TOML file, `"Rapports" = "Reports"`, `"{n} lignes" = { one = "{n} line", other = "{n} lines" }`, added with `engine.add_language("en", include_str!("../lang/en.toml"))` and shown with `engine.set_language("en")`; `system_language()` gives the system's. The same text is translated once; where it means something else, `tr("Temps", context: "météo")` has its translation in the section `["@météo"]`. `cargo run -p rml_tr -- --source fr <app dir>` adds the texts the files of `<app dir>/lang` lack, and those of the components it imports to theirs, and reports those not translated or not used anymore (`--check`: only fail). Two plural forms, left to right only ✅
+
 * Custom event definitions ✅
 
 * Implement rapid setter / getter $ macro ( $.draggable.x = new_x; ) there is some limitations but it's a start ✅

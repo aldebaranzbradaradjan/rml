@@ -34,7 +34,7 @@ Rectangle {
         Text {
             anchors: left | vertical_center
             margins: 10
-            text: "Couper"
+            text: tr("Couper")
             font_size: 13
             color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
         }
@@ -57,7 +57,7 @@ Rectangle {
         Text {
             anchors: left | vertical_center
             margins: 10
-            text: "Copier"
+            text: tr("Copier")
             font_size: 13
             color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
         }
@@ -80,7 +80,7 @@ Rectangle {
         Text {
             anchors: left | vertical_center
             margins: 10
-            text: "Coller"
+            text: tr("Coller")
             font_size: 13
             color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
         }

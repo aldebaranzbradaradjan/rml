@@ -6,8 +6,8 @@ Rectangle {
     color: $.palette_color("overlay", Color::from_rgba(0, 0, 0, 90))
     bool visible: false
     string title: "Popup"
-    string confirm_label: "Valider"
-    string cancel_label: "Annuler"
+    string confirm_label: tr("Valider")
+    string cancel_label: tr("Annuler")
     number box_width: 380
     number box_height: 200
     number box_top: 190

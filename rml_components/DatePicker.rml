@@ -47,11 +47,11 @@ Rectangle {
         let m = $.dp_root._month as u32;
         let y = $.dp_root._year as u32;
         let mn = match m {
-            1  => "Janvier",   2  => "Fevrier",   3  => "Mars",
-            4  => "Avril",     5  => "Mai",        6  => "Juin",
-            7  => "Juillet",   8  => "Aout",       9  => "Septembre",
-            10 => "Octobre",   11 => "Novembre",   12 => "Decembre",
-            _  => "?",
+            1  => tr("Janvier"),   2  => tr("Fevrier"),   3  => tr("Mars"),
+            4  => tr("Avril"),     5  => tr("Mai"),        6  => tr("Juin"),
+            7  => tr("Juillet"),   8  => tr("Aout"),       9  => tr("Septembre"),
+            10 => tr("Octobre"),   11 => tr("Novembre"),   12 => tr("Decembre"),
+            _  => "?".to_string(),
         };
         format!("{} {}", mn, y)
     }
@@ -170,7 +170,7 @@ Rectangle {
             color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
-                text: "Lu"
+                text: tr("Lu")
                 font_size: 11
                 color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
@@ -181,7 +181,7 @@ Rectangle {
             color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
-                text: "Ma"
+                text: tr("Ma")
                 font_size: 11
                 color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
@@ -192,7 +192,7 @@ Rectangle {
             color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
-                text: "Me"
+                text: tr("Me")
                 font_size: 11
                 color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
@@ -203,7 +203,7 @@ Rectangle {
             color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
-                text: "Je"
+                text: tr("Je")
                 font_size: 11
                 color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
@@ -214,7 +214,7 @@ Rectangle {
             color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
-                text: "Ve"
+                text: tr("Ve")
                 font_size: 11
                 color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
@@ -225,7 +225,7 @@ Rectangle {
             color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
-                text: "Sa"
+                text: tr("Sa")
                 font_size: 11
                 color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }
@@ -236,7 +236,7 @@ Rectangle {
             color: Color::from_rgba(0, 0, 0, 0)
             Text {
                 anchors: center
-                text: "Di"
+                text: tr("Di")
                 font_size: 11
                 color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
             }

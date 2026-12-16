@@ -1,0 +1,9 @@
+[package]
+name = "rml_tr"
+version = "0.1.0"
+edition = "2021"
+description = "Keeps the language files of an RML app up to date with the texts its code gives to `tr`"
+
+[dependencies]
+proc-macro2 = { version = "1.0", features = ["span-locations"] }
+toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde"] }

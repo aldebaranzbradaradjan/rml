@@ -9,6 +9,8 @@ macroquad = { version = "0.4.16" }
 indexmap = "2.9.0"
 slotmap = "1.1"
 foldhash = "0.1"
+# The language files (src/i18n.rs).
+toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde"] }
 
 [features]
 # Measure the time spent in each step of a frame (`RmlEngine::take_timing`).

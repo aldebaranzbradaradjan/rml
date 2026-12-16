@@ -11,6 +11,7 @@ use syn::parse::ParseStream;
 use syn::{Ident, Lit, LitStr};
 
 use crate::format::{is_method_or_path_call, mark_keep_binding};
+use crate::i18n::translate_calls;
 use crate::parse::load_components_from_path;
 use crate::structs::*;
 
@@ -222,6 +223,7 @@ impl Expander {
         let err = |msg: String| syn::Error::new(use_span, format!("component `{}` ({}): {}", def.name, def.path, msg));
         let text = std::fs::read_to_string(&def.path).map_err(|e| err(e.to_string()))?;
         let tokens: TokenStream = text.parse().map_err(|e: proc_macro2::LexError| err(e.to_string()))?;
+        let tokens = translate_calls(tokens).map_err(|e| err(e.to_string()))?;
         let RmlParser { root_node: root, components: imported } = parse_component(tokens.clone(), def, use_span)?;
         let root_id = root.explicit_id().unwrap_or_default();
         check_component_ids(&root, &root_id, true).map_err(err)?;

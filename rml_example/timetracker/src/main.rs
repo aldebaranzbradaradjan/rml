@@ -116,6 +116,16 @@ async fn main() {
 
     engine.attach_table_model("reports", Box::new(TabFile::load("rapports.csv", REPORT_ROLES)));
 
+    // The texts of the code are in French.
+    for (language, texts) in [
+        ("en", include_str!("../../../rml_components/lang/en.toml")),
+        ("en", include_str!("../lang/en.toml")),
+        ("fr", include_str!("../lang/fr.toml")),
+    ] {
+        engine.add_language(language, texts).unwrap();
+    }
+    engine.set_language(if system_language() == "fr" { "fr" } else { "en" });
+
     let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");

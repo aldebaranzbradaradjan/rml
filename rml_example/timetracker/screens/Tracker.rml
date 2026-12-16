@@ -30,7 +30,7 @@ Node {
         $.page.select(selected);
         $.page.tick();
         $.page.name = $.reports.get(report, "name");
-        $.page.status = format!("Les sessions sont ajoutées à {times}.");
+        $.page.status = tr("Les sessions sont ajoutées à {file}.", file: times);
         $.page.times_file = times;
         $.page_activity.focus()
     }
@@ -131,10 +131,10 @@ Node {
         let session = [activity, start, end, minutes.to_string(), category, $.page_done.text, tag];
         if let Err(e) = add_session(&file, session) {
             eprintln!("{file}: {e}");
-            $.page.status = format!("Impossible d'écrire dans {file}.");
+            $.page.status = tr("Impossible d'écrire dans {file}.", file);
             return;
         }
-        $.page.status = format!("Ajouté à {file} : {}, {minutes} min.", $.page.label(task));
+        $.page.status = tr("Ajouté à {file} : {task}, {minutes} min.", file, task: $.page.label(task), minutes);
         $.session.running = false;
         $.page.resume();
     }
@@ -164,19 +164,19 @@ Node {
             spacing: 12
 
             // Not during a session: its clock runs.
-            Button { id: page_back_btn  width: 110  height: 32  text: "< Rapports"  enabled: !$.session.running  on_click: $.page.close() }
+            Button { id: page_back_btn  width: 110  height: 32  text: tr("< Rapports")  enabled: !$.session.running  on_click: $.page.close() }
             Text { stretch: 1  elide: right  font_size: 20  color: $.palette.text  text: $.page.name }
-            Button { id: page_times_btn  width: 90  height: 32  text: "Temps"  on_click: emit(engine, $.page.id, "open_times") }
+            Button { id: page_times_btn  width: 90  height: 32  text: tr("Temps")  on_click: emit(engine, $.page.id, "open_times") }
         }
 
         Row {
             anchors: left | right
             spacing: 8
 
-            TextField { id: page_activity  stretch: 1  min_width: 80  max_width: 150  placeholder: "Activité"  on_submit: $.page.add_task() }
-            TextField { id: page_category  stretch: 1  min_width: 100  max_width: 150  placeholder: "Catégorie"  on_submit: $.page.add_task() }
-            TextField { id: page_tag  stretch: 10  placeholder: "Étiquette"  on_submit: $.page.add_task() }
-            Button { id: page_add_btn  stretch: 1  min_width: 80  height: 36  text: "Ajouter"  on_click: $.page.add_task() }
+            TextField { id: page_activity  stretch: 1  min_width: 80  max_width: 150  placeholder: tr("Activité")  on_submit: $.page.add_task() }
+            TextField { id: page_category  stretch: 1  min_width: 100  max_width: 150  placeholder: tr("Catégorie")  on_submit: $.page.add_task() }
+            TextField { id: page_tag  stretch: 10  placeholder: tr("Étiquette")  on_submit: $.page.add_task() }
+            Button { id: page_add_btn  stretch: 1  min_width: 80  height: 36  text: tr("Ajouter")  on_click: $.page.add_task() }
         }
 
         Rectangle {
@@ -193,7 +193,7 @@ Node {
                 anchors: center
                 font_size: 15
                 color: $.palette.text_muted
-                text: "Ajoute une tâche : activité, catégorie, étiquette."
+                text: tr("Ajoute une tâche : activité, catégorie, étiquette.")
             }
 
             ListView {
@@ -264,14 +264,14 @@ Node {
                         color: $.palette.text
                         text: if $.session.running { $.page.label($.session.task) }
                             else if $.session.selected >= 0.0 { $.page.label($.page.task) }
-                            else { "Choisis une tâche dans la liste.".to_string() }
+                            else { tr("Choisis une tâche dans la liste.") }
                     }
                     Text {
                         anchors: left | right
                         elide: right
                         font_size: 13
                         color: $.palette.text_muted
-                        text: if $.session.running { format!("depuis {}", $.session.start.get(11..16).unwrap_or("")) } else { String::new() }
+                        text: if $.session.running { tr("depuis {time}", time: $.session.start.get(11..16).unwrap_or("")) } else { String::new() }
                     }
                 }
                 Text { font_size: 28  color: $.palette.text  text: $.page.elapsed }
@@ -293,7 +293,7 @@ Node {
     Popup {
         id: page_edit_popup
         visible: $.page.edited >= 0.0
-        title: "Modifier la tâche"
+        title: tr("Modifier la tâche")
         box_width: 560
         on_confirm: $.page.save_task()
         on_cancel: $.page.close_task()
@@ -303,18 +303,18 @@ Node {
             top_margin: $.page_edit_popup.box_top + 70.0
             spacing: 8
 
-            TextField { id: page_edit_activity  width: 168  placeholder: "Activité"  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
-            TextField { id: page_edit_category  width: 168  placeholder: "Catégorie"  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
-            TextField { id: page_edit_tag  width: 168  placeholder: "Étiquette"  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
+            TextField { id: page_edit_activity  width: 168  placeholder: tr("Activité")  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
+            TextField { id: page_edit_category  width: 168  placeholder: tr("Catégorie")  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
+            TextField { id: page_edit_tag  width: 168  placeholder: tr("Étiquette")  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
         }
     }
 
     Popup {
         id: page_stop_popup
         visible: $.page.stopping
-        title: "Description"
+        title: tr("Description")
         box_width: 460
-        confirm_label: "Enregistrer"
+        confirm_label: tr("Enregistrer")
         on_confirm: $.page.save_session()
         on_cancel: $.page.resume()
 
@@ -330,7 +330,7 @@ Node {
             anchors: horizontal_center | top
             top_margin: $.page_stop_popup.box_top + 78.0
             width: 420
-            placeholder: "Ce qui a été fait"
+            placeholder: tr("Ce qui a été fait")
             on_submit: $.page.save_session()
             on_cancel: $.page.resume()
         }

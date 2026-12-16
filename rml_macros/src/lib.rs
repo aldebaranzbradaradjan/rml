@@ -15,6 +15,7 @@ use quote::quote;
 mod codegen;
 mod expand;
 mod format;
+mod i18n;
 mod parse;
 mod structs;
 use structs::*;
@@ -33,7 +34,7 @@ pub fn rml(input: TokenStream) -> TokenStream {
 
 fn expand_rml(input: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {
     parse::reset_tracked_files();
-    let parsed: RmlParser = syn::parse2(input)?;
+    let parsed: RmlParser = syn::parse2(i18n::translate_calls(input)?)?;
     let mut tree = expand::Expander::default().expand_root(parsed)?;
     expand::check_loaders(&mut tree)?;
     expand::check_unique_ids(&tree)?;

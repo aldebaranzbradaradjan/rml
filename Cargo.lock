@@ -412,6 +412,7 @@ dependencies = [
  "macroquad",
  "rml_types",
  "slotmap",
+ "toml",
 ]
 
 [[package]]
@@ -442,6 +443,14 @@ dependencies = [
  "quote",
  "rml_types",
  "syn 2.0.101",
+]
+
+[[package]]
+name = "rml_tr"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "toml",
 ]
 
 [[package]]

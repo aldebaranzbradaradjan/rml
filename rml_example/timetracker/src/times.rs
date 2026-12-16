@@ -5,8 +5,9 @@ use crate::tab_file::*;
 use rml_core::prelude::*;
 use std::io::Write;
 
-/// The columns of a file of the times, titled when the file has no title line.
-const TIME_COLUMNS: &[&str] = &["Activité", "Début", "Fin", "Minutes", "Catégorie", "Description", "Étiquettes"];
+/// The columns of a file of the times: activity, start, end, minutes, category, description,
+/// tags.
+const COLUMNS: usize = 7;
 
 /// The columns of the start, of the end and of the minutes between them.
 const START: usize = 1;
@@ -14,7 +15,7 @@ const END: usize = 2;
 pub const MINUTES: usize = 3;
 
 /// Add a session (its fields in the order of the columns) at the end of the file.
-pub fn add_session(path: &str, fields: [String; 7]) -> std::io::Result<()> {
+pub fn add_session(path: &str, fields: [String; COLUMNS]) -> std::io::Result<()> {
     println!("{}", fields.join(" "));
     // A folder of the path (`{yyyy}/temps_{mm}.csv`) is made with the first line.
     make_folder(path);
@@ -74,13 +75,11 @@ impl TimesSheet {
         TimesSheet { path: path.to_string(), titles, rows }
     }
 
-    /// The titles of the columns, separated by tabs.
-    pub fn titles(&self) -> String {
-        let title = |column: usize| match &self.titles {
-            Some(titles) => titles.get(column).cloned().unwrap_or_default(),
-            None => TIME_COLUMNS[column].to_string(),
-        };
-        (0..TIME_COLUMNS.len()).map(title).collect::<Vec<_>>().join("\t")
+    /// The titles of the columns, separated by tabs, if the file has a title line.
+    pub fn titles(&self) -> Option<String> {
+        let mut titles = self.titles.clone()?;
+        titles.resize(COLUMNS, String::new());
+        Some(titles.join("\t"))
     }
 
     fn save(&self) {
@@ -94,7 +93,7 @@ impl RmlTableModel for TimesSheet {
     }
 
     fn col_count(&self) -> usize {
-        TIME_COLUMNS.len()
+        COLUMNS
     }
 
     fn data(&self, row: usize, column: usize, role: &str) -> AbstractValue {
@@ -124,7 +123,7 @@ impl RmlTableModel for TimesSheet {
 
     /// An empty line.
     fn insert_row(&mut self, at: usize, _: &[(&str, AbstractValue)]) -> bool {
-        self.rows.insert(at, vec![String::new(); TIME_COLUMNS.len()]);
+        self.rows.insert(at, vec![String::new(); COLUMNS]);
         self.save();
         true
     }
@@ -151,7 +150,7 @@ mod tests {
         )
         .unwrap();
         let mut sheet = TimesSheet::load(path);
-        assert_eq!(sheet.titles(), "act\tdébut\tfin\tdurée\tcat\tdesc\téti");
+        assert_eq!(sheet.titles().unwrap(), "act\tdébut\tfin\tdurée\tcat\tdesc\téti");
         assert_eq!(sheet.row_count(), 1);
         sheet.set_data(0, 3, "value", AbstractValue::String("13".into()));
         let text = std::fs::read_to_string(path).unwrap();

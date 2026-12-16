@@ -125,7 +125,6 @@ impl Bindings {
         }
     }
 
-    #[inline]
     /// Whether a binding is being evaluated.
     pub(crate) fn evaluating(&self) -> bool {
         self.depth.get() > 0

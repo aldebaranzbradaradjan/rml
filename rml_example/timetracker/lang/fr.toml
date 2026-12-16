@@ -1,0 +1,2 @@
+# The code is written in French: only its plurals are here.
+"{n} lignes" = { one = "{n} ligne", other = "{n} lignes" }
