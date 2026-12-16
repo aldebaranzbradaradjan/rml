@@ -13,17 +13,17 @@ mod timing;
 
 use arena::ArenaNodeId;
 pub use arena::{ArenaNode, ArenaTree, ItemTypeEnum, NodeId, PropertyName};
-pub use names::{PropName, PropertyMap};
-use names::names;
-pub use layout::Geometry;
 pub use binding::BindingId;
 use binding::{Bindings, Job};
-pub use events::{EventManager, EventType, SystemEvent};
-pub use macroquad::miniquad::KeyMods;
-pub use model::RmlTableModel;
-use model::{FixedCountModel, ModelView, StoredModel, VirtualView};
-pub use properties::{AbstractValue, Property};
 pub use color::{color_to_hex, parse_color, rgb, rgba, ColorChannel};
+pub use events::{EventManager, EventType, SystemEvent};
+pub use layout::Geometry;
+pub use macroquad::miniquad::KeyMods;
+pub use model::{GridColumns, RmlTableModel};
+use model::{FixedCountModel, ModelView, StoredModel, VirtualView};
+use names::names;
+pub use names::{PropName, PropertyMap};
+pub use properties::{AbstractValue, Property};
 
 use macroquad::color::Color;
 use slotmap::{SecondaryMap, SlotMap};
@@ -246,13 +246,13 @@ pub struct RmlEngine {
 
     // ── Time spent per step (μs, reset by take_timing()), measured with the `timing`
     //    feature only: 0 without it ─────────────────────────────────────────────
-    pub t_ev_input:    u64, // update_from_macroquad + cache rebuild
-    pub t_ev_enter:    u64, // mouse enter/leave loop
-    pub t_ev_events:   u64, // event dispatch loop
-    pub t_ev_callbacks:u64, // run_callbacks + timers
-    pub t_draw_pass1:  u64,
-    pub t_draw_pass2:  u64,
-    pub t_layout:      u64, // layout, with the bindings it triggers
+    pub t_ev_input: u64,     // update_from_macroquad + cache rebuild
+    pub t_ev_enter: u64,     // mouse enter/leave loop
+    pub t_ev_events: u64,    // event dispatch loop
+    pub t_ev_callbacks: u64, // run_callbacks + timers
+    pub t_draw_pass1: u64,
+    pub t_draw_pass2: u64,
+    pub t_layout: u64, // layout, with the bindings it triggers
 }
 
 impl Default for RmlEngine {
@@ -307,19 +307,35 @@ impl RmlEngine {
             unsettled_frames: 0,
             drive: drive::DriveState::from_env(),
             layout_loop: None,
-            t_ev_input: 0, t_ev_enter: 0, t_ev_events: 0, t_ev_callbacks: 0,
-            t_draw_pass1: 0, t_draw_pass2: 0, t_layout: 0,
+            t_ev_input: 0,
+            t_ev_enter: 0,
+            t_ev_events: 0,
+            t_ev_callbacks: 0,
+            t_draw_pass1: 0,
+            t_draw_pass2: 0,
+            t_layout: 0,
         }
     }
 
     /// Take and reset all timing accumulators. Returns (input, enter, events, callbacks, pass1, pass2) in μs;
     /// the layout time (`t_layout`) is reset too. Measured with the `timing` feature only:
     /// all 0 without it.
-    pub fn take_timing(&mut self) -> (u64,u64,u64,u64,u64,u64) {
-        let r = (self.t_ev_input, self.t_ev_enter, self.t_ev_events, self.t_ev_callbacks,
-                 self.t_draw_pass1, self.t_draw_pass2);
-        self.t_ev_input = 0; self.t_ev_enter = 0; self.t_ev_events = 0; self.t_ev_callbacks = 0;
-        self.t_draw_pass1 = 0; self.t_draw_pass2 = 0; self.t_layout = 0;
+    pub fn take_timing(&mut self) -> (u64, u64, u64, u64, u64, u64) {
+        let r = (
+            self.t_ev_input,
+            self.t_ev_enter,
+            self.t_ev_events,
+            self.t_ev_callbacks,
+            self.t_draw_pass1,
+            self.t_draw_pass2,
+        );
+        self.t_ev_input = 0;
+        self.t_ev_enter = 0;
+        self.t_ev_events = 0;
+        self.t_ev_callbacks = 0;
+        self.t_draw_pass1 = 0;
+        self.t_draw_pass2 = 0;
+        self.t_layout = 0;
         r
     }
 
@@ -444,9 +460,16 @@ impl RmlEngine {
     /// ([`ItemTypeEnum::default_props`]). The `rml!` macro creates its nodes this way.
     pub fn create_node(&mut self, id: String, node_type: ItemTypeEnum) -> Option<NodeId> {
         let node = self.add_node(id.clone(), node_type, PropertyMap::default())?;
-        self.create_property(node, "node_name", AbstractValue::String(node_type.name().to_string()));
+        self.create_property(
+            node,
+            "node_name",
+            AbstractValue::String(node_type.name().to_string()),
+        );
         self.create_property(node, "node_id", AbstractValue::String(id));
-        for &(name, value) in rml_types::COMMON_PROPS.iter().chain(node_type.default_props()) {
+        for &(name, value) in rml_types::COMMON_PROPS
+            .iter()
+            .chain(node_type.default_props())
+        {
             self.create_property(node, name, value.into());
         }
         Some(node)
@@ -498,7 +521,9 @@ impl RmlEngine {
         match self.lookup(node_id_str) {
             Some(node_id) => {
                 self.binds.track_node(node_id);
-                self.arena.get_node(node_id).map_or(0, |node| node.children.len())
+                self.arena
+                    .get_node(node_id)
+                    .map_or(0, |node| node.children.len())
             }
             None => 0,
         }
@@ -524,7 +549,8 @@ impl RmlEngine {
     }
 
     pub fn get_children_str_ids_by_id(&self, node_id_str: &str) -> Option<Vec<ArenaNodeId>> {
-        self.lookup(node_id_str).map(|node_id| self.get_children_str_ids(node_id))
+        self.lookup(node_id_str)
+            .map(|node_id| self.get_children_str_ids(node_id))
     }
 
     pub fn get_nth_child_str_id(&self, node_id_str: &str, n: usize) -> String {
@@ -641,7 +667,10 @@ impl RmlEngine {
         for &nid in &removed {
             events.remove_handlers(nid);
         }
-        if events.get_focused_node().is_some_and(|f| !arena.contains(f)) {
+        if events
+            .get_focused_node()
+            .is_some_and(|f| !arena.contains(f))
+        {
             events.set_focused_node(None);
         }
         events.hovered_nodes.retain(|&n| arena.contains(n));
@@ -788,15 +817,28 @@ impl RmlEngine {
             }
         }
 
-        // Auto-refresh any virtual lists whose actual model was just (re)attached.
-        let view_names: Vec<String> = self
-            .virtual_views
-            .iter()
+        // The views whose actual model was just (re)attached show it from its start.
+        self.refresh_views_of(name, true);
+    }
+
+    /// Show again the virtual views (ListView, TableView) of model `name`: from its start if
+    /// `to_start`, where they are otherwise.
+    fn refresh_views_of(&mut self, name: &str, to_start: bool) {
+        let views: Vec<(String, bool)> = (self.virtual_views.iter())
             .filter(|(_, vv)| vv.actual_model == name)
-            .map(|(n, _)| n.clone())
+            .map(|(view, vv)| (view.clone(), vv.pool_cols > 0))
             .collect();
-        for view_name in view_names {
-            self.virtual_list_scroll(&view_name, 0.0);
+        for (view, grid) in views {
+            match (grid, to_start) {
+                (true, true) => {
+                    self.set_property_of_node(&view, "scroll_x", AbstractValue::Number(0.0));
+                    self.set_property_of_node(&view, "scroll_y", AbstractValue::Number(0.0));
+                    self.virtual_grid_scroll(&view, 0.0, 0.0);
+                }
+                (true, false) => self.virtual_grid_refresh(&view),
+                (false, true) => self.virtual_list_scroll(&view, 0.0),
+                (false, false) => self.virtual_list_refresh(&view),
+            }
         }
     }
 
@@ -825,15 +867,7 @@ impl RmlEngine {
         self.model_notify(name, new_key);
 
         // Refresh virtual lists tracking this model
-        let view_names: Vec<String> = self
-            .virtual_views
-            .iter()
-            .filter(|(_, vv)| vv.actual_model == name)
-            .map(|(n, _)| n.clone())
-            .collect();
-        for view_name in view_names {
-            self.virtual_list_refresh(&view_name);
-        }
+        self.refresh_views_of(name, false);
     }
 
     /// Remove the row at `row` (position in the keys array) from a 1-D model.
@@ -874,15 +908,7 @@ impl RmlEngine {
         }
 
         // Refresh virtual lists tracking this model
-        let view_names: Vec<String> = self
-            .virtual_views
-            .iter()
-            .filter(|(_, vv)| vv.actual_model == name)
-            .map(|(n, _)| n.clone())
-            .collect();
-        for view_name in view_names {
-            self.virtual_list_refresh(&view_name);
-        }
+        self.refresh_views_of(name, false);
     }
 
     /// Delete all UI nodes and recreate them from the model's current state.
@@ -994,27 +1020,23 @@ impl RmlEngine {
     /// model is left alone.
     pub fn model_notify_cell(&mut self, name: &str, row: usize, col: usize) {
         let cols = match self.models.get(name) {
-            Some(StoredModel { kind: Some(m), .. }) if row < m.row_count() && col < m.col_count() => m.col_count(),
+            Some(StoredModel { kind: Some(m), .. })
+                if row < m.row_count() && col < m.col_count() =>
+            {
+                m.col_count()
+            }
             _ => return,
         };
         // key = sequential position in the grid (position in keys array == key for fixed grids)
         let key_pos = row * cols + col;
-        let key = match self.models.get(name) {
-            Some(m) if key_pos < m.keys.len() => m.keys[key_pos],
-            _ => return,
-        };
-        self.model_notify(name, key);
-
-        // Refresh virtual lists tracking this model
-        let view_names: Vec<String> = self
-            .virtual_views
-            .iter()
-            .filter(|(_, vv)| vv.actual_model == name)
-            .map(|(n, _)| n.clone())
-            .collect();
-        for view_name in view_names {
-            self.virtual_list_refresh(&view_name);
+        // (No key for the cells of a row inserted in a model of several columns: only the
+        // virtual views show them.)
+        if let Some(key) = self.models.get(name).and_then(|m| m.keys.get(key_pos).copied()) {
+            self.model_notify(name, key);
         }
+
+        // Refresh the virtual views of this model
+        self.refresh_views_of(name, false);
     }
 
     /// Call `set_data` on the model for one cell. Does NOT notify the UI. A cell outside the
@@ -1028,7 +1050,9 @@ impl RmlEngine {
         value: AbstractValue,
     ) -> bool {
         match self.models.get_mut(name) {
-            Some(StoredModel { kind: Some(m), .. }) if row < m.row_count() && col < m.col_count() => {
+            Some(StoredModel { kind: Some(m), .. })
+                if row < m.row_count() && col < m.col_count() =>
+            {
                 m.set_data(row, col, role, value)
             }
             _ => false,
@@ -1039,7 +1063,9 @@ impl RmlEngine {
     /// outside the model.
     pub fn model_get_cell(&self, name: &str, row: usize, col: usize, role: &str) -> AbstractValue {
         match self.models.get(name) {
-            Some(StoredModel { kind: Some(m), .. }) if row < m.row_count() && col < m.col_count() => {
+            Some(StoredModel { kind: Some(m), .. })
+                if row < m.row_count() && col < m.col_count() =>
+            {
                 m.data(row, col, role)
             }
             _ => AbstractValue::Null,
@@ -1061,7 +1087,10 @@ impl RmlEngine {
     }
 
     pub fn virtual_pool_size(&self, view_name: &str) -> usize {
-        self.virtual_views.get(view_name).map(|vv| vv.pool_size).unwrap_or(0)
+        self.virtual_views
+            .get(view_name)
+            .map(|vv| vv.pool_size)
+            .unwrap_or(0)
     }
 
     /// Re-push all current items. Structural count must not have changed.
@@ -1274,9 +1303,11 @@ impl RmlEngine {
         let Some(pool_rows) = vv.pool_size.checked_div(vv.pool_cols) else {
             return;
         };
-        let first_col = (x_offset / vv.item_width) as usize;
+        let columns = self.virtual_grid_columns(view_name);
+        let first_col = columns.at(x_offset);
         let y_frac = y_offset % vv.item_height;
-        let x_frac = x_offset % vv.item_width;
+        // Where the first column shown starts, left of the view.
+        let first_x = columns.x(first_col) - x_offset;
 
         let (total_rows, total_cols) = {
             let m = self
@@ -1299,10 +1330,24 @@ impl RmlEngine {
             "_total_cols",
             AbstractValue::Number(total_cols as f32),
         );
+        self.set_property_of_node(
+            view_name,
+            "_content_width",
+            AbstractValue::Number(columns.x(total_cols)),
+        );
 
         // Pre-collect to avoid borrow conflicts
         // (slot, row, col, x, y, visible, role values)
         type SlotUpdate = (usize, usize, usize, f32, f32, bool, Vec<AbstractValue>);
+        // The place of each column in the view.
+        let mut x = first_x;
+        let column_x: Vec<f32> = (first_col..first_col + vv.pool_cols)
+            .map(|col| {
+                let start = x;
+                x += columns.width(col);
+                start
+            })
+            .collect();
         let slot_updates: Vec<SlotUpdate> = {
             let m = self
                 .models
@@ -1310,11 +1355,10 @@ impl RmlEngine {
                 .and_then(|m| m.kind.as_ref());
             let mut updates = Vec::with_capacity(vv.pool_size);
             for row_slot in 0..pool_rows {
-                for col_slot in 0..vv.pool_cols {
+                for (col_slot, &x) in column_x.iter().enumerate() {
                     let data_row = vv.first_row + row_slot;
                     let data_col = first_col + col_slot;
                     let visible = data_row < total_rows && data_col < total_cols;
-                    let x = col_slot as f32 * vv.item_width - x_frac;
                     let y = row_slot as f32 * vv.item_height - y_frac;
                     let flat_slot = row_slot * vv.pool_cols + col_slot;
                     let role_values: Vec<AbstractValue> = if visible {
@@ -1340,6 +1384,8 @@ impl RmlEngine {
             self.set_property_of_node(&node_id, "y", AbstractValue::Number(y));
             self.set_property_of_node(&node_id, "row", AbstractValue::Number(data_row as f32));
             self.set_property_of_node(&node_id, "col", AbstractValue::Number(data_col as f32));
+            // For a delegate that declares it (`number col_width: …`).
+            self.set_property_of_node(&node_id, "col_width", AbstractValue::Number(columns.width(data_col)));
             self.set_property_of_node(&node_id, "visible", AbstractValue::Bool(visible));
             if visible {
                 for (role, value) in vv.roles.iter().zip(role_values) {
@@ -1347,6 +1393,15 @@ impl RmlEngine {
                 }
             }
         }
+    }
+
+    /// The columns of a virtual grid: its `column_widths` (see [`GridColumns`]), the others
+    /// as wide as its `item_width`.
+    pub fn virtual_grid_columns(&self, view_name: &str) -> GridColumns {
+        let registered = self.virtual_views.get(view_name).map_or(100.0, |v| v.item_width);
+        let common = self.get_number_property_of_node(view_name, "item_width", registered);
+        let widths = self.get_string_property_of_node(view_name, "column_widths", String::new());
+        GridColumns::new(&widths, common)
     }
 
     /// Re-push all visible grid slots using the last stored scroll position.
@@ -1508,7 +1563,12 @@ impl RmlEngine {
         }
     }
 
-    pub fn create_property(&mut self, node_id: NodeId, name: impl AsRef<str>, value: AbstractValue) {
+    pub fn create_property(
+        &mut self,
+        node_id: NodeId,
+        name: impl AsRef<str>,
+        value: AbstractValue,
+    ) {
         let prop = self.add_property(Property::new(value));
         self.add_property_to_node(node_id, name, prop);
     }
@@ -1560,7 +1620,11 @@ impl RmlEngine {
     #[inline]
     pub fn get_string_prop_nid(&self, nid: NodeId, prop: &str, default: String) -> String {
         self.get_prop_nid(nid, prop, default, |v| {
-            if matches!(v, AbstractValue::Null) { None } else { Some(v.to_string()) }
+            if matches!(v, AbstractValue::Null) {
+                None
+            } else {
+                Some(v.to_string())
+            }
         })
     }
     #[inline]
@@ -1580,8 +1644,16 @@ impl RmlEngine {
     }
 
     /// [`Self::set_prop_nid`] with an interned name.
-    pub(crate) fn set_prop_interned(&mut self, nid: NodeId, name: PropName, value: AbstractValue) -> bool {
-        let Some(property_id) = self.arena.get_node(nid).and_then(|node| node.properties.get_interned(name))
+    pub(crate) fn set_prop_interned(
+        &mut self,
+        nid: NodeId,
+        name: PropName,
+        value: AbstractValue,
+    ) -> bool {
+        let Some(property_id) = self
+            .arena
+            .get_node(nid)
+            .and_then(|node| node.properties.get_interned(name))
         else {
             return false;
         };
@@ -1596,7 +1668,8 @@ impl RmlEngine {
         // Watchers first, then the bindings that read it (the order callbacks had when the
         // bindings were callbacks too: watchers are registered before bindings).
         if let Some(callback_ids) = self.watchers.get(property_id) {
-            self.jobs.extend(callback_ids.iter().map(|&id| Job::Callback(id)));
+            self.jobs
+                .extend(callback_ids.iter().map(|&id| Job::Callback(id)));
         }
         self.binds.notify_prop(property_id, &mut self.jobs);
         self.sync_derived(nid, name, property_id);
@@ -1623,7 +1696,14 @@ impl RmlEngine {
             if let Some(node) = self.arena.get_node_mut(nid) {
                 node.anchors = anchors;
             }
-        } else if [n.computed_x, n.computed_y, n.computed_width, n.computed_height].contains(&name) {
+        } else if [
+            n.computed_x,
+            n.computed_y,
+            n.computed_width,
+            n.computed_height,
+        ]
+        .contains(&name)
+        {
             let v = value.to_number().unwrap_or(0.0);
             if let Some(node) = self.arena.get_node_mut(nid) {
                 let g = &mut node.geometry;
@@ -1652,17 +1732,23 @@ impl RmlEngine {
 
     #[inline]
     pub(crate) fn number_of(&self, nid: NodeId, name: PropName, default: f32) -> f32 {
-        self.value_of(nid, name).and_then(AbstractValue::to_number).unwrap_or(default)
+        self.value_of(nid, name)
+            .and_then(AbstractValue::to_number)
+            .unwrap_or(default)
     }
 
     #[inline]
     pub(crate) fn bool_of(&self, nid: NodeId, name: PropName, default: bool) -> bool {
-        self.value_of(nid, name).and_then(AbstractValue::to_bool).unwrap_or(default)
+        self.value_of(nid, name)
+            .and_then(AbstractValue::to_bool)
+            .unwrap_or(default)
     }
 
     #[inline]
     pub(crate) fn color_of(&self, nid: NodeId, name: PropName, default: Color) -> Color {
-        self.value_of(nid, name).and_then(AbstractValue::to_color).unwrap_or(default)
+        self.value_of(nid, name)
+            .and_then(AbstractValue::to_color)
+            .unwrap_or(default)
     }
 
     /// The value as text (`text: 5` shows "5"); `None` when absent or null.
@@ -1680,9 +1766,7 @@ impl RmlEngine {
         property_name: &str,
         default_value: f32,
     ) -> f32 {
-        self.get_property_of_node(node_name, property_name, default_value, |v| {
-            v.to_number()
-        })
+        self.get_property_of_node(node_name, property_name, default_value, |v| v.to_number())
     }
 
     pub fn get_string_property_of_node(
@@ -1777,7 +1861,8 @@ impl RmlEngine {
     }
 
     pub fn get_property_by_name(&self, node_id: NodeId, name: &str) -> Option<&Property> {
-        self.property_id(node_id, name).and_then(|id| self.get_property(id))
+        self.property_id(node_id, name)
+            .and_then(|id| self.get_property(id))
     }
 
     pub fn get_property_by_name_mut(
@@ -1822,7 +1907,11 @@ impl RmlEngine {
         let Some(&node_id) = self.arena.id_to_node_id.get(node_name) else {
             return;
         };
-        if let Some(prop_id) = self.arena.get_node(node_id).and_then(|n| n.get_property(property_name)) {
+        if let Some(prop_id) = self
+            .arena
+            .get_node(node_id)
+            .and_then(|n| n.get_property(property_name))
+        {
             self.bind_property_to_callback(prop_id, callback_id);
             self.attach_callback(node_id, callback_id);
         }
@@ -1872,7 +1961,12 @@ impl RmlEngine {
                 )
             } else {
                 const SHOWN: usize = 8;
-                let mut list = names.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
+                let mut list = names
+                    .iter()
+                    .take(SHOWN)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 if names.len() > SHOWN {
                     list.push_str(&format!(" and {} more", names.len() - SHOWN));
                 }
@@ -2024,7 +2118,11 @@ impl RmlEngine {
                 }
 
                 // key events
-                SystemEvent::KeyUp { node_id: _, key, mods } => {
+                SystemEvent::KeyUp {
+                    node_id: _,
+                    key,
+                    mods,
+                } => {
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyUp {
                             node_id,
@@ -2033,7 +2131,11 @@ impl RmlEngine {
                         });
                     }
                 }
-                SystemEvent::KeyDown { node_id: _, key, mods } => {
+                SystemEvent::KeyDown {
+                    node_id: _,
+                    key,
+                    mods,
+                } => {
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyDown {
                             node_id,
@@ -2042,7 +2144,11 @@ impl RmlEngine {
                         });
                     }
                 }
-                SystemEvent::KeyPressed { node_id: _, key, mods } => {
+                SystemEvent::KeyPressed {
+                    node_id: _,
+                    key,
+                    mods,
+                } => {
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyPressed {
                             node_id,
@@ -2076,9 +2182,13 @@ impl RmlEngine {
                     // still dragging (`is_dragging`: the mouse was released outside of it), the
                     // focused TextInput keeps the focus, and its selection.
                     // set_focused_node() unfocuses it if another one takes the focus.
-                    let any_dragging =
-                        self.mouse_areas.iter().any(|&area| self.bool_of(area, n.is_dragging, false));
-                    self.unfocus_text_inputs(|input| !(any_dragging && Some(input) == focused_node));
+                    let any_dragging = self
+                        .mouse_areas
+                        .iter()
+                        .any(|&area| self.bool_of(area, n.is_dragging, false));
+                    self.unfocus_text_inputs(|input| {
+                        !(any_dragging && Some(input) == focused_node)
+                    });
                     if !any_dragging {
                         self.event_manager.set_focused_node(None);
                     }
@@ -2329,7 +2439,8 @@ impl RmlEngine {
     /// (CharInput, Submit). The text typed while no TextInput has the focus is dropped.
     fn focused_text_input(&self) -> Option<NodeId> {
         self.event_manager.get_focused_node().filter(|&id| {
-            self.get_node(id).is_some_and(|n| n.node_type == ItemTypeEnum::TextInput)
+            self.get_node(id)
+                .is_some_and(|n| n.node_type == ItemTypeEnum::TextInput)
                 && self.is_node_enabled(id)
         })
     }
@@ -2514,9 +2625,6 @@ pub mod prelude {
         darker_color,
         decompose_color_string,
         emit,
-        parse_color,
-        rgb,
-        rgba,
         get_key_event,
         // model methods are on RmlEngine: attach_model_fns, model_push, model_remove, model_get, model_iter
         get_mouse_event_pos,
@@ -2524,6 +2632,9 @@ pub mod prelude {
         get_mouse_wheel_delta_y,
         invert_color,
         lighter_color,
+        parse_color,
+        rgb,
+        rgba,
         AbstractValue,
         EventType,
         ItemTypeEnum,
@@ -2544,14 +2655,82 @@ mod tests {
     #[test]
     fn create_node_gives_the_default_properties() {
         let mut engine = RmlEngine::new();
-        engine.create_node("t".to_string(), ItemTypeEnum::Text).unwrap();
-        assert_eq!(engine.get_string_property_of_node("t", "node_name", String::new()), "Text");
-        assert_eq!(engine.get_string_property_of_node("t", "node_id", String::new()), "t");
-        assert_eq!(engine.get_color_property_of_node("t", "color", BLACK), WHITE);
+        engine
+            .create_node("t".to_string(), ItemTypeEnum::Text)
+            .unwrap();
+        assert_eq!(
+            engine.get_string_property_of_node("t", "node_name", String::new()),
+            "Text"
+        );
+        assert_eq!(
+            engine.get_string_property_of_node("t", "node_id", String::new()),
+            "t"
+        );
+        assert_eq!(
+            engine.get_color_property_of_node("t", "color", BLACK),
+            WHITE
+        );
         assert!(engine.get_bool_property_of_node("t", "visible", false));
-        assert_eq!(engine.get_number_property_of_node("t", "font_size", 0.0), 16.0);
-        assert_eq!(engine.get_string_property_of_node("t", "rendering", String::new()), "super");
+        assert_eq!(
+            engine.get_number_property_of_node("t", "font_size", 0.0),
+            16.0
+        );
+        assert_eq!(
+            engine.get_string_property_of_node("t", "rendering", String::new()),
+            "super"
+        );
         // Not a Rectangle property.
-        assert_eq!(engine.get_number_property_of_node("t", "border_width", -1.0), -1.0);
+        assert_eq!(
+            engine.get_number_property_of_node("t", "border_width", -1.0),
+            -1.0
+        );
+    }
+    /// A model of `rows` rows and 7 columns.
+    struct Grid(usize);
+
+    impl RmlTableModel for Grid {
+        fn row_count(&self) -> usize {
+            self.0
+        }
+        fn col_count(&self) -> usize {
+            7
+        }
+        fn data(&self, _: usize, _: usize, _: &str) -> AbstractValue {
+            AbstractValue::Null
+        }
+    }
+
+    #[test]
+    fn a_grid_shows_its_model_attached_again_as_a_grid_from_its_start() {
+        let mut engine = RmlEngine::new();
+        let grid = engine.create_node("g".to_string(), ItemTypeEnum::Node).unwrap();
+        for name in ["_total_rows", "_total_cols", "scroll_x", "scroll_y"] {
+            let property = engine.add_property(Property::new(AbstractValue::Number(0.0)));
+            engine.add_property_to_node(grid, name, property);
+        }
+        engine.register_virtual_grid("g", "m", "pool", 2, 2, 100.0, 24.0);
+        engine.attach_table_model("m", Box::new(Grid(3)));
+        engine.virtual_grid_scroll("g", 50.0, 30.0);
+        engine.set_property_of_node("g", "scroll_y", AbstractValue::Number(30.0));
+
+        engine.attach_table_model("m", Box::new(Grid(5)));
+        let number = |name| engine.get_number_property_of_node("g", name, -1.0);
+        assert_eq!((number("_total_rows"), number("_total_cols")), (5.0, 7.0));
+        assert_eq!((number("scroll_x"), number("scroll_y")), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_cell_notified_refreshes_the_grids_even_in_a_row_inserted() {
+        let mut engine = RmlEngine::new();
+        let grid = engine.create_node("g".to_string(), ItemTypeEnum::Node).unwrap();
+        let property = engine.add_property(Property::new(AbstractValue::Number(0.0)));
+        engine.add_property_to_node(grid, "_total_rows", property);
+        engine.register_virtual_grid("g", "m", "pool", 2, 2, 100.0, 24.0);
+        engine.attach_table_model("m", Box::new(Grid(3)));
+        // As after an insertion, which adds one key and not one per column.
+        engine.models.get_mut("m").unwrap().keys.truncate(15);
+        engine.set_property_of_node("g", "_total_rows", AbstractValue::Number(0.0));
+        engine.model_notify_cell("m", 2, 6);
+        assert_eq!(engine.get_number_property_of_node("g", "_total_rows", -1.0), 3.0);
     }
 }

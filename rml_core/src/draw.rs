@@ -43,7 +43,7 @@ pub fn draw_root(engine: &mut RmlEngine) {
         paint_op(engine, engine.paint.ops[i], &mut painter);
     }
     pass2.add_to(&mut engine.t_draw_pass2);
-    painter.use_default_material();
+    painter.use_shapes_material();
     engine.publish_drive_state();
 }
 
@@ -62,32 +62,56 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
     for op in ops {
         paint_op(engine, op, &mut painter);
     }
-    painter.use_default_material();
+    painter.use_shapes_material();
 }
 
 /// The state of a drawing from one step to the next.
 struct Painter {
     /// The rounded clips being drawn, the innermost last.
     rounded_clips: Vec<RoundedClip>,
-    /// Whether the rounded-rect material is in use, instead of macroquad's. It is switched
-    /// only when it changes: what follows with the same one goes in the same draw call, and
-    /// macroquad isn't called before each text.
-    rounded_material: bool,
+    /// The material in use. It is switched only when it changes: what follows with the same
+    /// one goes in the same draw call, and macroquad isn't called before each text.
+    material: InUse,
+}
+
+/// The materials of the drawing.
+#[derive(Clone, Copy, PartialEq)]
+enum InUse {
+    /// Macroquad's, for the shapes, the texts and the textures in the window.
+    Macroquad,
+    /// The same drawing in the texture of a rounded clip ([`TEXTURE_SHAPES`]).
+    TextureShapes,
+    RoundedRect,
 }
 
 impl Painter {
     /// Start drawing, with macroquad's material.
     fn new() -> Self {
         gl_use_default_material();
-        Self { rounded_clips: Vec::new(), rounded_material: false }
+        Self { rounded_clips: Vec::new(), material: InUse::Macroquad }
     }
 
-    /// Draw with macroquad's material from now on (shapes, texts, textures).
-    fn use_default_material(&mut self) {
-        if self.rounded_material {
-            gl_use_default_material();
-            self.rounded_material = false;
+    /// Draw shapes, texts and textures from now on.
+    fn use_shapes_material(&mut self) {
+        let wanted = if self.rounded_clips.is_empty() { InUse::Macroquad } else { InUse::TextureShapes };
+        if self.material == wanted {
+            return;
         }
+        self.material = wanted;
+        if wanted == InUse::Macroquad {
+            gl_use_default_material();
+        } else {
+            gl_use_material(TEXTURE_SHAPES.get_or_init(|| {
+                load_blended_material(TEXTURED_VERTEX, TEXTURED_FRAGMENT, Vec::new())
+            }));
+        }
+    }
+
+    /// Clip the drawing to the top of the engine's clip stack (window pixels): moved into the
+    /// render target, when drawing into one.
+    fn apply_scissor(&self, engine: &RmlEngine) {
+        let (left, top) = self.rounded_clips.last().map_or((0, 0), |clip| clip.origin);
+        set_scissor(engine.clip_stack.last().map(|&(x, y, w, h)| (x - left, y - top, w, h)));
     }
 }
 
@@ -95,6 +119,8 @@ impl Painter {
 /// drawing into the target).
 struct RoundedClip {
     target: RenderTarget,
+    /// Where the target is in the window, in pixels.
+    origin: (i32, i32),
     clips: Vec<(i32, i32, i32, i32)>,
 }
 
@@ -113,17 +139,22 @@ fn paint_op(engine: &mut RmlEngine, op: PaintOp, painter: &mut Painter) {
             let g = draw_box(engine, nid).on_pixels(dpi);
             let pixels = |v: f32| (v * dpi).round() as i32;
             push_scissor(engine, (pixels(g.x), pixels(g.y), pixels(g.width).max(0), pixels(g.height).max(0)));
+            painter.apply_scissor(engine);
         }
-        PaintOp::EndClip => pop_scissor(engine),
+        PaintOp::EndClip => {
+            engine.clip_stack.pop();
+            painter.apply_scissor(engine);
+        }
         PaintOp::RoundedClip(nid) => {
-            painter.use_default_material();
+            painter.use_shapes_material();
             let clip = begin_rounded_clip(engine, nid);
             painter.rounded_clips.push(clip);
         }
         PaintOp::EndRoundedClip(nid) => {
-            painter.use_default_material();
+            painter.use_shapes_material();
             if let Some(clip) = painter.rounded_clips.pop() {
-                end_rounded_clip(engine, nid, clip);
+                end_rounded_clip(engine, nid, clip, painter);
+                painter.material = InUse::Macroquad;
             }
         }
     }
@@ -150,7 +181,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
             if radius > 0.0 {
                 draw_rounded_rect(g, radius, border, color, painter);
             } else {
-                painter.use_default_material();
+                painter.use_shapes_material();
                 draw_rectangle(x, y, width, height, color);
                 if let Some((border_width, border_color)) = border {
                     draw_rectangle_lines(x, y, width, height, border_width, border_color);
@@ -172,7 +203,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
                 color: engine.color_of(nid, n.color, WHITE),
                 ..Default::default()
             };
-            painter.use_default_material();
+            painter.use_shapes_material();
             paint_text(lines, x, y, &params);
         }
         ItemTypeEnum::TextInput => {
@@ -181,7 +212,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
         ItemTypeEnum::MouseArea => {
             if engine.bool_of(nid, n.debug, false) {
                 let debug_color = engine.color_of(nid, n.debug_color, Color::from_rgba(255, 0, 0, 50));
-                painter.use_default_material();
+                painter.use_shapes_material();
                 draw_rectangle(x, y, width, height, debug_color);
             }
         }
@@ -194,7 +225,7 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
                 tx += (width - tw) / 2.0; ty += (height - th) / 2.0;
             }
             if let Some(texture) = engine.get_texture(&texture_name) {
-                painter.use_default_material();
+                painter.use_shapes_material();
                 draw_texture_ex(texture, tx, ty, WHITE, DrawTextureParams { dest_size: Some(Vec2::new(tw, th)), ..Default::default() });
             }
         }
@@ -243,27 +274,29 @@ fn begin_rounded_clip(engine: &mut RmlEngine, nid: NodeId) -> RoundedClip {
         target: vec2(x + width / 2.0, y + height / 2.0),
         ..Default::default()
     });
-    // The scissor rectangles are in window coordinates: not valid in the render target.
+    // The clips around the node apply to the texture, once drawn in the window.
     let clips = std::mem::take(&mut engine.clip_stack);
     set_scissor(None);
     clear_background(Color::from_rgba(0, 0, 0, 0));
-    RoundedClip { target, clips }
+    let origin = ((x * dpi).round() as i32, (y * dpi).round() as i32);
+    RoundedClip { target, origin, clips }
 }
 
 /// Draw the texture of a rounded clip in the node's box, with rounded corners
 /// ([`PaintOp::EndRoundedClip`]).
-fn end_rounded_clip(engine: &mut RmlEngine, nid: NodeId, clip: RoundedClip) {
+fn end_rounded_clip(engine: &mut RmlEngine, nid: NodeId, clip: RoundedClip, painter: &Painter) {
     let Geometry { x, y, width, height } = draw_box(engine, nid).on_pixels(screen_dpi_scale());
     let radius = engine.number_of(nid, names().radius, 0.0);
     pop_camera_state();
     engine.clip_stack = clip.clips;
-    set_scissor(engine.clip_stack.last().copied());
+    painter.apply_scissor(engine);
     let material = ROUNDED_CLIP.get_or_init(|| {
         let uniforms = vec![
             UniformDesc::new("u_size", UniformType::Float2),
             UniformDesc::new("u_radius", UniformType::Float1),
         ];
-        load_blended_material(ROUNDED_CLIP_VERTEX, ROUNDED_CLIP_FRAGMENT, uniforms)
+        // What was blended over the transparent texture is already multiplied by its alpha.
+        load_premultiplied_material(TEXTURED_VERTEX, ROUNDED_CLIP_FRAGMENT, uniforms)
     });
     material.set_uniform("u_size", (width, height));
     material.set_uniform("u_radius", radius);
@@ -290,9 +323,9 @@ fn draw_rounded_rect(g: Geometry, radius: f32, border: Option<(f32, Color)>, fil
     if ROUNDED_RECT_DPI.swap(dpi.to_bits(), Ordering::Relaxed) != dpi.to_bits() {
         material.set_uniform("u_dpi", dpi);
     }
-    if !painter.rounded_material {
+    if painter.material != InUse::RoundedRect {
         gl_use_material(material);
-        painter.rounded_material = true;
+        painter.material = InUse::RoundedRect;
     }
     // SAFETY: no other reference to macroquad's context is held here.
     let gl = unsafe { get_internal_gl() }.quad_gl;
@@ -337,6 +370,7 @@ static ROUNDED_RECT: OnceLock<Material> = OnceLock::new();
 /// The size of the pixels last given to [`ROUNDED_RECT`] (bits of an `f32`, 0 at first).
 static ROUNDED_RECT_DPI: AtomicU32 = AtomicU32::new(0);
 static ROUNDED_CLIP: OnceLock<Material> = OnceLock::new();
+static TEXTURE_SHAPES: OnceLock<Material> = OnceLock::new();
 
 /// The vertex shader of the boxes with rounded corners, one quad per box. Each corner has its
 /// position from the center of the box in `texcoord` (so the half size of the box, once its
@@ -399,9 +433,9 @@ void main() {
 }
 "#;
 
-/// The vertex shader of the rounded clips: the texture of the clipped content, drawn in the
-/// box of the node.
-const ROUNDED_CLIP_VERTEX: &str = r#"#version 100
+/// The vertex shader of the textured shapes, as macroquad's: those drawn in the texture of a
+/// rounded clip, and this texture drawn in the box of the node.
+const TEXTURED_VERTEX: &str = r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
@@ -414,6 +448,17 @@ void main() {
     gl_Position = Projection * Model * vec4(position, 1);
     color = color0 / 255.0;
     uv = texcoord;
+}"#;
+
+/// The fragment shader of macroquad's shapes. Macroquad's material blends the alpha as a
+/// color, which makes a texture see-through under a translucent shape or the edge of a
+/// letter: it is used with the blending of [`load_blended_material`] instead.
+const TEXTURED_FRAGMENT: &str = r#"#version 100
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+void main() {
+    gl_FragColor = color * texture2D(Texture, uv);
 }"#;
 
 /// The fragment shader of the rounded clips: the texture outside the rounded corners of the
@@ -434,18 +479,34 @@ void main() {
     mediump vec2 p = (uv - 0.5) * u_size;
     mediump float d = rounded_sdf(p, u_size * 0.5, u_radius);
     mediump float alpha = 1.0 - smoothstep(-0.5, 0.5, d);
-    gl_FragColor = color * texture2D(Texture, uv) * vec4(1.0, 1.0, 1.0, alpha);
+    // All of it by the alpha: the colors are premultiplied.
+    gl_FragColor = texture2D(Texture, uv) * alpha;
 }"#;
 
-/// Load a material blended as macroquad's shapes.
+/// Load a material blended over what is drawn, whose alpha stays right (the texture of a
+/// rounded clip is drawn with it).
 fn load_blended_material(vertex: &str, fragment: &str, uniforms: Vec<UniformDesc>) -> Material {
+    load_material_with(vertex, fragment, uniforms, BlendFactor::Value(BlendValue::SourceAlpha))
+}
+
+/// The same for colors already multiplied by their alpha.
+fn load_premultiplied_material(vertex: &str, fragment: &str, uniforms: Vec<UniformDesc>) -> Material {
+    load_material_with(vertex, fragment, uniforms, BlendFactor::One)
+}
+
+fn load_material_with(vertex: &str, fragment: &str, uniforms: Vec<UniformDesc>, source: BlendFactor) -> Material {
     load_material(
         ShaderSource::Glsl { vertex, fragment },
         MaterialParams {
             pipeline_params: PipelineParams {
                 color_blend: Some(BlendState::new(
                     Equation::Add,
-                    BlendFactor::Value(BlendValue::SourceAlpha),
+                    source,
+                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                )),
+                alpha_blend: Some(BlendState::new(
+                    Equation::Add,
+                    BlendFactor::One,
                     BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
                 )),
                 ..Default::default()
@@ -457,21 +518,14 @@ fn load_blended_material(vertex: &str, fragment: &str, uniforms: Vec<UniformDesc
     .expect("RML shader")
 }
 
-/// Clip the drawing to `rect` (window pixels) intersected with the current clip, until the
-/// matching `pop_scissor`: nested clipped nodes stay clipped by their clipped ancestors.
+/// Add `rect` (window pixels) to the clip stack, intersected with the current clip: nested
+/// clipped nodes stay clipped by their clipped ancestors.
 fn push_scissor(engine: &mut RmlEngine, rect: (i32, i32, i32, i32)) {
     let clipped = match engine.clip_stack.last() {
         Some(&top) => intersect_rects(top, rect),
         None => rect,
     };
     engine.clip_stack.push(clipped);
-    set_scissor(Some(clipped));
-}
-
-/// Restore the clip that was active before the matching `push_scissor`.
-fn pop_scissor(engine: &mut RmlEngine) {
-    engine.clip_stack.pop();
-    set_scissor(engine.clip_stack.last().copied());
 }
 
 fn set_scissor(rect: Option<(i32, i32, i32, i32)>) {

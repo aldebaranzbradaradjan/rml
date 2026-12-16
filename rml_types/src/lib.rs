@@ -89,6 +89,63 @@ impl ItemTypeEnum {
             ItemTypeEnum::Node | ItemTypeEnum::Texture => &[],
         }
     }
+
+    /// The properties the engine reads on the nodes of this type when they are given, with
+    /// a default otherwise, besides [`OPTIONAL_PROPS`]: not created on each node.
+    pub fn optional_props(self) -> &'static [&'static str] {
+        match self {
+            ItemTypeEnum::Text => &["font", "elide", "line_height"],
+            ItemTypeEnum::Rectangle => &["radius"],
+            ItemTypeEnum::Texture => &["source", "keep_aspect_ratio"],
+            // The model a Repeater shows, when not the one named by `model:` (ComboBox).
+            ItemTypeEnum::Repeater => &["model_name"],
+            ItemTypeEnum::MouseArea => &[
+                "consume_mouse_down",
+                "consume_mouse_up",
+                "consume_mouse_click",
+                "consume_mouse_move",
+                "consume_mouse_wheel",
+                "consume_mouse_enter",
+                "consume_mouse_leave",
+            ],
+            _ => &[],
+        }
+    }
+
+    /// Whether the nodes of this type have property `name`, or the engine reads it on them
+    /// (see [`Self::optional_props`]).
+    pub fn knows(self, name: &str) -> bool {
+        ["node_name", "node_id"].contains(&name)
+            || COMMON_PROPS.iter().chain(self.default_props()).any(|(n, _)| *n == name)
+            || OPTIONAL_PROPS.contains(&name)
+            || self.optional_props().contains(&name)
+    }
+}
+
+/// The properties the engine reads on every node when they are given, with a default
+/// otherwise (see [`ItemTypeEnum::optional_props`]).
+pub const OPTIONAL_PROPS: &[&str] = &[
+    "z_index",
+    "clip",
+    "debug",
+    "debug_color",
+    "stretch",
+    "min_width",
+    "max_width",
+    "min_height",
+    "max_height",
+];
+
+/// The words a property that takes words accepts (`anchors: top | left`), when it has a
+/// fixed set of them.
+pub fn property_words(name: &str) -> Option<&'static [&'static str]> {
+    match name {
+        "anchors" => Some(&["top", "bottom", "left", "right", "horizontal_center", "vertical_center", "center", "fill"]),
+        "elide" => Some(&["none", "left", "middle", "right"]),
+        "accepted_buttons" => Some(&["left", "right", "middle", "all", "none"]),
+        "rendering" => Some(&["super", "smooth"]),
+        _ => None,
+    }
 }
 
 /// The default value of a property.

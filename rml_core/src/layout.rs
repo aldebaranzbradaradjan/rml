@@ -5,9 +5,10 @@
 //! `computed_*` properties that bindings read): its `x`, `y`, `width` and `height`, placed
 //! by its anchors and margins in its parent. A Row, Column or Repeater is as large as its
 //! children; a Row or Column places them one after the other. A Text without width or
-//! height takes the size of its text on one line (also in `implicit_width` and
-//! `implicit_height`), and its text is broken into lines for its width; both are kept until
-//! the text, its font or its width change.
+//! height takes the width of its text on one line, and the height of a line of its font and
+//! size, whatever its characters (also in `implicit_width` and `implicit_height`), and its
+//! text is broken into lines for its width; both are kept until the text, its font or its
+//! width change.
 //!
 //! Only what changed is laid out again. A change to a property the layout reads (`x`,
 //! `width`, `anchors`, `text`...) marks its node (`NEEDS_LAYOUT`), and the ancestors of a
@@ -143,21 +144,26 @@ impl Geometry {
     }
 
     /// Move the box, relative to its parent, to the window: the parent is at `parent_pos`.
-    /// Returns its position in the parent.
+    /// Along an axis it is stretched on (`fill`, or anchored on both sides), the margins make
+    /// it smaller; otherwise they move it. Returns its position in the parent.
     fn add_margins(&mut self, margins: &Margins, anchors: &[Anchor], (parent_x, parent_y): (f32, f32)) -> (f32, f32) {
-        if anchors.contains(&Anchor::Fill) {
-            let local = (self.x + margins.left, self.y + margins.top);
-            self.x = parent_x + self.x + margins.left;
-            self.y = parent_y + self.y + margins.top;
-            self.width = self.width - margins.left - margins.right;
-            self.height = self.height - margins.top - margins.bottom;
-            local
-        } else {
-            let local = (self.x + margins.left - margins.right, self.y + margins.top - margins.bottom);
-            self.x = parent_x + self.x + margins.left - margins.right;
-            self.y = parent_y + self.y + margins.top - margins.bottom;
-            local
-        }
+        let local = (
+            if Follows::of(anchors, true) == Follows::Size {
+                self.width -= margins.left + margins.right;
+                self.x + margins.left
+            } else {
+                self.x + margins.left - margins.right
+            },
+            if Follows::of(anchors, false) == Follows::Size {
+                self.height -= margins.top + margins.bottom;
+                self.y + margins.top
+            } else {
+                self.y + margins.top - margins.bottom
+            },
+        );
+        self.x = parent_x + local.0;
+        self.y = parent_y + local.1;
+        local
     }
 }
 
@@ -238,14 +244,43 @@ pub(crate) fn anchors_of(value: &AbstractValue) -> Box<[Anchor]> {
 /// of its margin along the axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Positioned {
-    /// In a Column: centered horizontally, `offset` below the top.
-    Column(f32),
-    /// In a Row: centered vertically, `offset` right of the left side.
-    Row(f32),
+    /// In a Column: `offset` below the top, across by its own anchors ([`placing_anchors`]),
+    /// and its height when the Column stretches it.
+    Column(f32, Option<f32>),
+    /// In a Row: `offset` right of the left side, across by its own anchors, and its width
+    /// when the Row stretches it.
+    Row(f32, Option<f32>),
 }
 
 const COLUMN_ANCHORS: [Anchor; 2] = [Anchor::HorizontalCenter, Anchor::Top];
 const ROW_ANCHORS: [Anchor; 2] = [Anchor::VerticalCenter, Anchor::Left];
+
+/// The anchors that place `node`: its own, or in a Row its anchors across the Row (`top`,
+/// `bottom`, `vertical_center`, both sides with `top | bottom` or `fill`), centered without
+/// any, and the Row's place along it; the same across a Column (`left`, `right`,
+/// `horizontal_center`). As in QML, its anchors along the axis are ignored.
+fn placing_anchors(node: &crate::ArenaNode) -> Cow<'_, [Anchor]> {
+    let (start, cross, default) = match node.positioned {
+        None => return Cow::Borrowed(&node.anchors),
+        Some(Positioned::Row(..)) => (Anchor::Left, [Anchor::Top, Anchor::Bottom, Anchor::VerticalCenter], &ROW_ANCHORS),
+        Some(Positioned::Column(..)) => {
+            (Anchor::Top, [Anchor::Left, Anchor::Right, Anchor::HorizontalCenter], &COLUMN_ANCHORS)
+        }
+    };
+    let mut anchors = vec![start];
+    for &anchor in node.anchors.iter() {
+        match anchor {
+            Anchor::Fill => anchors.extend([cross[0], cross[1]]),
+            Anchor::Center => anchors.push(cross[2]),
+            anchor if cross.contains(&anchor) => anchors.push(anchor),
+            _ => {}
+        }
+    }
+    if anchors.len() == 1 {
+        return Cow::Borrowed(default);
+    }
+    Cow::Owned(anchors)
+}
 
 /// The margins of a node.
 struct Margins {
@@ -264,8 +299,8 @@ impl Margins {
         let base = own(n.margins);
         let side = |margin: f32| if margin == 0.0 { base } else { margin };
         let (top, left) = match positioned {
-            Some(Positioned::Column(offset)) => (offset, own(n.left_margin)),
-            Some(Positioned::Row(offset)) => (own(n.top_margin), offset),
+            Some(Positioned::Column(offset, _)) => (offset, own(n.left_margin)),
+            Some(Positioned::Row(offset, _)) => (own(n.top_margin), offset),
             None => (own(n.top_margin), own(n.left_margin)),
         };
         Self {
@@ -325,7 +360,11 @@ pub(crate) struct TextCache {
     /// [`RmlEngine`]'s fonts generation and the DPI scale when measured.
     fonts: u32,
     dpi: f32,
-    /// The size of the text on one line: the size of a Text without width or height.
+    /// A line of its font and size: from its top to the baseline, and from the baseline to
+    /// its bottom ([`line_metrics`]).
+    line: (f32, f32),
+    /// The width of the text on one line and the height of a line: the size of a Text
+    /// without width or height.
     whole: (f32, f32),
     pub(crate) lines: Option<TextLines>,
 }
@@ -335,6 +374,7 @@ pub(crate) struct TextCache {
 pub(crate) struct TextLines {
     wrap_width: f32,
     line_height: f32,
+    elide: Elide,
     /// Size and scale passed to macroquad: in super mode, twice the size at half the scale,
     /// each character drawn on its own.
     pub(crate) draw_size: u16,
@@ -374,14 +414,89 @@ fn super_advances(text: &str, font: Option<&Font>, draw_size: u16, visual_size: 
         .collect()
 }
 
-/// Break `text` into lines no wider than `wrap_width` (explicit line breaks, then words).
+/// The glyphs that go the highest and the lowest in a line of Latin text: capitals with an
+/// accent, letters with a descender. A line of a Text goes from the top of the highest to the
+/// bottom of the lowest, at its font and size, whatever its own characters: Texts in the same
+/// font and size centered in the same height share their baseline, and a Text doesn't move
+/// when a « g » or an « É » is typed into it. (macroquad keeps the ascent and the descent of
+/// its fonts private.)
+const LINE_GLYPHS: &str = "ÉÊÅgjpqy";
+
+/// A line of `font` at `size` ([`LINE_GLYPHS`]): from its top to the baseline, and from the
+/// baseline to its bottom.
+fn line_metrics(font: Option<&Font>, size: u16) -> (f32, f32) {
+    let glyphs = measure_text(LINE_GLYPHS, font, size, 1.0);
+    (glyphs.offset_y, glyphs.height - glyphs.offset_y)
+}
+
+/// The `elide` property of a Text: where a text too wide for its Text loses characters, for
+/// an ellipsis, on a single line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Elide {
+    /// Broken into lines instead (the default).
+    None,
+    Left,
+    Middle,
+    Right,
+}
+
+impl Elide {
+    fn parse(value: &str) -> Self {
+        match value {
+            "left" => Elide::Left,
+            "middle" => Elide::Middle,
+            "right" => Elide::Right,
+            _ => Elide::None,
+        }
+    }
+}
+
+/// `text` on one line (its line breaks become spaces), cut by `elide` with an ellipsis to fit
+/// in `width` when it doesn't (the ellipsis alone when nothing more fits).
+fn elide_text(text: &str, elide: Elide, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    let line: String = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect::<Vec<_>>().join(" ");
+    if measure(&line) <= width {
+        return line;
+    }
+    let chars: Vec<char> = line.chars().collect();
+    // The text with `kept` characters left.
+    let cut = |kept: usize| -> String {
+        let (front, back) = match elide {
+            Elide::Left => (0, kept),
+            Elide::Middle => (kept.div_ceil(2), kept / 2),
+            _ => (kept, 0),
+        };
+        let front: String = chars[..front].iter().collect::<String>();
+        let front = if elide == Elide::Left { front } else { front.trim_end().to_string() };
+        let back: String = chars[chars.len() - back..].iter().collect();
+        let back = if elide == Elide::Right { back } else { back.trim_start().to_string() };
+        format!("{front}…{back}")
+    };
+    // The most characters that fit, by halves: a width grows with the characters kept.
+    let (mut fits, mut too_many) = (0, chars.len());
+    while too_many - fits > 1 {
+        let kept = (fits + too_many) / 2;
+        if measure(&cut(kept)) <= width {
+            fits = kept;
+        } else {
+            too_many = kept;
+        }
+    }
+    cut(fits)
+}
+
+/// Break `text` into lines no wider than `wrap_width` (explicit line breaks, then words),
+/// whose `baseline` is that far below their top; with `elide`, one line cut to fit instead.
+#[allow(clippy::too_many_arguments)]
 fn break_lines(
     text: &str,
     font: Option<&Font>,
     font_size: f32,
+    baseline: f32,
     wrap_width: f32,
     line_height: f32,
     super_mode: bool,
+    elide: Elide,
 ) -> TextLines {
     let (draw_size, scale) = if super_mode {
         ((font_size * 2.0) as u16, 0.5)
@@ -390,32 +505,35 @@ fn break_lines(
     };
     let visual_size = draw_size as f32 * scale;
     let measure = |s: &str| measure_text(s, font, visual_size as u16, 1.0);
-    let baseline = measure("A").offset_y;
     let step = if line_height > 0.0 { line_height } else { visual_size * 1.2 };
 
     let mut texts: Vec<String> = Vec::new();
-    for paragraph in text.split('\n') {
-        let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
-        if wrap_width <= 0.0 || measure(paragraph).width <= wrap_width {
-            texts.push(paragraph.to_string());
-            continue;
-        }
-        let mut current = String::new();
-        for word in paragraph.split_whitespace() {
-            let candidate = if current.is_empty() {
-                word.to_string()
-            } else {
-                format!("{} {}", current, word)
-            };
-            if measure(&candidate).width <= wrap_width {
-                current = candidate;
-            } else if !current.is_empty() {
-                texts.push(std::mem::replace(&mut current, word.to_string()));
-            } else {
-                texts.push(word.to_string());
+    if elide != Elide::None && wrap_width > 0.0 {
+        texts.push(elide_text(text, elide, wrap_width, |s| measure(s).width));
+    } else {
+        for paragraph in text.split('\n') {
+            let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
+            if wrap_width <= 0.0 || measure(paragraph).width <= wrap_width {
+                texts.push(paragraph.to_string());
+                continue;
             }
+            let mut current = String::new();
+            for word in paragraph.split_whitespace() {
+                let candidate = if current.is_empty() {
+                    word.to_string()
+                } else {
+                    format!("{} {}", current, word)
+                };
+                if measure(&candidate).width <= wrap_width {
+                    current = candidate;
+                } else if !current.is_empty() {
+                    texts.push(std::mem::replace(&mut current, word.to_string()));
+                } else {
+                    texts.push(word.to_string());
+                }
+            }
+            texts.push(current);
         }
-        texts.push(current);
     }
 
     let lines = texts
@@ -426,7 +544,49 @@ fn break_lines(
             TextLine { text, advances }
         })
         .collect();
-    TextLines { wrap_width, line_height, draw_size, scale, baseline, step, lines }
+    TextLines { wrap_width, line_height, elide, draw_size, scale, baseline, step, lines }
+}
+
+/// A child that a Row or Column stretches: its part of the free size, and its bounds.
+struct Stretched {
+    stretch: f32,
+    min: f32,
+    max: f32,
+}
+
+/// Share `free` between `items` in proportion to their `stretch`, each kept between its
+/// `min` and `max`. As in CSS flexbox: when the shares break bounds, the items that break the
+/// side that weighs the most get their bound, and the others share what remains.
+fn share(free: f32, items: &[Stretched]) -> Vec<f32> {
+    let mut sizes: Vec<Option<f32>> = vec![None; items.len()];
+    loop {
+        let left = free - sizes.iter().flatten().sum::<f32>();
+        let parts: f32 = items.iter().zip(&sizes).filter(|(_, s)| s.is_none()).map(|(i, _)| i.stretch).sum();
+        if parts <= 0.0 {
+            break;
+        }
+        let want = |item: &Stretched| left.max(0.0) * item.stretch / parts;
+        // The sum of the corrections the bounds ask for: > 0, the minimums win.
+        let correction: f32 = items
+            .iter()
+            .zip(&sizes)
+            .filter(|(_, s)| s.is_none())
+            .map(|(item, _)| want(item).clamp(item.min, item.max) - want(item))
+            .sum();
+        if correction == 0.0 {
+            for (item, size) in items.iter().zip(&mut sizes) {
+                size.get_or_insert_with(|| want(item));
+            }
+            break;
+        }
+        for (item, size) in items.iter().zip(&mut sizes) {
+            let w = want(item);
+            if size.is_none() && ((correction > 0.0 && w < item.min) || (correction < 0.0 && w > item.max)) {
+                *size = Some(w.clamp(item.min, item.max));
+            }
+        }
+    }
+    sizes.into_iter().map(|s| s.unwrap_or(0.0)).collect()
 }
 
 /// The length along an axis of the segment around `items` (start, length), measured from
@@ -574,7 +734,8 @@ impl RmlEngine {
             NEEDS_SUBTREE
         } else if [
             n.x, n.y, n.width, n.height, n.anchors, n.margins, n.top_margin, n.bottom_margin,
-            n.left_margin, n.right_margin, n.spacing, n.text, n.font, n.font_size, n.max_width,
+            n.left_margin, n.right_margin, n.spacing, n.stretch, n.min_width, n.min_height,
+            n.max_height, n.elide, n.text, n.font, n.font_size, n.max_width,
             n.line_height, n.rendering, n.computed_x, n.computed_y, n.computed_width,
             n.computed_height,
         ]
@@ -831,24 +992,65 @@ impl RmlEngine {
     }
 
     /// A Row or Column places its children one after the other, `spacing` apart, each at
-    /// its `width` or `height`, or at its last computed size when it has none. A child
-    /// whose place changes is marked, for the walk that follows.
+    /// its `width` or `height`, or at its last computed size when it has none. The children
+    /// with a `stretch` share what the others and the spacing leave of its own size, in
+    /// proportion to their `stretch`, each between its `min_width` and `max_width`
+    /// (`min_height` and `max_height` in a Column; a maximum of 0 is none); their own `width`
+    /// (`height`) is ignored.
+    /// A child whose place or stretched size changes is marked, for the walk that follows.
     fn position_children(&mut self, parent: NodeId, column: bool) {
         let n = names();
         let spacing = self.number_of(parent, n.spacing, 10.0);
+        let (size, min, max) =
+            if column { (n.height, n.min_height, n.max_height) } else { (n.width, n.min_width, n.max_width) };
         let mut children = Vec::new();
         self.for_each_child(parent, true, |child| children.push(child));
+        // Each child's size along the axis, `None` when stretched, and the stretched ones.
+        let mut sizes: Vec<Option<f32>> = Vec::with_capacity(children.len());
+        let mut stretched = Vec::new();
+        for &child in &children {
+            let Some(node) = self.arena.get_node(child) else {
+                sizes.push(Some(0.0));
+                continue;
+            };
+            let stretch = self.number_of(child, n.stretch, 0.0);
+            if stretch > 0.0 {
+                let low = self.number_of(child, min, 0.0).max(0.0);
+                // A maximum of 0 is none, as for a Text's `max_width`.
+                let high = match self.number_of(child, max, 0.0) {
+                    high if high > 0.0 => high.max(low),
+                    _ => f32::INFINITY,
+                };
+                stretched.push(Stretched { stretch, min: low, max: high });
+                sizes.push(None);
+            } else {
+                let declared = self.number_of(child, size, 0.0);
+                let computed = if column { node.geometry.height } else { node.geometry.width };
+                sizes.push(Some(if declared == 0.0 { computed } else { declared }));
+            }
+        }
+        let mut shares = Vec::new().into_iter();
+        if !stretched.is_empty() {
+            let own = self.arena.get_node(parent).map_or(0.0, |node| {
+                if column { node.geometry.height } else { node.geometry.width }
+            });
+            let fixed: f32 = sizes.iter().flatten().sum();
+            let gaps = spacing * children.len().saturating_sub(1) as f32;
+            shares = share(own - fixed - gaps, &stretched).into_iter();
+        }
         let mut offset = 0.0;
-        for child in children {
-            let (declared, computed) = match self.arena.get_node(child) {
-                Some(node) if column => (self.number_of(child, n.height, 0.0), node.geometry.height),
-                Some(node) => (self.number_of(child, n.width, 0.0), node.geometry.width),
-                None => continue,
+        for (child, size) in children.into_iter().zip(sizes) {
+            let (extent, stretched_size) = match size {
+                Some(size) => (size, None),
+                None => {
+                    let share = shares.next().unwrap_or(0.0);
+                    (share, Some(share))
+                }
             };
             let place = Some(if column {
-                Positioned::Column(offset)
+                Positioned::Column(offset, stretched_size)
             } else {
-                Positioned::Row(offset)
+                Positioned::Row(offset, stretched_size)
             });
             let repeater = match self.arena.get_node_mut(child) {
                 Some(node) if node.positioned != place => {
@@ -862,8 +1064,16 @@ impl RmlEngine {
             if let Some(node) = repeater.and_then(|r| self.arena.get_node_mut(r)) {
                 node.layout_flags |= CHILD_NEEDS;
             }
-            offset += if declared == 0.0 { computed } else { declared } + spacing;
+            offset += extent + spacing;
         }
+    }
+
+    /// Whether Row or Column `nid` stretches one of its children.
+    fn stretches(&self, nid: NodeId) -> bool {
+        let stretch = names().stretch;
+        let mut any = false;
+        self.for_each_child(nid, true, |child| any |= self.number_of(child, stretch, 0.0) > 0.0);
+        any
     }
 
     /// The size of a Row, Column or Repeater, from its children as last laid out (see
@@ -880,15 +1090,11 @@ impl RmlEngine {
             let Some(child) = self.arena.get_node(child) else {
                 return;
             };
-            let anchors: &[Anchor] = match child.positioned {
-                Some(Positioned::Column(_)) => &COLUMN_ANCHORS,
-                Some(Positioned::Row(_)) => &ROW_ANCHORS,
-                None => &child.anchors,
-            };
+            let anchors = placing_anchors(child);
             let (x, y) = child.local;
             let (width, height) = (child.geometry.width, child.geometry.height);
             for (axis, horizontal, start, size) in [(&mut xs, true, x, width), (&mut ys, false, y, height)] {
-                match Follows::of(anchors, horizontal) {
+                match Follows::of(&anchors, horizontal) {
                     Follows::Nothing => axis.push((Some(start), size)),
                     Follows::Position => axis.push((None, size)),
                     Follows::Size => {}
@@ -918,17 +1124,29 @@ impl RmlEngine {
             width: self.number_of(nid, n.width, 0.0),
             height: self.number_of(nid, n.height, 0.0),
         };
-        // A Row, Column or Repeater is as large as its children.
-        let (width, height) = match node.node_type {
+        // A Row, Column or Repeater is as large as its children; a Row (Column) that
+        // stretches a child keeps its own width (height), which they share.
+        let (mut width, mut height) = match node.node_type {
             ItemTypeEnum::Column | ItemTypeEnum::Row => self.children_extent(nid, true),
             ItemTypeEnum::Repeater => self.children_extent(nid, false),
             _ => (None, None),
         };
+        match node.node_type {
+            ItemTypeEnum::Row if g.width > 0.0 && self.stretches(nid) => width = None,
+            ItemTypeEnum::Column if g.height > 0.0 && self.stretches(nid) => height = None,
+            _ => {}
+        }
         if let Some(width) = width {
             g.width = width;
         }
         if let Some(height) = height {
             g.height = height;
+        }
+        // Stretched by its Row or Column.
+        match node.positioned {
+            Some(Positioned::Row(_, Some(size))) => g.width = size,
+            Some(Positioned::Column(_, Some(size))) => g.height = size,
+            _ => {}
         }
         // A Text without width or height takes the size of its text.
         if let Some((width, height)) = text {
@@ -939,11 +1157,8 @@ impl RmlEngine {
                 g.height = height;
             }
         }
-        let anchors: &[Anchor] = match node.positioned {
-            Some(Positioned::Column(_)) => &COLUMN_ANCHORS,
-            Some(Positioned::Row(_)) => &ROW_ANCHORS,
-            None => &node.anchors,
-        };
+        let anchors = placing_anchors(node);
+        let anchors: &[Anchor] = &anchors;
         let mut margins = Margins::of(self, nid, node.positioned);
         margins.constrain(anchors);
         let place = |parent: Geometry| {
@@ -987,10 +1202,11 @@ impl RmlEngine {
         *self.pass_dpi.get_or_insert_with(macroquad::miniquad::window::dpi_scale)
     }
 
-    /// The size of the text of Text `nid` on one line, measured again only when its text,
-    /// font or size change: the size the Text takes without width or height, also in its
-    /// `implicit_width` and `implicit_height` (in super mode, the sum of the advances of the
-    /// characters is where the next one is drawn).
+    /// The width of the text of Text `nid` on one line and the height of a line of its font
+    /// and size ([`line_metrics`]), measured again only when its text, font or size change
+    /// (the line, when its font or size change): the size the Text takes without width or
+    /// height, also in its `implicit_width` and `implicit_height` (in super mode, the sum of
+    /// the advances of the characters is where the next one is drawn).
     fn text_size(&mut self, nid: NodeId) -> (f32, f32) {
         let dpi = self.layout_dpi();
         let n = names();
@@ -998,21 +1214,21 @@ impl RmlEngine {
         let font = self.str_of(nid, n.font).unwrap_or_default();
         let font_size = self.number_of(nid, n.font_size, 20.0);
         let fonts = self.fonts_generation;
-        if let Some(cache) = self.arena.get_node(nid).and_then(|node| node.text.as_deref()) {
-            if cache.text == *text
-                && cache.font == *font
-                && cache.font_size == font_size
-                && cache.fonts == fonts
-                && cache.dpi == dpi
-            {
-                return cache.whole;
-            }
+        let same_font = self.arena.get_node(nid).and_then(|node| node.text.as_deref()).filter(|cache| {
+            cache.font == *font && cache.font_size == font_size && cache.fonts == fonts && cache.dpi == dpi
+        });
+        if let Some(cache) = same_font.filter(|cache| cache.text == *text) {
+            return cache.whole;
         }
+        let effective = self.get_effective_font(&font);
+        let line = match same_font {
+            Some(cache) => cache.line,
+            None => line_metrics(effective, font_size as u16),
+        };
         let whole = if text.is_empty() {
             (0.0, 0.0)
         } else {
-            let dims = measure_text(&*text, self.get_effective_font(&font), font_size as u16, 1.0);
-            (dims.width, dims.height)
+            (measure_text(&*text, effective, font_size as u16, 1.0).width, line.0 + line.1)
         };
         let cache = TextCache {
             text: Cow::into_owned(text),
@@ -1020,6 +1236,7 @@ impl RmlEngine {
             font_size,
             fonts,
             dpi,
+            line,
             whole,
             lines: None,
         };
@@ -1038,6 +1255,7 @@ impl RmlEngine {
         let max_width = self.number_of(nid, n.max_width, f32::MAX);
         let line_height = self.number_of(nid, n.line_height, 0.0);
         let super_mode = self.str_of(nid, n.rendering).is_none_or(|r| r == "super");
+        let elide = self.str_of(nid, n.elide).map_or(Elide::None, |e| Elide::parse(&e));
         let wrap_width = if max_width < width { max_width } else { width };
         let Some(cache) = self.arena.get_node(nid).and_then(|node| node.text.as_deref()) else {
             return;
@@ -1046,12 +1264,14 @@ impl RmlEngine {
             lines.wrap_width == wrap_width
                 && lines.line_height == line_height
                 && lines.super_mode() == super_mode
+                && lines.elide == elide
         });
         if up_to_date {
             return;
         }
         let font = self.get_effective_font(&cache.font);
-        let lines = break_lines(&cache.text, font, cache.font_size, wrap_width, line_height, super_mode);
+        let (size, baseline) = (cache.font_size, cache.line.0);
+        let lines = break_lines(&cache.text, font, size, baseline, wrap_width, line_height, super_mode, elide);
         if let Some(cache) = self.arena.get_node_mut(nid).and_then(|node| node.text.as_deref_mut()) {
             cache.lines = Some(lines);
         }
@@ -1141,6 +1361,197 @@ mod tests {
         assert_same_as_full_layout(&mut engine, "end");
     }
 
+    /// Add Rectangle `id` under `parent` with properties the engine doesn't create on each
+    /// node (`stretch`, `min_width`...), as `rml!` does when they are written.
+    fn add_with(engine: &mut RmlEngine, id: &str, parent: &str, props: &[(&str, f32)]) {
+        add(engine, id, Some(parent), &[]);
+        let nid = engine.get_node_id(id).unwrap();
+        for &(name, value) in props {
+            engine.create_property(nid, name, value.into());
+        }
+    }
+
+    fn widths(engine: &RmlEngine, ids: &[&str]) -> Vec<(f32, f32)> {
+        ids.iter().map(|id| (node(engine, id).geometry.x, node(engine, id).geometry.width)).collect()
+    }
+
+    #[test]
+    fn a_row_shares_its_width_between_the_children_it_stretches() {
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("anchors", anchors("fill"))]);
+        add_kind(&mut engine, ItemTypeEnum::Row, "row", "root", &[("width", 600.0.into()), ("spacing", 8.0.into())]);
+        add_with(&mut engine, "a", "row", &[("stretch", 1.0), ("height", 36.0)]);
+        add_with(&mut engine, "b", "row", &[("stretch", 2.0), ("height", 36.0)]);
+        add_with(&mut engine, "c", "row", &[("stretch", 1.0), ("height", 36.0), ("width", 999.0)]);
+        add_with(&mut engine, "d", "row", &[("stretch", 1.0), ("min_width", 80.0), ("height", 36.0)]);
+        add_with(&mut engine, "e", "row", &[("width", 50.0), ("height", 36.0)]);
+        let ids = ["a", "b", "c", "d", "e"];
+        engine.layout(WINDOW);
+        // 600 - 50 - 4 × 8 = 518, in 5 parts; c's own width is ignored.
+        let part = 518.0 / 5.0;
+        let expect = |sizes: [f32; 5]| {
+            let mut x = 0.0;
+            sizes.map(|w| {
+                let r = (x, w);
+                x += w + 8.0;
+                r
+            })
+        };
+        assert_eq!(widths(&engine, &ids), expect([part, 2.0 * part, part, part, 50.0]));
+        assert_eq!(node(&engine, "row").geometry.width, 600.0);
+
+        // Narrower: d stays at its minimum, the others share the rest.
+        engine.set_property_of_node("row", "width", 300.0.into());
+        engine.layout(WINDOW);
+        let part = (300.0 - 50.0 - 32.0 - 80.0) / 4.0;
+        assert_eq!(widths(&engine, &ids), expect([part, 2.0 * part, part, 80.0, 50.0]));
+
+        // A maximum: b's share goes to the others.
+        engine.set_property_of_node("row", "width", 600.0.into());
+        engine.create_property(engine.get_node_id("b").unwrap(), "max_width", 100.0.into());
+        engine.set_property_of_node("b", "max_width", 100.0.into());
+        engine.layout(WINDOW);
+        let part = (518.0 - 100.0) / 3.0;
+        assert_eq!(widths(&engine, &ids), expect([part, 100.0, part, part, 50.0]));
+
+        // No longer stretched: back to its own width.
+        engine.set_property_of_node("c", "stretch", 0.0.into());
+        engine.layout(WINDOW);
+        assert_eq!(node(&engine, "c").geometry.width, 999.0);
+        assert_same_as_full_layout(&mut engine, "end");
+    }
+
+    #[test]
+    fn an_anchored_row_and_a_column_stretch_too() {
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("anchors", anchors("fill"))]);
+        add_kind(&mut engine, ItemTypeEnum::Row, "row", "root", &[("anchors", anchors("fill")), ("spacing", 0.0.into())]);
+        add_with(&mut engine, "a", "row", &[("stretch", 1.0)]);
+        add_with(&mut engine, "b", "row", &[("width", 200.0)]);
+        add_kind(&mut engine, ItemTypeEnum::Column, "col", "root", &[("height", 300.0.into()), ("spacing", 0.0.into())]);
+        add_with(&mut engine, "top", "col", &[("height", 100.0), ("width", 10.0)]);
+        add_with(&mut engine, "rest", "col", &[("stretch", 1.0), ("width", 10.0)]);
+        engine.layout(WINDOW);
+        assert_eq!(widths(&engine, &["a", "b"]), vec![(0.0, 600.0), (600.0, 200.0)]);
+        assert_eq!(node(&engine, "rest").geometry.y, 100.0);
+        assert_eq!(node(&engine, "rest").geometry.height, 200.0);
+
+        // The window follows.
+        engine.layout((1000.0, 600.0));
+        assert_eq!(widths(&engine, &["a", "b"]), vec![(0.0, 800.0), (800.0, 200.0)]);
+    }
+
+    #[test]
+    fn the_margins_of_a_stretched_node_make_it_smaller() {
+        // Anchored on both sides, a node kept the size of its parent, moved by the
+        // difference of its margins.
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("width", 100.0.into()), ("height", 50.0.into())]);
+        for (id, a) in [("fill", "fill"), ("wide", "left__right"), ("tall", "top__bottom"), ("right", "right__bottom")] {
+            let margins = [("left_margin", 6.0), ("right_margin", 4.0), ("top_margin", 3.0), ("bottom_margin", 2.0)];
+            add_with(&mut engine, id, "root", &margins);
+            for (name, value) in [("width", 20.0.into()), ("height", 10.0.into()), ("anchors", anchors(a))] {
+                engine.set_property_of_node(id, name, value);
+            }
+        }
+        engine.layout(WINDOW);
+        let place = |id: &str| {
+            let g = node(&engine, id).geometry;
+            (g.x, g.y, g.width, g.height)
+        };
+        assert_eq!(place("fill"), (6.0, 3.0, 90.0, 45.0));
+        assert_eq!(place("wide"), (6.0, 0.0, 90.0, 10.0));
+        assert_eq!(place("tall"), (0.0, 3.0, 20.0, 45.0));
+        assert_eq!(place("right"), (76.0, 38.0, 20.0, 10.0));
+    }
+
+    #[test]
+    fn a_child_of_a_row_keeps_its_anchors_across_the_row() {
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("anchors", anchors("fill"))]);
+        add_kind(&mut engine, ItemTypeEnum::Row, "row", "root", &[("spacing", 0.0.into())]);
+        add(&mut engine, "tall", Some("row"), &[("width", 10.0.into()), ("height", 100.0.into())]);
+        let child = |id: &str, a: &str| (id.to_string(), a.to_string());
+        for (id, a) in [child("top", "top"), child("bottom", "bottom"), child("middle", ""), child("both", "top__bottom"),
+            child("fill", "fill"), child("right", "right")]
+        {
+            add(&mut engine, &id, Some("row"), &[("width", 10.0.into()), ("height", 20.0.into()), ("anchors", anchors(&a))]);
+        }
+        engine.set_property_of_node("top", "top_margin", 5.0.into());
+        engine.layout(WINDOW);
+        let place = |engine: &RmlEngine, id: &str| {
+            let g = node(engine, id).geometry;
+            (g.x, g.y, g.height)
+        };
+        assert_eq!(place(&engine, "top"), (10.0, 5.0, 20.0));
+        assert_eq!(place(&engine, "bottom"), (20.0, 80.0, 20.0));
+        assert_eq!(place(&engine, "middle"), (30.0, 40.0, 20.0));
+        assert_eq!(place(&engine, "both"), (40.0, 0.0, 100.0));
+        assert_eq!(place(&engine, "fill"), (50.0, 0.0, 100.0));
+        // Along the Row, the Row places it: `right` is ignored, it is centered.
+        assert_eq!(place(&engine, "right"), (60.0, 40.0, 20.0));
+        // A child stretched across doesn't make the Row taller.
+        assert_eq!(node(&engine, "row").geometry.height, 100.0);
+        engine.set_property_of_node("tall", "height", 50.0.into());
+        engine.layout(WINDOW);
+        assert_eq!(place(&engine, "both"), (40.0, 0.0, 50.0));
+        assert_eq!(place(&engine, "bottom"), (20.0, 30.0, 20.0));
+        assert_same_as_full_layout(&mut engine, "end");
+    }
+
+    #[test]
+    fn a_child_of_a_column_keeps_its_anchors_across_the_column() {
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("anchors", anchors("fill"))]);
+        add_kind(&mut engine, ItemTypeEnum::Column, "col", "root", &[("width", 100.0.into()), ("spacing", 0.0.into())]);
+        add(&mut engine, "left", Some("col"), &[("width", 20.0.into()), ("height", 10.0.into()), ("anchors", anchors("left"))]);
+        add(&mut engine, "right", Some("col"), &[("width", 20.0.into()), ("height", 10.0.into()), ("anchors", anchors("right"))]);
+        add(&mut engine, "wide", Some("col"), &[("height", 10.0.into()), ("anchors", anchors("left__right"))]);
+        add(&mut engine, "middle", Some("col"), &[("width", 20.0.into()), ("height", 10.0.into())]);
+        engine.layout(WINDOW);
+        let place = |id: &str| {
+            let g = node(&engine, id).geometry;
+            (g.x, g.y, g.width)
+        };
+        // The Column is as wide as its children that count: here its own width is ignored.
+        let width = node(&engine, "col").geometry.width;
+        assert_eq!(place("left"), (0.0, 0.0, 20.0));
+        assert_eq!(place("right"), (width - 20.0, 10.0, 20.0));
+        assert_eq!(place("wide"), (0.0, 20.0, width));
+        assert_eq!(place("middle"), ((width - 20.0) / 2.0, 30.0, 20.0));
+        assert_same_as_full_layout(&mut engine, "end");
+    }
+
+    #[test]
+    fn an_elided_text_fits_on_one_line() {
+        // 10 per character.
+        let measure = |s: &str| s.chars().count() as f32 * 10.0;
+        let elide = |text, how, width| elide_text(text, how, width, measure);
+        assert_eq!(elide("abcdefghij", Elide::Right, 100.0), "abcdefghij");
+        assert_eq!(elide("abcdefghij", Elide::Right, 50.0), "abcd…");
+        assert_eq!(elide("abcdefghij", Elide::Left, 50.0), "…ghij");
+        assert_eq!(elide("abcdefghij", Elide::Middle, 50.0), "ab…ij");
+        assert_eq!(elide("abcdefghij", Elide::Middle, 69.0), "abc…ij");
+        // A space before the ellipsis goes; line breaks become spaces.
+        assert_eq!(elide("abc defghij", Elide::Right, 50.0), "abc…");
+        assert_eq!(elide("ab\ncd", Elide::Right, 50.0), "ab cd");
+        // Nothing fits: the ellipsis.
+        assert_eq!(elide("abcdefghij", Elide::Right, 5.0), "…");
+        assert_eq!(Elide::parse("right"), Elide::Right);
+        assert_eq!(Elide::parse("none"), Elide::None);
+    }
+
+    #[test]
+    fn sharing_keeps_each_part_in_its_bounds() {
+        let item = |stretch, min, max| Stretched { stretch, min, max };
+        assert_eq!(share(100.0, &[item(1.0, 0.0, f32::INFINITY), item(3.0, 0.0, f32::INFINITY)]), [25.0, 75.0]);
+        assert_eq!(share(100.0, &[item(1.0, 60.0, f32::INFINITY), item(1.0, 0.0, f32::INFINITY)]), [60.0, 40.0]);
+        assert_eq!(share(100.0, &[item(1.0, 0.0, 10.0), item(1.0, 0.0, f32::INFINITY)]), [10.0, 90.0]);
+        // Not enough room: the minimums, even past the end.
+        assert_eq!(share(50.0, &[item(1.0, 40.0, f32::INFINITY), item(1.0, 40.0, f32::INFINITY)]), [40.0, 40.0]);
+        assert_eq!(share(-20.0, &[item(1.0, 0.0, f32::INFINITY)]), [0.0]);
+    }
+
     #[test]
     fn a_column_follows_its_children_in_the_same_layout() {
         let mut engine = RmlEngine::new();
@@ -1226,13 +1637,18 @@ mod tests {
         ];
         for &(kind, id, parent) in tree {
             add_kind(&mut engine, kind, id, parent, &[("width", 10.0.into()), ("height", 10.0.into())]);
+            let nid = engine.get_node_id(id).unwrap();
+            for name in ["stretch", "min_width", "max_width", "min_height", "max_height"] {
+                engine.create_property(nid, name, 0.0.into());
+            }
         }
         let ids: Vec<&str> = tree.iter().map(|&(_, id, _)| id).collect();
         let props = [
             "x", "y", "width", "height", "margins", "left_margin", "top_margin", "right_margin", "spacing",
-            "anchors", "visible", "z_index",
+            "anchors", "visible", "z_index", "stretch", "stretch", "min_width", "max_width", "min_height",
+            "max_height",
         ];
-        let anchor_values = ["", "fill", "center", "right", "bottom | right", "left | right", "top | bottom"];
+        let anchor_values = ["", "fill", "center", "right", "bottom__right", "left__right", "top__bottom", "top", "vertical_center", "horizontal_center"];
         engine.layout(WINDOW);
         assert_same_as_full_layout(&mut engine, "start");
 
@@ -1261,6 +1677,7 @@ mod tests {
                             "anchors" => anchors(anchor_values[random.below(anchor_values.len())]),
                             "visible" => AbstractValue::Bool(random.below(4) != 0),
                             "z_index" => (random.below(3) as f32).into(),
+                            "stretch" => (random.below(3) as f32).into(),
                             _ => (random.below(60) as f32 * 0.7).into(),
                         };
                         engine.set_property_of_node(id, prop, value);
