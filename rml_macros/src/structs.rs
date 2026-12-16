@@ -1,4 +1,5 @@
 
+use std::rc::Rc;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, ToTokens};
 use rml_types::{DefaultValue, ItemTypeEnum};
@@ -257,6 +258,9 @@ impl RmlFn {
     }
 }
 
+/// The components a file can use, by the name they have there (`Button`, `UI::Button`).
+pub type Components = HashMap<String, ComponentDefinition>;
+
 /// A node as parsed: built-in type or component.
 #[derive(Clone)]
 pub struct RmlNode {
@@ -265,7 +269,10 @@ pub struct RmlNode {
     pub properties: Vec<(PropertyType, PropertyKey, Value)>,
     pub children: Vec<RmlNode>,
     /// The functions of the file, hoisted to its root node.
-    pub functions: Vec<RmlFn>
+    pub functions: Vec<RmlFn>,
+    /// The components of the file the node is written in, when it was moved into the tree of
+    /// another one (the children of an instance); otherwise those of the node around it.
+    pub scope: Option<Rc<Components>>,
 }
 
 impl RmlNode {
@@ -325,7 +332,7 @@ pub struct Delegate {
 
 #[derive(Debug)]
 pub struct RmlParser {
-    pub components: HashMap<String, ComponentDefinition>,
+    pub components: Components,
     pub root_node: RmlNode,
 }
 

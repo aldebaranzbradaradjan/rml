@@ -7,17 +7,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 const COLS: usize = 26;
 const ROWS: usize = 100;
-const CELL_W: f32 = 90.0;
-const CELL_H: f32 = 24.0;
-const HDR_W: f32 = 32.0;
-const HDR_H: f32 = 24.0;
-const SB_W: f32 = 12.0; // scrollbar thickness (matches TableView built-in)
+const SB_W: f32 = 12.0; // scrollbar thickness (matches the Sheet's)
 
 // ── Formula engine ────────────────────────────────────────────────────────────
-
-fn col_char(col: usize) -> char {
-    (b'A' + col as u8) as char
-}
 
 fn parse_cell_ref(s: &str) -> Option<(usize, usize)> {
     let s = s.trim();
@@ -368,20 +360,6 @@ impl RmlTableModel for SpreadsheetModel {
     }
 }
 
-// ── Grid helpers ──────────────────────────────────────────────────────────────
-
-fn commit_cell(engine: &mut RmlEngine, row: usize, col: usize) {
-    let formula = engine.get_string_property_of_node("cell_editor", "text", String::new());
-    engine.model_set_cell(
-        "cells_model",
-        row,
-        col,
-        "formula",
-        AbstractValue::String(formula),
-    );
-    engine.virtual_grid_refresh("cells_grid");
-}
-
 // ── Window / main ─────────────────────────────────────────────────────────────
 
 fn window_conf() -> Conf {
@@ -401,322 +379,27 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut engine = rml!(
-        import "components"
+        import "../rml_components"
 
         Node {
             id: root
             anchors: fill
             color: rgba(242, 243, 248, 255)
 
-            number sel_row: 0
-            number sel_col: 0
-            number editing_row: 0
-            number editing_col: 0
-            bool   editing: false
-            number last_click_time: -10
-            number last_click_row: -1
-            number last_click_col: -1
+            on_ready: $.cells.focus()
 
-            on_sel_row_changed: {
-                let row      = $.root.sel_row;
-                let cell_top = row * CELL_H;
-                let cell_bot = cell_top + CELL_H;
-                let scroll_y = $.cells_grid.scroll_y;
-                let view_h   = $.cells_grid.computed_height - SB_W;
-                if cell_top < scroll_y {
-                    $.cells_grid.scroll_y = cell_top;
-                } else if cell_bot > scroll_y + view_h {
-                    $.cells_grid.scroll_y = (cell_bot - view_h).max(0.0);
-                }
-            }
-            on_sel_col_changed: {
-                let col        = $.root.sel_col;
-                let cell_left  = col * CELL_W;
-                let cell_right = cell_left + CELL_W;
-                let scroll_x   = $.cells_grid.scroll_x;
-                let view_w     = $.cells_grid.computed_width - SB_W;
-                if cell_left < scroll_x {
-                    $.cells_grid.scroll_x = cell_left;
-                } else if cell_right > scroll_x + view_w {
-                    $.cells_grid.scroll_x = (cell_right - view_w).max(0.0);
-                }
-            }
-
-            on_ready: engine.set_focused_node("nav_sink")
-
-            // ── Fixed corner ──────────────────────────────────────────────────
-            Rectangle {
-                id: corner
-                x: 0
-                y: 0
-                width:  HDR_W
-                height: HDR_H
-                color: rgba(218, 220, 230, 255)
-                border_width: 1
-                border_color: rgba(190, 192, 202, 255)
-                z_index: 10
-            }
-
-            // ── Column headers (clipped, scroll with cells_grid.scroll_x) ─────
-            Rectangle {
-                id: col_hdr_clip
-                x: HDR_W
-                y: 0
-                width:  $.root.computed_width - HDR_W - SB_W
-                height: HDR_H
-                clip: true
-                color: rgba(0, 0, 0, 0)
-                z_index: 10
-
-                Node {
-                    id: col_hdr_content
-                    x: -$.cells_grid.scroll_x
-                    width: COLS as f32 * CELL_W
-                    height: HDR_H
-
-                    Repeater {
-                        id: col_hdr_rep
-                        item_count: 26
-
-                        Rectangle {
-                            id: col_hdr
-                            x: $.this.index as f32 * CELL_W
-                            width: CELL_W
-                            height: HDR_H
-                            border_width: 1
-                            border_color: rgba(190, 192, 202, 255)
-                            color: if $.root.sel_col == $.this.index as f32 {
-                                    rgba(170, 195, 240, 255)
-                                } else {
-                                    rgba(218, 220, 230, 255)
-                                }
-
-                            Text {
-                                anchors: center
-                                font_size: 13
-                                text: col_char($.this.index as usize).to_string()
-                                color: rgba(60, 62, 72, 255)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ── Row headers (clipped, scroll with cells_grid.scroll_y) ─────────
-            Rectangle {
-                id: row_hdr_clip
-                x: 0
-                y: HDR_H
-                width: HDR_W
-                height: $.root.computed_height - HDR_H - SB_W
-                clip: true
-                color: rgba(0, 0, 0, 0)
-                z_index: 10
-
-                Node {
-                    id: row_hdr_content
-                    x: 0
-                    y: -$.cells_grid.scroll_y
-                    width: HDR_W
-                    height: ROWS as f32 * CELL_H
-
-                    Repeater {
-                        id: row_hdr_rep
-                        item_count: 100
-
-                        Rectangle {
-                            id: row_hdr
-                            x: 0
-                            y: $.this.index as f32 * CELL_H
-                            width: HDR_W
-                            height: CELL_H
-                            border_width: 1
-                            border_color: rgba(190, 192, 202, 255)
-                            color: if $.root.sel_row == $.this.index as f32 {
-                                    Color::from_rgba(170, 195, 240, 255)
-                                } else {
-                                    Color::from_rgba(218, 220, 230, 255)
-                                }
-
-                            Text {
-                                anchors: center
-                                font_size: 11
-                                text: $.this.index.to_string()
-                                color: rgba(60, 62, 72, 255)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ── Virtual grid (TableView component) ───────────────────────────
-            TableView {
-                id: cells_grid
-                x: HDR_W
-                y: HDR_H
-                width: $.root.computed_width  - HDR_W
-                height: $.root.computed_height - HDR_H
+            Sheet {
+                id: cells
+                anchors: fill
                 model: cells_model
-                model.formula: string
-                model.value:   string
-                item_width: CELL_W
-                item_height: CELL_H
-
-                Rectangle {
-                    id: cell
-                    width: CELL_W
-                    height: CELL_H
-                    number row: 0
-                    number col: 0
-                    bool _h:   false
-                    bool _sel: $.root.sel_row == $.cell.row && $.root.sel_col == $.cell.col
-                    bool _editing: $.root.editing
-                            && $.root.editing_row == $.cell.row
-                            && $.root.editing_col == $.cell.col
-
-                    color: if $.cell._editing || $.cell._sel {
-                            Color::from_rgba(190, 215, 255, 255)
-                        } else if $.cell._h {
-                            Color::from_rgba(240, 245, 255, 255)
-                        } else {
-                            Color::from_rgba(255, 255, 255, 255)
-                        }
-
-                    border_color: if $.cell._editing || $.cell._sel {
-                            Color::from_rgba(66, 133, 244, 255)
-                        } else {
-                            Color::from_rgba(190, 192, 202, 255)
-                        }
-
-                    border_width: if $.cell._editing || $.cell._sel { 2.0 } else { 1.0 }
-
-                    Text {
-                        id: cell_lbl
-                        x: 4
-                        y: 6
-                        font_size: 12
-                        visible: !$.cell._editing
-                        text: $.cells_grid.model.value.clone()
-                        color: if $.cells_grid.model.value.starts_with('#') {
-                                Color::from_rgba(190, 40, 40, 255)
-                            } else {
-                                Color::from_rgba(28, 30, 36, 255)
-                            }
-                    }
-
-                    MouseArea {
-                        id: cell_ma
-                        anchors: fill
-                        on_mouse_enter: $.cell._h = true
-                        on_mouse_leave: $.cell._h = false
-                        on_click: {
-                            let row = $.cell.row;
-                            let col = $.cell.col;
-
-                            if $.root.editing
-                                && $.root.editing_row == row
-                                && $.root.editing_col == col
-                            { return; }
-
-                            if $.root.editing {
-                                let er = $.root.editing_row as usize;
-                                let ec = $.root.editing_col as usize;
-                                commit_cell(engine, er, ec);
-                                $.root.editing = false;
-                            }
-
-                            $.root.sel_row = row;
-                            $.root.sel_col = col;
-
-                            let now       = get_time() as f32;
-                            let last_time = $.root.last_click_time;
-                            let last_row  = $.root.last_click_row;
-                            let last_col  = $.root.last_click_col;
-                            let is_dbl = last_row == row
-                                && last_col == col
-                                && now - last_time < 0.5;
-
-                            $.root.last_click_time = now;
-                            $.root.last_click_row  = row;
-                            $.root.last_click_col  = col;
-
-                            if is_dbl {
-                                let formula = $.cells_grid.model.formula.clone();
-                                $.cell_editor.text = formula;
-                                $.root.editing_row = row;
-                                $.root.editing_col = col;
-                                $.root.editing = true;
-                                $.cell_editor.focus();
-                            } else {
-                                engine.set_focused_node("nav_sink");
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ── Cell editor overlay (clipped to grid viewport) ────────────────
-            Node {
-                id: cells_editor_clip
-                x: HDR_W
-                y: HDR_H
-                width:  $.root.computed_width  - HDR_W
-                height: $.root.computed_height - HDR_H
-                clip: true
-                z_index: 2
-
-                TextField {
-                    id: cell_editor
-                    visible: $.root.editing
-                    x: $.root.editing_col * CELL_W - $.cells_grid.scroll_x
-                    y: $.root.editing_row * CELL_H - $.cells_grid.scroll_y
-                    width: CELL_W
-                    height: CELL_H
-                    font_size: 12
-                    on_submit: {
-                        let edit_row = $.root.editing_row as usize;
-                        let edit_col = $.root.editing_col as usize;
-                        commit_cell(engine, edit_row, edit_col);
-                        $.root.editing = false;
-                        engine.set_focused_node("nav_sink");
-                        let new_r = (edit_row + 1).min(ROWS - 1) as f32;
-                        $.root.sel_row = new_r;
-                        $.root.sel_col = $.root.editing_col;
-                    }
-                    on_cancel: {
-                        let edit_row = $.root.editing_row as usize;
-                        let edit_col = $.root.editing_col as usize;
-                        let orig = engine.model_get_cell("cells_model", edit_row, edit_col, "formula");
-                        let orig = if let AbstractValue::String(s) = orig { s } else { String::new() };
-                        $.cell_editor.text = orig;
-                        $.root.editing = false;
-                        engine.set_focused_node("nav_sink");
-                    }
-                }
-            }
-
-            // ── Keyboard sink ─────────────────────────────────────────────────
-            TextInput {
-                id: nav_sink
-                width: 0
-                height: 0
-                on_key_pressed: if let Some(key) = get_key_event!(engine) {
-                        let sr = $.root.sel_row as isize;
-                        let sc = $.root.sel_col as isize;
-                        let (mut nr, mut nc) = (sr, sc);
-                        match key {
-                            KeyCode::Up    => nr -= 1,
-                            KeyCode::Down  => nr += 1,
-                            KeyCode::Left  => nc -= 1,
-                            KeyCode::Right => nc += 1,
-                            KeyCode::Tab   => nc += 1,
-                            _ => {}
-                        }
-                        let nr = nr.clamp(0, (ROWS - 1) as isize) as f32;
-                        let nc = nc.clamp(0, (COLS - 1) as isize) as f32;
-                        $.root.sel_row = nr;
-                        $.root.sel_col = nc;
-                    }
+                edit_role: "formula"
+                first_number: 0
+                cell_width: 90
+                cell_height: 24
+                header_width: 32
+                header_height: 24
+                font_size: 12
+                errors: true
             }
 
             FpsCounter {

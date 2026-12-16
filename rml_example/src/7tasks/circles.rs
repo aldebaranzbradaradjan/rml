@@ -37,7 +37,7 @@ fn push_history(circles: &[Circle], history: &mut Vec<Vec<Circle>>, idx: &mut us
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut engine = rml!(
-        import "components"
+        import "../rml_components"
 
         Node {
             id: root

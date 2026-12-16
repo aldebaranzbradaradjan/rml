@@ -47,7 +47,7 @@ fn rebuild_model(engine: &mut RmlEngine, db: &[(String, String)], prefix: &str) 
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut engine = rml!(
-        import "components"
+        import "../rml_components"
 
         Node {
             id: root

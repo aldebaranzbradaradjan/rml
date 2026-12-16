@@ -85,8 +85,10 @@ fn gen_callback_binding(
         }
     } else {
         quote! {
-            let cb_id = engine.add_callback(move |engine| { #block_ts });
-            #binding
+            {
+                let cb_id = engine.add_callback(move |engine| { #block_ts });
+                #binding
+            }
         }
     }
 }
@@ -602,7 +604,9 @@ pub fn generate(
         // With its properties at their default values.
         let #temp_node = engine.create_node(#id_tok.to_string(), #item_type).unwrap();
 
-        #(#properties)*
+        // A block each: rustc gives every `let` a scope nested in the one before it, and
+        // too deep a nesting overflows its stack (debug info) in a large `rml!`.
+        #({ #properties })*
 
         #(
             #child_code;

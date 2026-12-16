@@ -1,0 +1,122 @@
+import "../../../rml_components"
+
+// The files of the times of a report, in a sheet (the model `times`): each change is written
+// in the file.
+Node {
+    id: page
+    anchors: fill
+
+    string title: ""
+    // The file shown, the titles of its columns (separated by tabs) and its total.
+    string file: ""
+    string columns: ""
+    string total: ""
+    signal close
+
+    // The times of report `row`: `current`, the file it writes now, then the others its name
+    // gives (fields of a date), the most recent first.
+    fn open(row: f32, current: String) {
+        let mut files = dated_files(&$.reports.get(row, "times"));
+        if !files.contains(&current) {
+            files.insert(0, current.clone());
+        }
+        engine.attach_table_model("time_files", Box::new(Labels(files)));
+        $.page_files.selected = current.clone();
+        $.page.title = format!("Temps : {}", $.reports.get(row, "name"));
+        $.page.show(current);
+    }
+
+    fn show(file: String) {
+        let times = TimesSheet::load(&file);
+        $.page.columns = times.titles();
+        engine.attach_table_model("times", Box::new(times));
+        $.page.file = file;
+        $.page_sheet.cancel();
+        $.page_sheet.select(0.0, 0.0);
+        $.page.update_total();
+    }
+
+    fn close() {
+        $.page_sheet.cancel();
+        engine.set_focused_node("");
+        emit(engine, $.page.id, "close");
+    }
+
+    fn update_total() {
+        let rows = $.times.row_count();
+        let minutes = |row| engine.model_get_cell("times", row, MINUTES, "value").to_string().trim().parse::<f64>().ok();
+        let minutes = (0..rows).filter_map(minutes).sum::<f64>().round() as i64;
+        $.page.total = format!("{rows} ligne{} · {} h {:02} min", if rows > 1 { "s" } else { "" }, minutes / 60, minutes % 60);
+    }
+
+    fn add_line() {
+        $.page_sheet.commit();
+        engine.model_insert_row("times", &[]);
+        let last = $.times.row_count() as f32 - 1.0;
+        $.page_sheet.select(last, 0.0);
+        $.page.update_total();
+        $.page_sheet.edit();
+    }
+
+    fn delete_line() {
+        let (row, col) = ($.page_sheet.row, $.page_sheet.col);
+        $.page_sheet.cancel();
+        $.times.remove(row);
+        $.page_sheet.select(row, col);
+        $.page.update_total();
+    }
+
+    Column {
+        anchors: fill
+        margins: 20
+        top_margin: 12
+        bottom_margin: 12
+        spacing: 12
+
+        Row {
+            anchors: left | right
+            spacing: 12
+
+            Button { id: page_back_btn  width: 110  height: 32  text: "< Retour"  on_click: $.page.close() }
+            Text { stretch: 1  elide: right  font_size: 20  color: $.palette.text  text: $.page.title }
+            ComboBox { id: page_files  width: 240  model_name: "time_files"  on_change: $.page.show($.page_files.selected) }
+        }
+
+        Row {
+            anchors: left | right
+            spacing: 8
+
+            Button { id: page_add_btn  width: 150  height: 32  text: "Ajouter une ligne"  on_click: $.page.add_line() }
+            Button {
+                id: page_delete_btn
+                width: 170
+                height: 32
+                text: "Supprimer la ligne"
+                base_color: $.palette.danger
+                enabled: $.page_sheet.row < $.page_sheet_grid._total_rows
+                on_click: $.page.delete_line()
+            }
+            Text { stretch: 1  elide: left  font_size: 15  color: $.palette.text  text: $.page.total }
+        }
+
+        Sheet {
+            id: page_sheet
+            anchors: left | right
+            stretch: 1
+            model: times
+            titles: $.page.columns
+            cell_width: 140
+            resizable_columns: true
+            radius: 5
+            on_change: $.page.update_total()
+        }
+
+        Text {
+            anchors: left | right
+            elide: left
+            font_size: 13
+            color: $.palette.text_muted
+            text: format!("{} · double-clic ou Entrée : modifier · Suppr : effacer", $.page.file)
+        }
+    }
+}

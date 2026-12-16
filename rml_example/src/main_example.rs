@@ -23,7 +23,7 @@ async fn main() {
 
     let mut engine = rml!(
         // Importing components from the components folder with an alias access
-        import "components" as UI
+        import "../rml_components" as UI
 
         Node {
             // Id, anchors, margins are special properties, internaly thez are string type

@@ -46,7 +46,7 @@ Rectangle {
         Row {
             id: popup_root_buttons
             anchors: horizontal_center | top
-            top_margin: 140
+            top_margin: $.popup_root.box_height - 60.0
             spacing: 16
 
             Button {

@@ -6,7 +6,7 @@ fn window_conf() -> Conf {
     Conf {
         window_title: "7GUIs – 3. Flight Booker".to_owned(),
         window_width: 400,
-        window_height: 760,
+        window_height: 790,
         window_resizable: false,
         platform: miniquad::conf::Platform {
             linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
@@ -19,7 +19,7 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut engine = rml!(
-        import "components"
+        import "../rml_components"
 
         Node {
             id: root

@@ -20,7 +20,7 @@ Rectangle {
 
     Text {
         anchors: center
-        max_width: $.root_btn_template.width
+        max_width: $.root_btn_template.computed_width
         text: $.root_btn_template.text
         font: $.root_btn_template.font
         color: if $.root_btn_template.enabled { WHITE }

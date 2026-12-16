@@ -1,4 +1,4 @@
-// A property declared without a type can't be read with `$`: the error says to give it one.
+// A new property needs a type, even read with `$`: the error says to give it one.
 use rml_core::prelude::*;
 use rml_macros::rml;
 

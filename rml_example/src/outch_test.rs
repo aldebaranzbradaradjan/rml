@@ -19,7 +19,7 @@ fn window_conf() -> Conf {
 async fn main() {
     // Initialize the RML engine with imported components
     let mut engine = rml!(
-        import "components" as UI
+        import "../rml_components" as UI
 
         Node {
             id: root

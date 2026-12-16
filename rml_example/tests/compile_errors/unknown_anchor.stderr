@@ -1,0 +1,5 @@
+error: `anchors` takes `top`, `bottom`, `left`, `right`, `horizontal_center`, `vertical_center`, `center` or `fill`: not `fill_width` (did you mean `fill`?)
+ --> tests/compile_errors/unknown_anchor.rs:9:27
+  |
+9 |             Text { id: t  anchors: fill_width  text: "a" }
+  |                           ^^^^^^^

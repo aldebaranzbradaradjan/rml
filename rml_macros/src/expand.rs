@@ -5,11 +5,13 @@
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use rml_types::{ItemTypeEnum, COMMON_PROPS};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 use syn::parse::ParseStream;
 use syn::{Ident, Lit, LitStr};
 
 use crate::format::{is_method_or_path_call, mark_keep_binding};
+use crate::parse::load_components_from_path;
 use crate::structs::*;
 
 /// A component file, read and checked once per expansion.
@@ -17,6 +19,9 @@ struct Template {
     tokens: TokenStream,
     /// The id of its root node, which each instance replaces with its own ("" if none).
     root_id: String,
+    /// The components it can use without its user: those of its imports, then those of its
+    /// own directory.
+    components: Components,
 }
 
 #[derive(Default)]
@@ -35,15 +40,17 @@ impl Expander {
 
     /// Expand the `rml!` input.
     pub fn expand_root(&mut self, parsed: RmlParser) -> syn::Result<ENode> {
-        self.expand(parsed.root_node, &parsed.components, "")
+        self.expand(parsed.root_node, &Rc::new(parsed.components), "")
     }
 
     fn expand(
         &mut self,
         node: RmlNode,
-        components: &HashMap<String, ComponentDefinition>,
+        components: &Rc<Components>,
         parent_id: &str,
     ) -> syn::Result<ENode> {
+        let scope = node.scope.clone();
+        let components = scope.as_ref().unwrap_or(components);
         if let Some(def) = components.get(&node._ident) {
             return self.expand_instance(node, def, components, parent_id);
         }
@@ -93,7 +100,7 @@ impl Expander {
         &mut self,
         node: RmlNode,
         def: &ComponentDefinition,
-        parent_components: &HashMap<String, ComponentDefinition>,
+        parent_components: &Rc<Components>,
         parent_id: &str,
     ) -> syn::Result<ENode> {
         let template = self.template(def, node._span)?;
@@ -101,7 +108,11 @@ impl Expander {
             Some(id) => (id, false),
             None => (self.next_id(), true),
         };
-        let RmlNode { _span: span, properties: mut props, children: user_children, functions: own_functions, .. } = node;
+        let RmlNode { _span: span, properties: mut props, children: mut user_children, functions: own_functions, .. } = node;
+        // Written in the user's file: their components are the user's, wherever they go.
+        for child in &mut user_children {
+            child.scope.get_or_insert_with(|| parent_components.clone());
+        }
         if !props.iter().any(|(_, k, _)| k.to_string() == "id") {
             let id = Value::Lit(Lit::Str(LitStr::new(&n_id, Span::call_site())));
             props.push((PropertyType::String, PropertyKey::Simple(Ident::new("id", Span::call_site())), id));
@@ -119,7 +130,7 @@ impl Expander {
             rename_ids(template.tokens.clone(), &template.root_id, &n_id)
         };
         let parsed = parse_component(mark_keep_binding(tokens), def, span)?;
-        let (mut root, mut components) = (parsed.root_node, parsed.components);
+        let mut root = parsed.root_node;
         let slot = take_children_slot(&mut root);
 
         // Functions are prefixed with the instance id so that instances don't collide:
@@ -127,7 +138,7 @@ impl Expander {
         let mut functions = std::mem::take(&mut root.functions);
         for f in &mut functions {
             let name = f.name.to_string();
-            if !name.starts_with(&n_id) {
+            if !name.starts_with(&format!("{n_id}_")) {
                 f.name = Ident::new(&format!("{}_{}", n_id, name), f.name.span());
             }
         }
@@ -171,8 +182,10 @@ impl Expander {
         // so that it registers the right roles and $.id.model.role transforms work.
         forward_model_props_to_first_repeater(&mut root, &props);
 
-        components.extend(parent_components.clone());
-        let mut enode = self.expand(root, &components, parent_id)?;
+        // The component's own components first: its user's only complete them.
+        let mut components = Components::clone(parent_components);
+        components.extend(template.components.clone());
+        let mut enode = self.expand(root, &Rc::new(components), parent_id)?;
         enode.span = span; // errors about the instance point at its use
         enode.generated_id = generated_id;
         enode.functions.extend(functions.into_iter().map(|f| ScopedFn {
@@ -199,10 +212,14 @@ impl Expander {
         let err = |msg: String| syn::Error::new(use_span, format!("component `{}` ({}): {}", def.name, def.path, msg));
         let text = std::fs::read_to_string(&def.path).map_err(|e| err(e.to_string()))?;
         let tokens: TokenStream = text.parse().map_err(|e: proc_macro2::LexError| err(e.to_string()))?;
-        let root = parse_component(tokens.clone(), def, use_span)?.root_node;
+        let RmlParser { root_node: root, components: imported } = parse_component(tokens.clone(), def, use_span)?;
         let root_id = root.explicit_id().unwrap_or_default();
         check_component_ids(&root, &root_id, true).map_err(err)?;
-        let t = Rc::new(Template { tokens, root_id });
+        let directory = Path::new(&def.path).parent().unwrap_or(Path::new(""));
+        let siblings = load_components_from_path(directory).map_err(|e| err(e.to_string()))?;
+        let mut components: Components = siblings.into_iter().map(|c| (c.name.clone(), c)).collect();
+        components.extend(imported);
+        let t = Rc::new(Template { tokens, root_id, components });
         self.templates.insert(def.path.clone(), t.clone());
         Ok(t)
     }
@@ -459,6 +476,10 @@ pub fn type_map(node: &ENode, impure: &HashSet<String>) -> PreGenerated {
         let is_impure = impure.contains(&name);
         types.insert(format!("__fn.{}", name), AbstractValue::Bool(is_impure));
     }
+    // `$.instance.fn_name()` calls the instance's own function before one of the input.
+    for sf in node.functions.iter().filter(|f| !f.global) {
+        types.insert(format!("__component_fn.{}", sf.f.name), AbstractValue::Bool(true));
+    }
 
     types.extend(children_types);
 
@@ -592,6 +613,107 @@ pub fn check_unique_ids(root: &ENode) -> syn::Result<()> {
     errors.map_or(Ok(()), Err)
 }
 
+/// A property given without a type must be one its node's type has, or one the engine
+/// reads on it (`ItemTypeEnum::knows`): a misspelled name is an error, not a property that
+/// nothing reads. A new property is declared with its type (`number size: 4`). The words
+/// of a property that takes words (`anchors: top | left`, `elide: right`) must be known.
+pub fn check_props(root: &ENode) -> syn::Result<()> {
+    fn visit(node: &ENode, errors: &mut Vec<syn::Error>) {
+        for (prop_type, key, value) in &node.properties {
+            let PropertyKey::Simple(ident) = key else {
+                continue;
+            };
+            let name = ident.to_string();
+            if let Some(words) = rml_types::property_words(&name) {
+                let given = match value {
+                    Value::Ident(w) => Some(w.to_string()),
+                    Value::Lit(Lit::Str(s)) if name != "anchors" => Some(s.value()),
+                    _ => None,
+                };
+                for word in given.iter().flat_map(|g| g.split("__")) {
+                    if !words.contains(&word) {
+                        let msg = format!("`{name}` takes {}: not `{word}`{}", one_of(words), closest(word, words.iter().copied()));
+                        errors.push(syn::Error::new(ident.span(), msg));
+                    }
+                }
+            }
+            let mut declared_names =
+                node.properties.iter().filter(|(t, _, _)| t.keyword().is_some()).map(|(_, k, _)| k.to_string());
+            let declared = prop_type.keyword().is_some() || declared_names.any(|n| n == name);
+            if declared || name == "id" || name == "model" || name.starts_with("on_") || node.kind.knows(&name) {
+                continue;
+            }
+            let declared_names =
+                node.properties.iter().filter(|(t, _, _)| t.keyword().is_some()).map(|(_, k, _)| k.to_string());
+            let known: Vec<String> = rml_types::COMMON_PROPS
+                .iter()
+                .chain(node.kind.default_props())
+                .map(|(n, _)| n.to_string())
+                .chain(rml_types::OPTIONAL_PROPS.iter().chain(node.kind.optional_props()).map(|n| n.to_string()))
+                .chain(declared_names)
+                .collect();
+            let msg = format!(
+                "{} `{}` has no property `{name}`{}: a new property is declared with its type, `number {name}: …`",
+                node.type_name,
+                node.id,
+                closest(&name, known.iter().map(String::as_str)),
+            );
+            errors.push(syn::Error::new(ident.span(), msg));
+        }
+        for child in &node.children {
+            visit(child, errors);
+        }
+    }
+    let mut errors = Vec::new();
+    visit(root, &mut errors);
+    let mut errors = errors.into_iter();
+    match errors.next() {
+        Some(mut error) => {
+            error.extend(errors);
+            Err(error)
+        }
+        None => Ok(()),
+    }
+}
+
+/// `words` for a message: "`a`, `b` or `c`".
+fn one_of(words: &[&str]) -> String {
+    let quoted: Vec<String> = words.iter().map(|w| format!("`{w}`")).collect();
+    match quoted.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// " (did you mean `x`?)" for the name of `candidates` closest to `name`, when one is close
+/// (a few letters apart, or `name` starts or ends with it).
+fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> String {
+    let distance = |a: &str, b: &str| {
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut previous = row[0];
+            row[0] = i + 1;
+            for (j, &cb) in b.iter().enumerate() {
+                let current = row[j + 1];
+                row[j + 1] = (previous + usize::from(ca != cb)).min(row[j] + 1).min(row[j + 1] + 1);
+                previous = current;
+            }
+        }
+        row[b.len()]
+    };
+    let close = |c: &str| {
+        let d = distance(name, c);
+        let near = d <= 2.max(name.len() / 4) || ((name.starts_with(c) || name.ends_with(c)) && c.len() >= 4);
+        near.then_some(d)
+    };
+    candidates
+        .filter_map(|c| close(c).map(|d| (d, c)))
+        .min()
+        .map_or(String::new(), |(_, c)| format!(" (did you mean `{c}`?)"))
+}
+
 /// Every declared property, typed or not, as `"node.prop"`: for the diagnosis of a `$`
 /// expression that could not be resolved.
 pub fn declared_props(root: &ENode) -> HashSet<String> {
@@ -654,6 +776,50 @@ mod tests {
         result
     }
 
+    fn check(src: &str) -> Result<(), String> {
+        let tree = Expander::default().expand_root(RmlParser { components: HashMap::new(), root_node: node(src) }).unwrap();
+        check_props(&tree).map_err(|e| e.into_iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
+    }
+
+    #[test]
+    fn an_unknown_property_is_an_error() {
+        // Known: the type's, the engine's optional ones, a declared one, handlers.
+        check("Rectangle { id: r  radius: 4  stretch: 1  number size: 2  size: 3  on_click: {}  Text { elide: right  font: \"a\" } }")
+            .unwrap();
+        let err = check("Node { id: n  Text { id: t  fill_width: 1 } }").unwrap_err();
+        assert!(err.contains("Text `t` has no property `fill_width` (did you mean `width`?)"), "{err}");
+        assert!(err.contains("`number fill_width: …`"), "{err}");
+        let err = check("Rectangle { id: r  raduis: 4 }").unwrap_err();
+        assert!(err.contains("(did you mean `radius`?)"), "{err}");
+        // A property of another type.
+        let err = check("Rectangle { id: r  elide: right }").unwrap_err();
+        assert!(err.contains("Rectangle `r` has no property `elide`"), "{err}");
+        // Every error at once.
+        let err = check("Node { id: n  a_b_c: 1  x_y_z: 2 }").unwrap_err();
+        assert_eq!(err.lines().count(), 2, "{err}");
+    }
+
+    #[test]
+    fn an_unknown_word_is_an_error() {
+        check("Node { id: n  anchors: top | left  Text { elide: middle }  MouseArea { accepted_buttons: left | right } }").unwrap();
+        let err = check("Node { id: n  anchors: fill_width }").unwrap_err();
+        assert!(err.contains("`anchors` takes `top`, `bottom`, `left`, `right`, `horizontal_center`, `vertical_center`, `center` or `fill`: not `fill_width` (did you mean `fill`?)"), "{err}");
+        let err = check("Node { id: n  anchors: top | lft }").unwrap_err();
+        assert!(err.contains("not `lft` (did you mean `left`?)"), "{err}");
+        let err = check("Text { id: t  elide: end }").unwrap_err();
+        assert!(err.contains("`elide` takes `none`, `left`, `middle` or `right`: not `end`"), "{err}");
+    }
+
+    #[test]
+    fn a_property_a_component_declares_is_known_on_its_instances() {
+        let component = "Rectangle { id: c  color text_color: \"red\" }";
+        let tree = expand_with_component(component, "Node { id: root  Comp { id: a  text_color: \"blue\"  radius: 2 } }").unwrap();
+        check_props(&tree).unwrap();
+        let tree = expand_with_component(component, "Node { id: root  Comp { id: a  txt_color: \"blue\" } }").unwrap();
+        let err = check_props(&tree).unwrap_err().to_string();
+        assert!(err.contains("Rectangle `a` has no property `txt_color` (did you mean `text_color`?)"), "{err}");
+    }
+
     #[test]
     fn a_component_is_renamed_overridden_and_filled_per_instance() {
         let component = "Rectangle { id: c  number size: 1  Node { id: c_box  Children { id: c_slot } } }";
@@ -691,6 +857,52 @@ mod tests {
         assert_eq!(value("on_click").replace(' ', ""), format!("${}.a.size=2", crate::format::KEEP_BINDING));
         assert_eq!(value("on_mouse_down").matches(crate::format::KEEP_BINDING).count(), 1);
         assert_eq!(value("after"), "3");
+    }
+
+    /// Expand `src` as an `rml!` input, with `files` written in a directory (`$DIR` in `src`).
+    fn expand_with_files(name: &str, files: &[(&str, &str)], src: &str) -> syn::Result<ENode> {
+        let dir = std::env::temp_dir().join(format!("rml_scope_test_{}_{name}", std::process::id()));
+        for (file, text) in files {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let parsed: RmlParser = syn::parse_str(&src.replace("$DIR", &dir.to_string_lossy())).unwrap();
+        let result = Expander::default().expand_root(parsed);
+        std::fs::remove_dir_all(&dir).ok();
+        result
+    }
+
+    const LIB: &[(&str, &str)] = &[
+        ("lib/Label.rml", "Text { id: l }"),
+        ("lib/Panel.rml", "Node { id: p  Label { id: p_label }  Children { id: p_slot } }"),
+    ];
+
+    #[test]
+    fn a_component_finds_those_of_its_directory_whatever_its_user_imports() {
+        // Under an alias, the user has no `Label`.
+        let tree = expand_with_files("alias", LIB, "import \"$DIR/lib\" as UI  Node { id: root  UI::Panel { id: a } }").unwrap();
+        assert_eq!(tree.children[0].children[0].type_name, "Text");
+        // The user's own `Label` is for the user: its children in the panel, not the panel.
+        let files = [LIB, &[("app/Label.rml", "Rectangle { id: l }")]].concat();
+        let src = "import \"$DIR/lib\"  import \"$DIR/app\"  Node { id: root  Panel { id: a  Node { Label { id: mine } } } }";
+        let tree = expand_with_files("shadow", &files, src).unwrap();
+        let [label, slot] = &tree.children[0].children[..] else { panic!("a label and the slot") };
+        assert_eq!(label.type_name, "Text");
+        assert_eq!(slot.children[0].children[0].type_name, "Rectangle");
+    }
+
+    #[test]
+    fn a_component_finds_its_imports_then_its_directory_then_its_user() {
+        let files = [LIB, &[
+            ("app/Label.rml", "Rectangle { id: l }"),
+            ("app/Page.rml", "import \"../lib\"  Node { id: g  Label { }  Extra { } }"),
+            ("more/Extra.rml", "MouseArea { id: e }"),
+        ]].concat();
+        let src = "import \"$DIR/app\"  import \"$DIR/more\"  Node { id: root  Page { id: a } }";
+        let tree = expand_with_files("order", &files, src).unwrap();
+        let types: Vec<_> = tree.children[0].children.iter().map(|c| c.type_name.as_str()).collect();
+        assert_eq!(types, ["Text", "MouseArea"]);
     }
 
     #[test]

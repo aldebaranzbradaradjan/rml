@@ -42,7 +42,7 @@ async fn main() {
 
     let mut engine = rml!(
         // Importing components from the components folder with an alias access
-        import "components" as UI
+        import "../rml_components" as UI
 
         Node {
             // Id, anchors, margins are special properties, internaly thez are string type
@@ -208,6 +208,17 @@ The parts listed below barely works for some.
 * Implement Timer (integrate in signals logic) ✅
 
 * Positioning items: Column and Row ✅
+
+* Stretched children in a Row or Column: those with a `stretch` share what the others and the `spacing` leave of its width (height), in proportion to their `stretch`, each between its `min_width` and `max_width` (`min_height`, `max_height`); their own `width` (`height`) is ignored. The Row's width comes from `width` or its anchors: `Row { width: 600  spacing: 8  TextField { stretch: 1 }  TextField { stretch: 2 }  Button { stretch: 1  min_width: 80 }  Rectangle { width: 50 } }`. A stretched node's size is in `computed_width` (`computed_height`), as with anchors ✅
+
+* A child of a Row keeps its anchors across it, as in QML: `top`, `bottom`, `vertical_center` (the default), `top | bottom` or `fill` for its full height, with their margins; the Row places it along, and ignores its anchors along. The same across a Column: `left`, `right`, `horizontal_center` (the default), `left | right` ✅
+* Margins of a node anchored on both sides of an axis (`left | right`, `top | bottom`) make it smaller, as those of `fill` do ✅
+* A component file finds the components of its own imports first, then those of its directory, then those of its user: `Popup` uses the `Button` next to it, even when imported with an alias ✅
+* `Sheet` component (`rml_components/Sheet.rml`): an editable spreadsheet over a table model, with column titles and row numbers; with `resizable_columns: true`, the user drags the edge of a title to resize its column (`column_widths: "200,,90"`, also on `TableView`); used by the Cells example and the time tracker ✅
+
+* `elide: right` (`left`, `middle`) on a Text with a width: one line, cut with « … » where it doesn't fit, as QML's `elide`. Without it, a Text with a width breaks its text into lines ✅
+
+* An unknown property is a compile error: a property given without a type must be one its node's type has or the engine reads (`rml_types`: `ItemTypeEnum::knows`), or one its component declares; a new one is declared with its type (`number size: 4`). The words of `anchors`, `elide`, `accepted_buttons` and `rendering` must be known too. The error names the closest one: ``Rectangle `r` has no property `raduis` (did you mean `radius`?)`` ✅
 
 * Add tests (normalss test and visual test with diff check) ✅
 

@@ -17,7 +17,7 @@ fn window_conf() -> Conf {
 async fn main() {
 
     let mut engine = rml!(
-        import "components" as Components
+        import "../rml_components" as Components
 
         Node {
             id: root

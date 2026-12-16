@@ -1,0 +1,11 @@
+[package]
+name = "timetracker"
+version = "0.1.0"
+edition = "2021"
+description = "The time spent on tasks, by report, in CSV files: an application written with RML"
+
+[dependencies]
+rml_core = { path = "../../rml_core" }
+rml_macros = { path = "../../rml_macros" }
+macroquad = "0.4.16"
+chrono = "0.4"

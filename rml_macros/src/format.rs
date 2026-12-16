@@ -364,17 +364,21 @@ fn try_dollar(
     let after = i + 5;
 
     // --- function call: $.node.fn_name(args) ---
-    // If prop is a known global function (`__fn.{prop}` in pm), call it by its
-    // simple name.  Otherwise (component function, auto-prefixed), fall back to
-    // the conventional `{node_id}_{prop}` prefixed name.
+    // A function of the component `node` is an instance of (`__component_fn.{node_id}_{prop}`
+    // in pm) comes first, then a global function (`__fn.{prop}`), called by its simple name.
+    // Otherwise, fall back to the conventional `{node_id}_{prop}` prefixed name.
     if let Some(TokenTree::Group(args_group)) = t.get(i + 5) {
         if args_group.delimiter() == Delimiter::Parenthesis {
-            let maybe_fn_name: Option<String> = if pm.contains_key(&format!("__fn.{}", prop)) {
+            let own_fn = format!("{}_{}", node_id, prop);
+            let is_own = pm.contains_key(&format!("__component_fn.{own_fn}"));
+            let maybe_fn_name: Option<String> = if is_own {
+                Some(own_fn)
+            } else if pm.contains_key(&format!("__fn.{}", prop)) {
                 // Global (main-file) function: call by simple name.
                 Some(prop.clone())
             } else if !pm.contains_key(&key) {
                 // Not a known property → assume component function with prefixed name.
-                Some(format!("{}_{}", node_id, prop))
+                Some(own_fn)
             } else {
                 None
             };
@@ -385,7 +389,7 @@ fn try_dollar(
                 let transformed_args =
                     transform_dollar_tokens(args_ts, this_id, parent_id, pm, nh);
                 // Bool(true) = impure (needs engine), Bool(false) = pure utility
-                let needs_engine = !matches!(pm.get(&format!("__fn.{}", prop)), Some(AbstractValue::Bool(false)));
+                let needs_engine = is_own || !matches!(pm.get(&format!("__fn.{}", prop)), Some(AbstractValue::Bool(false)));
                 let ts = if needs_engine {
                     if transformed_args.is_empty() {
                         quote! { #fn_name_ident(engine) }

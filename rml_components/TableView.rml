@@ -7,14 +7,36 @@ Node {
     // ── Public properties ─────────────────────────────────────────────────────
     string model: ""
     number item_width:  100
+    // The columns that have their own width, "200,,90": an empty field is an `item_width`. A
+    // delegate follows them with `number col_width: 100  width: $.its_id.col_width`.
+    string column_widths: ""
     number item_height: 40
     number scroll_x:    0
     number scroll_y:    0
     number _total_rows: 0
     number _total_cols: 0
+    number _content_width: 0
 
     on_scroll_x_changed: engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y)
     on_scroll_y_changed: engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y)
+
+    on_column_widths_changed: {
+        $.root.fit();
+        engine.virtual_grid_refresh(&$.root.node_id);
+        let max_x = ($.root._content_width - ($.root.computed_width - 12.0)).max(0.0);
+        if $.root.scroll_x > max_x {
+            $.root.scroll_x = max_x;
+        }
+    }
+
+    // As many slots as the view can show.
+    fn fit() {
+        let (w, h) = ($.root.computed_width, $.root.computed_height);
+        if h <= 0.0 || w <= 0.0 { return; }
+        let rows = ((h / $.root.item_height).ceil() as usize + 2).max(2);
+        let cols = engine.virtual_grid_columns(&$.root.node_id).to_fill(w) + 2;
+        engine.resize_virtual_grid(&$.root.node_id, rows, cols);
+    }
 
     // ── Pool Repeater — caller's children become the per-slot delegate ────────
     Repeater {
@@ -34,7 +56,7 @@ Node {
             let (dx, dy) = ::macroquad::input::mouse_wheel();
             let view_w = $.root.computed_width  - 12.0;
             let view_h = $.root.computed_height - 12.0;
-            let max_x  = ($.root._total_cols * $.root.item_width  - view_w).max(0.0);
+            let max_x  = ($.root._content_width - view_w).max(0.0);
             let max_y  = ($.root._total_rows * $.root.item_height - view_h).max(0.0);
             if dy != 0.0 {
                 let new_y = ($.root.scroll_y - dy.signum() * $.root.item_height).clamp(0.0, max_y);
@@ -72,7 +94,7 @@ Node {
         visible: $.root_hsb.content_size > $.root_hsb.page_size
         value:        $.root.scroll_x
         page_size:    $.root.computed_width - 12.0
-        content_size: $.root._total_cols * $.root.item_width
+        content_size: $.root._content_width
         on_value_changed: $.root.scroll_x = $.root_hsb.value
     }
 
@@ -88,7 +110,7 @@ Node {
         let win_w = ::macroquad::prelude::screen_width();
         let win_h = ::macroquad::prelude::screen_height();
         let init_rows = ((win_h / item_h).ceil() as usize + 2).max(2);
-        let init_cols = ((win_w / item_w).ceil() as usize + 2).max(2);
+        let init_cols = engine.virtual_grid_columns(&grid_id).to_fill(win_w) + 2;
 
         engine.create_virtual_pool(&pool_model, init_rows * init_cols);
         engine.register_virtual_grid(&grid_id, &actual, &pool_model, init_rows, init_cols, item_w, item_h);
@@ -98,17 +120,7 @@ Node {
         // Both computed_height and computed_width changes share one callback so the
         // resize always reads the latest values of both dimensions together.
         {
-            let gid = grid_id.clone();
-            let cb = engine.add_callback(move |engine| {
-                let h  = engine.get_number_property_of_node(&gid, "computed_height", 0.0);
-                let w  = engine.get_number_property_of_node(&gid, "computed_width",  0.0);
-                let ih = engine.get_number_property_of_node(&gid, "item_height", 40.0);
-                let iw = engine.get_number_property_of_node(&gid, "item_width",  100.0);
-                if h <= 0.0 || w <= 0.0 { return; }
-                let new_rows = ((h / ih).ceil() as usize + 2).max(2);
-                let new_cols = ((w / iw).ceil() as usize + 2).max(2);
-                engine.resize_virtual_grid(&gid, new_rows, new_cols);
-            });
+            let cb = engine.add_callback(move |engine| $.root.fit());
             engine.bind_node_property_to_callback(&grid_id, "computed_height", cb.clone());
             engine.bind_node_property_to_callback(&grid_id, "computed_width",  cb);
         }

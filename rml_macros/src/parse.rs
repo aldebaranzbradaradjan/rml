@@ -202,7 +202,7 @@ fn parse_value_expr(content: &ParseBuffer) -> syn::Result<(TokenStream, Expr)> {
 fn takes_words(key: &PropertyKey) -> bool {
     match key {
         PropertyKey::Simple(name) => {
-            matches!(name.to_string().as_str(), "id" | "model" | "anchors" | "accepted_buttons" | "rendering")
+            matches!(name.to_string().as_str(), "id" | "model" | "anchors" | "accepted_buttons" | "rendering" | "elide")
         }
         PropertyKey::Composed { base, .. } => base == "model",
         PropertyKey::Signal(_) => true,
@@ -496,6 +496,7 @@ impl Parse for RmlNode {
             properties,
             children,
             functions,
+            scope: None,
         })
     }
 }

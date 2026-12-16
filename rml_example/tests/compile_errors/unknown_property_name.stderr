@@ -1,0 +1,5 @@
+error: Rectangle `r` has no property `raduis` (did you mean `radius`?): a new property is declared with its type, `number raduis: …`
+ --> tests/compile_errors/unknown_property_name.rs:9:43
+  |
+9 |             Rectangle { id: r  width: 10  raduis: 4 }
+  |                                           ^^^^^^

@@ -41,13 +41,17 @@ Rectangle {
             else { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
     }
 
-    Text {
+    // The arrow, ▼ closed and ▲ open, drawn a row of pixels at a time (a Column centers
+    // them): Noto Sans has no triangle, and its ˅ sits too high to look centered.
+    Column {
         id: root_combo_arrow
         anchors: vertical_center | right
-        right_margin: 10
-        font_size: 20
-        text: if $.root_combo.open { "˄".to_string() } else { "˅".to_string() }
-        color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
+        right_margin: 12
+        Rectangle { width: if $.root_combo.open { 1 } else { 9 }  height: 1  color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+        Rectangle { width: if $.root_combo.open { 3 } else { 7 }  height: 1  color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+        Rectangle { width: 5  height: 1  color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+        Rectangle { width: if $.root_combo.open { 7 } else { 3 }  height: 1  color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
+        Rectangle { width: if $.root_combo.open { 9 } else { 1 }  height: 1  color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
     }
 
     MouseArea {

@@ -1,0 +1,338 @@
+import "../../../rml_components"
+
+// The report open: a task (activité, catégorie, étiquette) is chosen in the list, START starts
+// the clock, STOP asks what was done and adds the session to the file of the times.
+Node {
+    id: page
+    anchors: fill
+
+    // The report (a row of the model `reports`), and the file its sessions are added to.
+    number report: -1
+    string name: ""
+    string times_file: ""
+    string status: ""
+    signal close
+    signal open_times
+
+    // The task chosen (a row of the model `tasks`, -1: none), its fields separated by tabs,
+    // and the one in the popup.
+    number selected: -1
+    string task: ""
+    number edited: -1
+
+    // The session: its task, its start and its end.
+    bool running: false
+    bool stopping: false
+    string session_task: ""
+    string start: ""
+    string end: ""
+    string elapsed: "00:00:00"
+
+    fn open(report: f32) {
+        // The date of the opening names the file until the report is closed.
+        let times = dated_now(&$.reports.get(report, "times"));
+        let tasks = TabFile::load(&$.reports.get(report, "tasks"), TASK_ROLES);
+        engine.attach_table_model("tasks", Box::new(tasks));
+        $.page.select(-1.0);
+        $.page.report = report;
+        $.page.name = $.reports.get(report, "name");
+        $.page.status = format!("Les sessions sont ajoutées à {times}.");
+        $.page.times_file = times;
+        $.page_activity.focus()
+    }
+
+    fn close() {
+        engine.set_focused_node("");
+        emit(engine, $.page.id, "close");
+    }
+
+    // ── Tasks ─────────────────────────────────────────────────────────────────
+    fn select(row: f32) {
+        $.page.selected = row;
+        $.page.task = [$.tasks.get(row, "activity"), $.tasks.get(row, "category"), $.tasks.get(row, "tag")].join("\t");
+    }
+
+    fn label(task: String) -> String {
+        task.split('\t').filter(|field| !field.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+
+    fn add_task() {
+        if !$.page_activity.text.trim().is_empty() {
+            $.tasks.add("activity", $.page_activity.text, "category", $.page_category.text, "tag", $.page_tag.text);
+            let last = $.tasks.row_count() as f32 - 1.0;
+            $.page.select(last);
+            $.page_activity.text = "";
+            $.page_category.text = "";
+            $.page_tag.text = "";
+        }
+        $.page_activity.focus()
+    }
+
+    fn edit_task(row: f32) {
+        $.page_edit_activity.text = $.tasks.get(row, "activity");
+        $.page_edit_category.text = $.tasks.get(row, "category");
+        $.page_edit_tag.text = $.tasks.get(row, "tag");
+        $.page.edited = row;
+        $.page_edit_activity.focus()
+    }
+
+    fn save_task() {
+        if $.page_edit_activity.text.trim().is_empty() {
+            return;
+        }
+        let row = $.page.edited;
+        $.tasks.set(row, "activity", $.page_edit_activity.text);
+        $.tasks.set(row, "category", $.page_edit_category.text);
+        $.tasks.set(row, "tag", $.page_edit_tag.text);
+        $.tasks.notify(row);
+        let selected = $.page.selected;
+        $.page.select(selected);
+        $.page.close_task();
+    }
+
+    fn close_task() {
+        $.page.edited = -1.0;
+        engine.set_focused_node("");
+    }
+
+    fn delete_task(row: f32) {
+        $.tasks.remove(row);
+        let selected = $.page.selected;
+        if selected == row {
+            $.page.select(-1.0);
+        } else if selected > row {
+            $.page.select(selected - 1.0);
+        }
+    }
+
+    // ── Session ───────────────────────────────────────────────────────────────
+    fn start_stop() {
+        if $.page.running {
+            // The session ends now: the popup asks what was done.
+            $.page.end = now_text();
+            $.page.elapsed = clock_text(seconds_between(&$.page.start, &$.page.end));
+            $.page.stopping = true;
+            $.page_done.text = "";
+            $.page_done.focus();
+        } else if $.page.selected >= 0.0 {
+            $.page.session_task = $.page.task;
+            $.page.start = now_text();
+            $.page.elapsed = clock_text(0);
+            $.page.running = true;
+        }
+    }
+
+    fn save_session() {
+        let (file, task, start, end) = ($.page.times_file, $.page.session_task, $.page.start, $.page.end);
+        let mut fields = task.split('\t').map(String::from);
+        let mut field = || fields.next().unwrap_or_default();
+        let (activity, category, tag) = (field(), field(), field());
+        let minutes = minutes_between(&start, &end);
+        let session = [activity, start, end, minutes.to_string(), category, $.page_done.text, tag];
+        if let Err(e) = add_session(&file, session) {
+            eprintln!("{file}: {e}");
+            $.page.status = format!("Impossible d'écrire dans {file}.");
+            return;
+        }
+        $.page.status = format!("Ajouté à {file} : {}, {minutes} min.", $.page.label(task));
+        $.page.running = false;
+        $.page.resume();
+    }
+
+    // Close the popup: the clock goes on, if the session wasn't saved.
+    fn resume() {
+        $.page.stopping = false;
+        engine.set_focused_node("");
+    }
+
+    Timer {
+        id: page_tick
+        interval: 0.5
+        running: $.page.running && !$.page.stopping
+        on_tick: $.page.elapsed = clock_text(seconds_between(&$.page.start, &now_text()))
+    }
+
+    Column {
+        anchors: fill
+        margins: 20
+        top_margin: 12
+        bottom_margin: 12
+        spacing: 12
+
+        Row {
+            anchors: left | right
+            spacing: 12
+
+            // Not during a session: its clock runs.
+            Button { id: page_back_btn  width: 110  height: 32  text: "< Rapports"  enabled: !$.page.running  on_click: $.page.close() }
+            Text { stretch: 1  elide: right  font_size: 20  color: $.palette.text  text: $.page.name }
+            Button { id: page_times_btn  width: 90  height: 32  text: "Temps"  on_click: emit(engine, $.page.id, "open_times") }
+        }
+
+        Row {
+            anchors: left | right
+            spacing: 8
+
+            TextField { id: page_activity  stretch: 1  min_width: 80  max_width: 150  placeholder: "Activité"  on_submit: $.page.add_task() }
+            TextField { id: page_category  stretch: 1  min_width: 100  max_width: 150  placeholder: "Catégorie"  on_submit: $.page.add_task() }
+            TextField { id: page_tag  stretch: 10  placeholder: "Étiquette"  on_submit: $.page.add_task() }
+            Button { id: page_add_btn  stretch: 1  min_width: 80  height: 36  text: "Ajouter"  on_click: $.page.add_task() }
+        }
+
+        Rectangle {
+            id: page_frame
+            anchors: left | right
+            stretch: 1
+            color: $.palette.surface
+            border_width: 1
+            border_color: $.palette.border
+            radius: 4
+
+            Text {
+                visible: $.page_list._total_rows == 0.0
+                anchors: center
+                font_size: 15
+                color: $.palette.text_muted
+                text: "Ajoute une tâche : activité, catégorie, étiquette."
+            }
+
+            ListView {
+                id: page_list
+                anchors: fill
+                margins: 1
+                model: tasks
+                model.activity: string
+                model.category: string
+                model.tag: string
+                item_height: 36
+                pool_size: ($.page_frame.computed_height / 36.0).ceil() + 2.0
+
+                Rectangle {
+                    id: page_item
+                    width: $.page_list.computed_width
+                    height: 36
+                    color: if $.page.selected == $.page_item.row { let c = $.palette.accent; Color::new(c.r, c.g, c.b, 0.2) }
+                        else { Color::from_rgba(0, 0, 0, 0) }
+
+                    MouseArea { anchors: fill  on_click: $.page.select($.page_item.row) }
+
+                    // The three columns share what the buttons leave.
+                    Row {
+                        anchors: fill
+                        left_margin: 12
+                        right_margin: 12
+                        spacing: 8
+
+                        Text { stretch: 1  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.activity }
+                        Text { stretch: 1  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.category }
+                        Text { stretch: 1  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.tag }
+                        Button { id: page_item_edit  width: 30  height: 26  text: "E"  on_click: $.page.edit_task($.page_item.row) }
+                        Button {
+                            id: page_item_delete
+                            width: 30
+                            height: 26
+                            text: "X"
+                            base_color: $.palette.danger
+                            on_click: $.page.delete_task($.page_item.row)
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            anchors: left | right
+            height: 68
+            radius: 8
+            color: $.palette.surface
+            border_width: 1
+            border_color: $.palette.border
+
+            Row {
+                anchors: fill
+                left_margin: 12
+                right_margin: 12
+                spacing: 8
+
+                Column {
+                    stretch: 1
+
+                    Text {
+                        anchors: left | right
+                        elide: right
+                        font_size: 15
+                        color: $.palette.text
+                        text: if $.page.running { $.page.label($.page.session_task) }
+                            else if $.page.selected >= 0.0 { $.page.label($.page.task) }
+                            else { "Choisis une tâche dans la liste.".to_string() }
+                    }
+                    Text {
+                        anchors: left | right
+                        elide: right
+                        font_size: 13
+                        color: $.palette.text_muted
+                        text: if $.page.running { format!("depuis {}", $.page.start.get(11..16).unwrap_or("")) } else { String::new() }
+                    }
+                }
+                Text { font_size: 28  color: $.palette.text  text: $.page.elapsed }
+                Button {
+                    id: page_start_btn
+                    width: 140
+                    height: 44
+                    text: if $.page.running { "STOP" } else { "START" }
+                    base_color: if $.page.running { $.palette.danger } else { $.palette.success }
+                    enabled: $.page.running || $.page.selected >= 0.0
+                    on_click: $.page.start_stop()
+                }
+            }
+        }
+
+        Text { anchors: left | right  elide: right  font_size: 13  color: $.palette.text_muted  text: $.page.status }
+    }
+
+    Popup {
+        id: page_edit_popup
+        visible: $.page.edited >= 0.0
+        title: "Modifier la tâche"
+        box_width: 560
+        on_confirm: $.page.save_task()
+        on_cancel: $.page.close_task()
+
+        Row {
+            anchors: horizontal_center | top
+            top_margin: $.page_edit_popup.box_top + 70.0
+            spacing: 8
+
+            TextField { id: page_edit_activity  width: 168  placeholder: "Activité"  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
+            TextField { id: page_edit_category  width: 168  placeholder: "Catégorie"  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
+            TextField { id: page_edit_tag  width: 168  placeholder: "Étiquette"  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
+        }
+    }
+
+    Popup {
+        id: page_stop_popup
+        visible: $.page.stopping
+        title: "Description"
+        box_width: 460
+        confirm_label: "Enregistrer"
+        on_confirm: $.page.save_session()
+        on_cancel: $.page.resume()
+
+        Text {
+            anchors: horizontal_center | top
+            top_margin: $.page_stop_popup.box_top + 52.0
+            font_size: 13
+            color: $.palette.text_muted
+            text: format!("{} — {}", $.page.label($.page.session_task), $.page.elapsed)
+        }
+        TextField {
+            id: page_done
+            anchors: horizontal_center | top
+            top_margin: $.page_stop_popup.box_top + 78.0
+            width: 420
+            placeholder: "Ce qui a été fait"
+            on_submit: $.page.save_session()
+            on_cancel: $.page.resume()
+        }
+    }
+}

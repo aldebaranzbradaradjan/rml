@@ -101,10 +101,6 @@ path = "src/text_rendering_test.rs"
 name = "gallery"
 path = "src/gallery.rs"
 
-[[bin]]
-name = "time_tracker"
-path = "src/time_tracker.rs"
-
 [features]
 # The time of each step of a frame, printed by 7guis_cells:
 # cargo run --release --bin 7guis_cells --features timing
@@ -114,8 +110,6 @@ timing = ["rml_core/timing"]
 rml_core = { path = "../rml_core" }
 rml_macros = { path = "../rml_macros" }
 macroquad = { version = "0.4.16" }
-# The local time of the time tracker (src/time_tracker.rs).
-chrono = "0.4"
 
 [dev-dependencies]
 trybuild = { version = "1", features = ["diff"] }

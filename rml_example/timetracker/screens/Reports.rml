@@ -1,0 +1,208 @@
+import "../../../rml_components"
+
+// The reports (the model `reports`): a click opens one; its buttons show its times, edit it
+// or remove it.
+Node {
+    id: page
+    anchors: fill
+
+    // `open` and `open_times` are about report `row`.
+    number row: -1
+    signal open
+    signal open_times
+
+    // The report in the popup (-1: a new one).
+    bool editing: false
+    number edited: -1
+
+    fn edit(row: f32) {
+        // A row outside the model reads as "".
+        $.page_name.text = $.reports.get(row, "name");
+        $.page_description.text = $.reports.get(row, "description");
+        $.page_times.text = $.reports.get(row, "times");
+        $.page_tasks.text = $.reports.get(row, "tasks");
+        $.page.edited = row;
+        $.page.editing = true;
+        $.page_name.focus()
+    }
+
+    // A file left empty is named after the report.
+    fn save() {
+        let name = $.page_name.text.trim().to_string();
+        if name.is_empty() {
+            return $.page_name.focus();
+        }
+        let path = |text: String, suffix: &str| match text.trim() {
+            "" => format!("{name}_{suffix}.csv"),
+            text => text.to_string(),
+        };
+        let times = path($.page_times.text, "temps");
+        let tasks = path($.page_tasks.text, "taches");
+        let row = $.page.edited;
+        if row >= 0.0 {
+            $.reports.set(row, "name", name);
+            $.reports.set(row, "description", $.page_description.text);
+            $.reports.set(row, "times", times);
+            $.reports.set(row, "tasks", tasks);
+            $.reports.notify(row);
+        } else {
+            $.reports.add("name", name, "description", $.page_description.text, "times", times, "tasks", tasks);
+        }
+        $.page.close_popup();
+    }
+
+    fn close_popup() {
+        $.page.editing = false;
+        engine.set_focused_node("");
+    }
+
+    Column {
+        anchors: fill
+        margins: 20
+        top_margin: 14
+        spacing: 14
+
+        Row {
+            anchors: left | right
+            height: 36
+
+            Text { stretch: 1  font_size: 22  color: $.palette.text  text: "Rapports" }
+            Button {
+                id: page_new_btn
+                visible: $.page_list._total_rows > 0.0
+                width: 160
+                height: 36
+                text: "Nouveau rapport"
+                on_click: $.page.edit(-1.0)
+            }
+        }
+
+        Rectangle {
+            id: page_frame
+            anchors: left | right
+            stretch: 1
+            color: $.palette.surface
+            border_width: 1
+            border_color: $.palette.border
+            radius: 4
+
+            Column {
+                id: page_empty
+                visible: $.page_list._total_rows == 0.0
+                anchors: center
+                spacing: 16
+
+                Text {
+                    font_size: 15
+                    color: $.palette.text_muted
+                    text: "Aucun rapport : un rapport réunit des tâches et le temps passé dessus."
+                }
+                Button { id: page_first_btn  width: 180  height: 36  text: "Créer un rapport"  on_click: $.page.edit(-1.0) }
+            }
+
+            ListView {
+                id: page_list
+                anchors: fill
+                margins: 1
+                model: reports
+                model.name: string
+                model.description: string
+                model.times: string
+                model.tasks: string
+                item_height: 52
+                pool_size: ($.page_frame.computed_height / 52.0).ceil() + 2.0
+
+                Rectangle {
+                    id: page_item
+                    width: $.page_list.computed_width
+                    height: 52
+                    color: rgba(0, 0, 0, 0)
+
+                    MouseArea {
+                        anchors: fill
+                        on_click: {
+                            $.page.row = $.page_item.row;
+                            emit(engine, $.page.id, "open");
+                        }
+                    }
+
+                    Row {
+                        anchors: fill
+                        left_margin: 12
+                        right_margin: 12
+                        spacing: 12
+
+                        Column {
+                            stretch: 3
+
+                            Text { anchors: left | right  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.name }
+                            Text { anchors: left | right  elide: right  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.description }
+                        }
+                        // A long path keeps its end: the name of the file.
+                        Column {
+                            stretch: 2
+
+                            Row {
+                                anchors: left | right
+                                spacing: 4
+
+                                Text { font_size: 13  color: $.palette.text_muted  text: "temps :" }
+                                Text { stretch: 1  elide: left  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.times }
+                            }
+                            Row {
+                                anchors: left | right
+                                spacing: 4
+
+                                Text { font_size: 13  color: $.palette.text_muted  text: "tâches :" }
+                                Text { stretch: 1  elide: left  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.tasks }
+                            }
+                        }
+                        Button {
+                            id: page_item_times
+                            width: 60
+                            height: 26
+                            text: "Temps"
+                            on_click: {
+                                $.page.row = $.page_item.row;
+                                emit(engine, $.page.id, "open_times");
+                            }
+                        }
+                        Button { id: page_item_edit  width: 30  height: 26  text: "E"  on_click: $.page.edit($.page_item.row) }
+                        // The report leaves the list; its files stay.
+                        Button {
+                            id: page_item_delete
+                            width: 30
+                            height: 26
+                            text: "X"
+                            base_color: $.palette.danger
+                            on_click: $.reports.remove($.page_item.row)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: page_popup
+        visible: $.page.editing
+        title: if $.page.edited >= 0.0 { "Modifier le rapport" } else { "Nouveau rapport" }
+        box_width: 520
+        box_height: 320
+        box_top: 100
+        confirm_label: "Enregistrer"
+        on_confirm: $.page.save()
+        on_cancel: $.page.close_popup()
+
+        Column {
+            anchors: horizontal_center | top
+            top_margin: $.page_popup.box_top + 60.0
+            spacing: 8
+
+            TextField { id: page_name  width: 460  placeholder: "Nom"  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
+            TextField { id: page_description  width: 460  placeholder: "Description"  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
+            TextField { id: page_times  width: 460  placeholder: "Fichier des temps : temps_{yyyy}-{mm}.csv, {dd} {hh} {ww}…"  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
+            TextField { id: page_tasks  width: 460  placeholder: "Fichier des tâches (vide : <nom>_taches.csv)"  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
+        }
+    }
+}

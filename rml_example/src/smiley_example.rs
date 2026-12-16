@@ -21,7 +21,7 @@ fn window_conf() -> Conf {
 
 pub fn create_smiley_ui() -> RmlEngine {
     rml! {
-        import "components" as UI
+        import "../rml_components" as UI
         
         Node {
             id: root

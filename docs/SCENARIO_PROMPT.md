@@ -43,13 +43,13 @@ window 540 460 1
 node	root		Node	0	0 0 540 460	0 0 540 460	
 node	name_input	root	Rectangle	0	20 118 200 32	20 118 200 32	
 node	name_input_input	name_input	TextInput	1	20 118 0 0	20 118 0 0	
-node	name_input_display	name_input_clip_area	Text	0	28 128 75 13	28 128 75 13	First name
+node	name_input_display	name_input_clip_area	Text	0	28 125 75 19	28 125 75 19	First name
 node	name_input_focus_area	name_input	MouseArea	1	20 118 200 32	20 118 200 32	
 node	crud_row_0	crud_list	Rectangle	0	20 165 500 32	20 165 500 32	
-node	crud_row_text_0	crud_row_0	Text	0	30 174 74 14	30 174 74 14	Hans, Emil
+node	crud_row_text_0	crud_row_0	Text	0	30 172 74 19	30 172 74 19	Hans, Emil
 node	crud_row_ma_0	crud_row_0	MouseArea	1	20 165 500 32	20 165 500 32	
 node	create_btn	btn_row	Rectangle	0	110 400 100 36	110 400 100 36	
-node	generated_id_21	create_btn	Text	0	137 412 46 12	137 412 46 12	Create
+node	generated_id_21	create_btn	Text	0	137 409 46 19	137 409 46 19	Create
 node	generated_id_22	create_btn	MouseArea	1	110 400 100 36	110 400 100 36	
 ```
 

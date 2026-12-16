@@ -47,7 +47,9 @@ Rectangle {
     fn focus() {
         $.text_field_root_input.focused = true;
         engine.set_focused_node($.text_field_root_input.id);
-        let len = $.text_field_root_input.text.chars().count() as f32;
+        // `text`, not the input's: an assignment just before (`$.field.text = …`) reaches
+        // the input with the bindings only.
+        let len = $.text_field_root.text.chars().count() as f32;
         $.text_field_root_input.cursor_pos = len;
         $.text_field_root_input.selection_anchor = len;
         $.text_field_root_input.has_selection = false;
@@ -130,7 +132,6 @@ Rectangle {
         text: $.text_field_root.text
         placeholder: $.text_field_root.placeholder
         font_size: $.text_field_root.font_size
-        font: ""
         on_text_changed: $.text_field_root.text = $.text_field_root_input.text.clone()
         on_submit: {
             $.text_field_root.text = $.text_field_root_input.text.clone();
@@ -292,7 +293,7 @@ Rectangle {
         font_size: $.text_field_root.font_size
         on_implicit_width_changed: {
             let cw = $.text_field_root_cursor_measure.implicit_width;
-            let visible_w = $.text_field_root.width - 2.0 * $.text_field_root.padding;
+            let visible_w = $.text_field_root.computed_width - 2.0 * $.text_field_root.padding;
             let old = $.text_field_root.scroll_offset;
             let new_scroll = old.max(cw - visible_w).max(0.0).min(cw);
             $.text_field_root.scroll_offset = new_scroll;

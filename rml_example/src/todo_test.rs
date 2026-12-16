@@ -19,7 +19,7 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut engine = rml!(
-        import "components"
+        import "../rml_components"
 
         Node {
             id: root
@@ -49,7 +49,6 @@ async fn main() {
                     height: 36
                     placeholder: "New todo..."
                     color: WHITE
-                    text_color: rgba(30, 30, 30, 255)
                     font_size: 15
 
                     on_submit: {

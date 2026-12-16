@@ -1,0 +1,464 @@
+// An editable sheet over a table model (`engine.attach_table_model`): the titles of the
+// columns, the numbers of the rows, a cell selected, an editor over it.
+//
+//     Sheet { id: cells  model: cells_model }
+//
+// A cell shows the role `value` of the model; the editor reads and writes its role
+// `edit_role`. A click selects a cell, a double click or Enter edits it; Enter then writes it
+// and goes down, a click elsewhere writes it, Escape leaves it as it was. Arrows and Tab
+// move, Delete clears. Several sheets can show the same model.
+Rectangle {
+    id: sheet
+
+    // ── Public properties ─────────────────────────────────────────────────────
+    string model: ""
+    string edit_role: "value"
+    // The titles of the columns, separated by tabs ("": A, B, C…).
+    string titles: ""
+    // The number of the first row.
+    number first_number: 1
+    number cell_width: 100
+    // The columns that have their own width: "200,,90" (an empty field: `cell_width`).
+    string column_widths: ""
+    // The user can drag the right edge of a title: it changes `column_widths`.
+    bool resizable_columns: false
+    number cell_height: 26
+    number header_width: 40
+    number header_height: 26
+    number font_size: 13
+    // A text starting with `#` is an error, shown in red.
+    bool errors: false
+
+    // The cell selected (see `select`), and whether it is being edited.
+    number row: 0
+    number col: 0
+    bool editing: false
+
+    // A cell was written.
+    signal change
+
+    number _last_click: -10
+    // The column being resized (-1: none), and how far its right edge is from the mouse.
+    number _resized: -1
+    number _grip: 0
+    color _header: $.palette_color("surface_hover", Color::from_rgba(218, 220, 230, 255))
+    color _line: $.palette_color("border", Color::from_rgba(190, 192, 202, 255))
+    color _text: $.palette_color("text", Color::from_rgba(28, 30, 36, 255))
+    color _selection: { let c = $.palette_color("accent", Color::from_rgba(66, 133, 244, 255)); Color::new(c.r, c.g, c.b, 0.35) }
+
+    color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
+    // The content is cut to the box, its rounded corners included (`radius: 5`). The border
+    // is drawn over it (`sheet_frame`).
+    number radius: 0
+    clip: true
+
+    // ── Functions ─────────────────────────────────────────────────────────────
+    // The keys go to the sheet.
+    fn focus() {
+        engine.set_focused_node($.sheet_keys.id);
+    }
+
+    // Select a cell, the nearest one if it is out of the model, and scroll to it.
+    fn select(row: f32, col: f32) {
+        let row = row.min($.sheet_grid._total_rows - 1.0).max(0.0);
+        let col = col.min($.sheet_grid._total_cols - 1.0).max(0.0);
+        $.sheet.row = row;
+        $.sheet.col = col;
+
+        // Without the scrollbars of the grid.
+        let width = $.sheet_grid.computed_width - 12.0;
+        let height = $.sheet_grid.computed_height - 12.0;
+        let (left, top) = ($.sheet.column_x(col), row * $.sheet.cell_height);
+        let (right, bottom) = ($.sheet.column_x(col + 1.0), top + $.sheet.cell_height);
+        if left < $.sheet_grid.scroll_x {
+            $.sheet_grid.scroll_x = left;
+        } else if right > $.sheet_grid.scroll_x + width {
+            $.sheet_grid.scroll_x = (right - width).max(0.0);
+        }
+        if top < $.sheet_grid.scroll_y {
+            $.sheet_grid.scroll_y = top;
+        } else if bottom > $.sheet_grid.scroll_y + height {
+            $.sheet_grid.scroll_y = (bottom - height).max(0.0);
+        }
+    }
+
+    // Write the cell selected.
+    fn write(text: String) {
+        if $.sheet.row >= $.sheet_grid._total_rows {
+            return;
+        }
+        let (model, role) = ($.sheet.model, $.sheet.edit_role);
+        engine.model_set_cell(&model, $.sheet.row as usize, $.sheet.col as usize, &role, AbstractValue::String(text));
+        // In every sheet of the model.
+        engine.model_notify_cell(&model, $.sheet.row as usize, $.sheet.col as usize);
+        emit(engine, $.sheet.id, "change");
+    }
+
+    // Edit the cell selected.
+    fn edit() {
+        if $.sheet.row >= $.sheet_grid._total_rows {
+            return;
+        }
+        let (model, role) = ($.sheet.model, $.sheet.edit_role);
+        let value = engine.model_get_cell(&model, $.sheet.row as usize, $.sheet.col as usize, &role);
+        $.sheet_editor.text = value.to_string();
+        $.sheet.editing = true;
+        $.sheet_editor.focus()
+    }
+
+    // End the edition, if any: `commit` writes the cell, `cancel` doesn't.
+    fn commit() {
+        if $.sheet.editing {
+            $.sheet.cancel();
+            $.sheet.write($.sheet_editor.text);
+        }
+    }
+
+    fn cancel() {
+        $.sheet.editing = false;
+        $.sheet.focus();
+    }
+
+    fn click(row: f32, col: f32) {
+        let same = $.sheet.row == row && $.sheet.col == col;
+        if $.sheet.editing && same {
+            return;
+        }
+        $.sheet.commit();
+        let now = ::macroquad::time::get_time() as f32;
+        let again = same && now - $.sheet._last_click < 0.5;
+        $.sheet._last_click = now;
+        $.sheet.select(row, col);
+        if again {
+            $.sheet.edit();
+        } else {
+            $.sheet.focus();
+        }
+    }
+
+    fn column_x(col: f32) -> f32 {
+        engine.virtual_grid_columns($.sheet_grid.id).x(col as usize)
+    }
+
+    fn column_width(col: f32) -> f32 {
+        engine.virtual_grid_columns($.sheet_grid.id).width(col as usize)
+    }
+
+    // The column whose right edge is under the mouse, 5 pixels around (-1: none).
+    fn edge_under_mouse() -> f32 {
+        let x = engine.get_mouse_position().0 - $.sheet_titles.computed_x + $.sheet_grid.scroll_x;
+        let columns = engine.virtual_grid_columns($.sheet_grid.id);
+        let col = columns.at(x);
+        let edge = if columns.x(col + 1) - x <= 5.0 { col as f32 }
+            else if x - columns.x(col) <= 5.0 { col as f32 - 1.0 }
+            else { -1.0 };
+        if edge < $.sheet_grid._total_cols { edge } else { -1.0 }
+    }
+
+    fn resize_column(col: f32, width: f32) {
+        let mut columns = engine.virtual_grid_columns($.sheet_grid.id);
+        columns.set_width(col as usize, width.round().max(24.0));
+        $.sheet.column_widths = columns.to_string();
+    }
+
+    fn end_resize() {
+        $.sheet._resized = -1.0;
+        ::macroquad::miniquad::window::set_mouse_cursor(::macroquad::miniquad::CursorIcon::Default);
+    }
+
+    // The title of column `col`: A to Z, then AA, AB…
+    fn title(titles: String, col: f32) -> String {
+        if !titles.is_empty() {
+            return titles.split('\t').nth(col as usize).unwrap_or("").to_string();
+        }
+        let (mut n, mut name) = (col as usize + 1, String::new());
+        while n > 0 {
+            name.insert(0, (b'A' + ((n - 1) % 26) as u8) as char);
+            n = (n - 1) / 26;
+        }
+        name
+    }
+
+    // Create the titles, the numbers the sheet can show at this size.
+    fn fit_titles(width: f32) {
+        let count = engine.virtual_grid_columns($.sheet_grid.id).to_fill(width) as f32 + 1.0;
+        if count > $.sheet_titles.count {
+            $.sheet_titles.count = count;
+            engine.create_virtual_pool("sheet_titles_pool", count as usize);
+        }
+    }
+
+    fn fit_numbers(height: f32) {
+        let count = (height / $.sheet.cell_height).ceil() + 1.0;
+        if count > $.sheet_numbers.count {
+            $.sheet_numbers.count = count;
+            engine.create_virtual_pool("sheet_numbers_pool", count as usize);
+        }
+    }
+
+    // ── Titles of the columns ─────────────────────────────────────────────────
+    // As many as the sheet shows, as the numbers of the rows: they follow its scrolling.
+    Node {
+        id: sheet_titles
+        x: $.sheet.header_width
+        width: $.sheet.computed_width - $.sheet.header_width - 12.0
+        height: $.sheet.header_height
+        clip: true
+
+        number count: 0
+        on_ready: $.sheet.fit_titles(::macroquad::window::screen_width())
+        on_computed_width_changed: $.sheet.fit_titles($.sheet_titles.computed_width)
+        // Narrower columns: more titles.
+        string widths: $.sheet_grid.column_widths
+        on_widths_changed: $.sheet.fit_titles($.sheet_titles.computed_width)
+
+        Repeater {
+            id: sheet_titles_rep
+            model: sheet_titles_pool
+
+            Rectangle {
+                id: sheet_title
+                // (Not `col`: the engine writes `row` and `col` in a delegate.)
+                number shown_col: engine.virtual_grid_columns($.sheet_grid.id).at($.sheet_grid.scroll_x) as f32 + $.this.index
+                x: $.sheet.column_x($.sheet_title.shown_col) - $.sheet_grid.scroll_x
+                visible: $.sheet_title.shown_col < $.sheet_grid._total_cols
+                width: $.sheet.column_width($.sheet_title.shown_col)
+                height: $.sheet.header_height
+                border_width: 1
+                border_color: $.sheet._line
+                color: if $.sheet.col == $.sheet_title.shown_col { $.sheet._selection } else { $.sheet._header }
+
+                Text {
+                    id: sheet_title_text
+                    anchors: left | right | vertical_center
+                    left_margin: 6
+                    right_margin: 6
+                    elide: right
+                    font_size: $.sheet.font_size
+                    color: $.sheet._text
+                    text: $.sheet.title($.sheet.titles, $.sheet_title.shown_col)
+                }
+            }
+        }
+    }
+
+    // The right edges of the titles, to resize the columns.
+    MouseArea {
+        id: sheet_edges
+        enabled: $.sheet.resizable_columns
+        x: $.sheet.header_width
+        width: $.sheet_titles.computed_width
+        height: $.sheet.header_height
+        // While resizing: the focus, and the cell edited, stay (the engine ends it).
+        bool is_dragging: false
+        on_mouse_move: {
+            use ::macroquad::miniquad::{window::set_mouse_cursor, CursorIcon};
+            set_mouse_cursor(if $.sheet.edge_under_mouse() >= 0.0 { CursorIcon::EWResize } else { CursorIcon::Default });
+        }
+        on_mouse_leave: if $.sheet._resized < 0.0 { $.sheet.end_resize() }
+        on_mouse_down: {
+            let col = $.sheet.edge_under_mouse();
+            if col >= 0.0 {
+                let edge = $.sheet_titles.computed_x - $.sheet_grid.scroll_x + $.sheet.column_x(col + 1.0);
+                $.sheet._grip = edge - engine.get_mouse_position().0;
+                $.sheet._resized = col;
+                $.sheet_edges.is_dragging = true;
+            }
+        }
+        on_click: { $.sheet.commit(); $.sheet.focus(); }
+    }
+
+    // Over the whole window while a column is resized.
+    MouseArea {
+        id: sheet_resizing
+        z_index: 100
+        enabled: $.sheet._resized >= 0.0
+        x: -$.sheet.computed_x
+        y: -$.sheet.computed_y
+        width: 20000
+        height: 20000
+        on_mouse_move: {
+            use ::macroquad::input::{is_mouse_button_down, MouseButton};
+            // Released out of the window.
+            if !is_mouse_button_down(MouseButton::Left) {
+                $.sheet.end_resize();
+                return;
+            }
+            let col = $.sheet._resized;
+            let right = engine.get_mouse_position().0 + $.sheet._grip - $.sheet_titles.computed_x + $.sheet_grid.scroll_x;
+            let left = $.sheet.column_x(col);
+            $.sheet.resize_column(col, right - left);
+        }
+        on_mouse_up: $.sheet.end_resize()
+    }
+
+    // ── Numbers of the rows ───────────────────────────────────────────────────
+    Node {
+        id: sheet_numbers
+        y: $.sheet.header_height
+        width: $.sheet.header_width
+        height: $.sheet.computed_height - $.sheet.header_height - 12.0
+        clip: true
+
+        number count: 0
+        on_ready: $.sheet.fit_numbers(::macroquad::window::screen_height())
+        on_computed_height_changed: $.sheet.fit_numbers($.sheet_numbers.computed_height)
+
+        Repeater {
+            id: sheet_numbers_rep
+            model: sheet_numbers_pool
+
+            Rectangle {
+                id: sheet_number
+                number shown_row: ($.sheet_grid.scroll_y / $.sheet.cell_height).floor() + $.this.index
+                y: $.this.index * $.sheet.cell_height - $.sheet_grid.scroll_y % $.sheet.cell_height
+                visible: $.sheet_number.shown_row < $.sheet_grid._total_rows
+                width: $.sheet.header_width
+                height: $.sheet.cell_height
+                border_width: 1
+                border_color: $.sheet._line
+                color: if $.sheet.row == $.sheet_number.shown_row { $.sheet._selection } else { $.sheet._header }
+
+                Text {
+                    id: sheet_number_text
+                    anchors: center
+                    font_size: $.sheet.font_size - 1.0
+                    color: $.sheet._text
+                    text: ($.sheet_number.shown_row + $.sheet.first_number).to_string()
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        id: sheet_corner
+        width: $.sheet.header_width
+        height: $.sheet.header_height
+        color: $.sheet._header
+        border_width: 1
+        border_color: $.sheet._line
+    }
+
+    // ── Cells ─────────────────────────────────────────────────────────────────
+    TableView {
+        id: sheet_grid
+        x: $.sheet.header_width
+        y: $.sheet.header_height
+        width: $.sheet.computed_width - $.sheet.header_width
+        height: $.sheet.computed_height - $.sheet.header_height
+        model: $.sheet.model
+        model.value: string
+        item_width: $.sheet.cell_width
+        column_widths: $.sheet.column_widths
+        item_height: $.sheet.cell_height
+
+        Rectangle {
+            id: sheet_cell
+            width: $.sheet_cell.col_width
+            height: $.sheet.cell_height
+            number row: 0
+            number col: 0
+            number col_width: 100
+            bool _hovered: false
+            bool _selected: $.sheet.row == $.sheet_cell.row && $.sheet.col == $.sheet_cell.col
+            color: if $.sheet_cell._selected { $.sheet._selection }
+                else if $.sheet_cell._hovered { $.palette_color("surface_hover", Color::from_rgba(240, 245, 255, 255)) }
+                else { $.sheet.color }
+            border_width: if $.sheet_cell._selected { 2.0 } else { 1.0 }
+            border_color: if $.sheet_cell._selected { $.palette_color("border_active", Color::from_rgba(66, 133, 244, 255)) }
+                else { $.sheet._line }
+
+            Text {
+                id: sheet_cell_text
+                anchors: left | right | vertical_center
+                left_margin: 6
+                right_margin: 6
+                elide: right
+                font_size: $.sheet.font_size
+                visible: !($.sheet.editing && $.sheet_cell._selected)
+                color: if $.sheet.errors && $.sheet_grid.model.value.starts_with('#') {
+                        $.palette_color("danger", Color::from_rgba(190, 40, 40, 255))
+                    } else { $.sheet._text }
+                text: $.sheet_grid.model.value
+            }
+
+            MouseArea {
+                id: sheet_cell_area
+                anchors: fill
+                on_mouse_enter: $.sheet_cell._hovered = true
+                on_mouse_leave: $.sheet_cell._hovered = false
+                on_click: $.sheet.click($.sheet_cell.row, $.sheet_cell.col)
+            }
+        }
+    }
+
+    Rectangle {
+        id: sheet_frame
+        anchors: fill
+        radius: $.sheet.radius
+        color: Color::from_rgba(0, 0, 0, 0)
+        border_width: 1
+        border_color: $.sheet._line
+    }
+
+    // ── Editor, over the cell selected ────────────────────────────────────────
+    Node {
+        id: sheet_editor_clip
+        x: $.sheet.header_width
+        y: $.sheet.header_height
+        width: $.sheet_grid.computed_width - 12.0
+        height: $.sheet_grid.computed_height - 12.0
+        clip: true
+        z_index: 2
+
+        TextField {
+            id: sheet_editor
+            visible: $.sheet.editing
+            x: $.sheet.column_x($.sheet.col) - $.sheet_grid.scroll_x
+            y: $.sheet.row * $.sheet.cell_height - $.sheet_grid.scroll_y
+            width: $.sheet.column_width($.sheet.col)
+            height: $.sheet.cell_height
+            font_size: $.sheet.font_size
+            padding: 6
+            on_submit: {
+                $.sheet.commit();
+                $.sheet.select($.sheet.row + 1.0, $.sheet.col);
+            }
+            on_cancel: $.sheet.cancel()
+        }
+    }
+
+    // A click elsewhere ends the edition, and leaves the focus where it went. Checked once
+    // the events of the frame are done: the editor's menu takes the focus and gives it back.
+    Timer {
+        id: sheet_editor_blur
+        interval: 0
+        running: $.sheet.editing
+        on_tick: if $.sheet.editing && !$.sheet_editor_input.focused {
+            $.sheet.editing = false;
+            $.sheet.write($.sheet_editor.text);
+        }
+    }
+
+    // ── Keyboard ──────────────────────────────────────────────────────────────
+    // Enter comes as a submit: the editor would get it too, and end at once, if a key
+    // handler gave it the focus.
+    TextInput {
+        id: sheet_keys
+        width: 0
+        height: 0
+        on_submit: $.sheet.edit()
+        on_key_pressed: if let Some(key) = get_key_event!(engine) {
+            use ::macroquad::input::KeyCode;
+            let (row, col) = ($.sheet.row, $.sheet.col);
+            match key {
+                KeyCode::Up => $.sheet.select(row - 1.0, col),
+                KeyCode::Down => $.sheet.select(row + 1.0, col),
+                KeyCode::Left => $.sheet.select(row, col - 1.0),
+                KeyCode::Right | KeyCode::Tab => $.sheet.select(row, col + 1.0),
+                KeyCode::Delete | KeyCode::Backspace => $.sheet.write(String::new()),
+                _ => {}
+            }
+        }
+    }
+}

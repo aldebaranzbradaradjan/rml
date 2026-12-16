@@ -21,7 +21,7 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut engine = rml!(
-        import "components" as UI
+        import "../rml_components" as UI
 
         Node {
             id: root

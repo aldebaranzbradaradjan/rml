@@ -200,7 +200,7 @@ fn string_color_literal_is_converted() {
         Node {
             id: n
             color: "red"
-            bg_color: "#1e1e1e"
+            color bg_color: "#1e1e1e"
             color c3: "rgba(0, 0, 255, 0.5)"
         }
     );
@@ -278,7 +278,7 @@ fn listview_static_pool_size_is_respected() {
     // `$.x.pool_size` used to be rewritten to engine.virtual_pool_size(x), which is 0
     // inside ListView's on_ready -> the pool was always clamped to 5 rows.
     let engine = rml!(
-        import "components"
+        import "../rml_components"
         Node {
             id: root
             width: 400
@@ -307,7 +307,7 @@ fn text_field_follows_typing_after_an_assignment() {
     // CRUD fills its fields with `$.field.text = ...`. TextField copied what is typed into
     // `text` with a binding, which such an assignment now removes: typing was lost.
     let mut engine = rml!(
-        import "components"
+        import "../rml_components"
         Node {
             id: root
             signal fill
@@ -330,11 +330,35 @@ fn text_field_follows_typing_after_an_assignment() {
 }
 
 #[test]
+fn a_component_function_comes_before_one_of_the_same_name() {
+    // `$.f.focus()` called the `fn focus()` of the input. And the function kept its name,
+    // unprefixed, when it started with the instance's id.
+    let mut engine = rml!(
+        import "../rml_components"
+        Node {
+            id: root
+            number calls: 0
+            signal go
+            fn focus() { $.root.calls += 1.0; }
+            on_go: {
+                focus();
+                $.f.focus();
+            }
+            TextField { id: f }
+        }
+    );
+    emit(&mut engine, "root", "go");
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "calls", 0.0), 1.0);
+    assert!(engine.get_bool_property_of_node("f_input", "focused", false));
+}
+
+#[test]
 fn a_component_updating_itself_keeps_the_users_binding() {
     // Assignments written in a component file keep bindings, as Qt Quick's C++ controls
     // do: Flickable follows its scrollbar by assigning `content_y`, which the user bound.
     let mut engine = rml!(
-        import "components"
+        import "../rml_components"
         Node {
             id: root
             number target: 10
@@ -904,7 +928,7 @@ fn a_component_in_a_repeater_signals_its_own_item() {
     // The Button's MouseArea emits `click` on the Button (`emit(engine, $.root_btn_template.id, ..)`):
     // in a delegate, that id is the item's (`btn_1`), not the template's (`btn`).
     let mut engine = rml!(
-        import "components"
+        import "../rml_components"
         Node {
             id: root
             number clicked: -1
@@ -1167,7 +1191,7 @@ fn a_click_unfocuses_the_text_input_except_at_the_end_of_a_drag() {
 
 fn text_field() -> RmlEngine {
     let mut engine = rml!(
-        import "components"
+        import "../rml_components"
         Node {
             id: root
             TextField { id: field }
