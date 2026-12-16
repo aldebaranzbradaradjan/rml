@@ -126,6 +126,11 @@ impl Bindings {
     }
 
     #[inline]
+    /// Whether a binding is being evaluated.
+    pub(crate) fn evaluating(&self) -> bool {
+        self.depth.get() > 0
+    }
+
     pub(crate) fn track_name(&self, name: &str) {
         if self.depth.get() > 0 {
             self.record(Dep::Name(name.into()));
@@ -328,7 +333,10 @@ impl RmlEngine {
     pub fn assign_property_of_node(&mut self, node_name: &str, name: &str, value: AbstractValue) -> bool {
         match self.arena.id_to_node_id.get(node_name).copied() {
             Some(node) => self.assign_property(node, name, value),
-            None => false,
+            None => {
+                self.warn_not_loaded(node_name, name);
+                false
+            }
         }
     }
 

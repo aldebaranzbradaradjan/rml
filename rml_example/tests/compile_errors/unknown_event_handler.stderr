@@ -1,5 +1,5 @@
 error: unknown handler `on_clik` on node 'ma' — did you mean `on_click`?
-       expected `on_<event>` (ready, tick, click, mouse_down, mouse_up, mouse_move, mouse_wheel, mouse_enter, mouse_leave, key_down, key_up, key_pressed, char_input, submit, window_resize, window_focus, window_lost_focus), `on_<signal>` for a `signal` declared on the node, or `on_<property>_changed`
+       expected `on_<event>` (ready, tick, click, mouse_down, mouse_up, mouse_move, mouse_wheel, mouse_enter, mouse_leave, key_down, key_up, key_pressed, char_input, submit, window_resize, window_focus, window_lost_focus, loaded), `on_<signal>` for a `signal` declared on the node, or `on_<property>_changed`
   --> tests/compile_errors/unknown_event_handler.rs:11:17
    |
 11 |                 on_clik: { $.root.x = 1.0; }

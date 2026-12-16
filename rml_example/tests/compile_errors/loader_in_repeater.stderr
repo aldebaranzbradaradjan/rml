@@ -1,0 +1,5 @@
+error: the Loader 'details' is in the delegate of a Repeater (or of a ListView, a TableView): not supported
+  --> tests/compile_errors/loader_in_repeater.rs:12:21
+   |
+12 |                     Loader { id: details  Text { id: text } }
+   |                     ^^^^^^

@@ -1,4 +1,4 @@
-use crate::{AbstractValue, RmlEngine};
+use crate::{AbstractValue, NodeId, RmlEngine};
 
 // ── Virtual view (ListView pool) ─────────────────────────────────────────────
 
@@ -118,6 +118,8 @@ pub trait RmlTableModel: 'static {
 
 #[derive(Clone)]
 pub(crate) struct ModelView {
+    /// The Repeater: the view goes with it.
+    pub repeater: Option<NodeId>,
     pub template_id: String,
     pub create_fn: fn(&mut RmlEngine, u32) -> u32,
     pub delete_fn: fn(&mut RmlEngine, u32),

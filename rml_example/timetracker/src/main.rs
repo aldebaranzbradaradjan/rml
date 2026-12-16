@@ -43,41 +43,73 @@ async fn main() {
             color: $.palette.background
 
             // The screen shown: "reports", "tracker" or "times"; and the one "times" goes
-            // back to.
+            // back to. Each is created when shown and removed after: what outlives it is here.
             string screen: "reports"
             string back: "reports"
 
+            // The report open (a row of the model `reports`), and the file its sessions are
+            // added to.
+            number report: -1
+            string times_file: ""
+
             on_ready: $.palette.preset_alucard()
 
-            fn open_times(row: f32, file: String) {
-                $.times_page.open(row, file);
-                $.root.back = $.root.screen;
-                $.root.screen = "times";
+            fn open(screen: &str, report: f32) {
+                $.root.report = report;
+                // The date of the opening names the file until the report is closed.
+                $.root.times_file = dated_now(&$.reports.get(report, "times"));
+                $.session.selected = -1.0;
+                $.root.back = "reports";
+                $.root.screen = screen;
             }
 
             Palette { id: palette }
 
-            Reports {
-                id: reports_page
-                visible: $.root.screen == "reports"
-                on_open: {
-                    $.tracker_page.open($.reports_page.row);
-                    $.root.screen = "tracker";
+            // The task chosen (a row of the model `tasks`, -1: none), and the session: its
+            // task (the fields separated by tabs) and its start.
+            Node {
+                id: session
+                number selected: -1
+                bool running: false
+                string task: ""
+                string start: ""
+            }
+
+            Loader {
+                id: reports_loader
+                anchors: fill
+                active: $.root.screen == "reports"
+
+                Reports {
+                    id: reports_page
+                    on_open: open("tracker", $.reports_page.row)
+                    on_open_times: open("times", $.reports_page.row)
                 }
-                on_open_times: open_times($.reports_page.row, dated_now(&$.reports.get($.reports_page.row, "times")))
             }
 
-            Tracker {
-                id: tracker_page
-                visible: $.root.screen == "tracker"
-                on_close: $.root.screen = "reports"
-                on_open_times: open_times($.tracker_page.report, $.tracker_page.times_file)
+            Loader {
+                id: tracker_loader
+                anchors: fill
+                active: $.root.screen == "tracker"
+                on_loaded: $.tracker_page.open($.root.report, $.root.times_file)
+
+                Tracker {
+                    id: tracker_page
+                    on_close: $.root.screen = "reports"
+                    on_open_times: {
+                        $.root.back = "tracker";
+                        $.root.screen = "times";
+                    }
+                }
             }
 
-            Times {
-                id: times_page
-                visible: $.root.screen == "times"
-                on_close: $.root.screen = $.root.back
+            Loader {
+                id: times_loader
+                anchors: fill
+                active: $.root.screen == "times"
+                on_loaded: $.times_page.open($.root.report, $.root.times_file)
+
+                Times { id: times_page  on_close: $.root.screen = $.root.back }
             }
         }
     );

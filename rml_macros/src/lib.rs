@@ -34,7 +34,8 @@ pub fn rml(input: TokenStream) -> TokenStream {
 fn expand_rml(input: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {
     parse::reset_tracked_files();
     let parsed: RmlParser = syn::parse2(input)?;
-    let tree = expand::Expander::default().expand_root(parsed)?;
+    let mut tree = expand::Expander::default().expand_root(parsed)?;
+    expand::check_loaders(&mut tree)?;
     expand::check_unique_ids(&tree)?;
     expand::check_props(&tree)?;
     let impure = expand::impure_fns(&tree);

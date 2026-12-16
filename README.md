@@ -181,6 +181,8 @@ The parts listed below barely works for some.
 
 * Compile errors instead of panics, at the place of the mistake: unknown node or property in `$.x.y` (with a suggestion), property without a type used with `$`, two nodes with the same id, a Repeater without exactly one delegate, a component property redeclared with another type ✅
 
+* `Loader`: creates its child, a page, while `active` (true by default) and removes it otherwise, with its bindings, timers and state: `Loader { id: times_loader  active: $.root.screen == "times"  on_loaded: $.times_page.open()  Times { id: times_page } }`. The page is used by its id, as any node, checked at compile time. Not loaded, its properties read as empty (a binding follows when it is loaded), a write is lost and a function called still runs: in debug, both are reported on stderr; `$.times_loader.loaded` tells. One page per Loader, not in a Repeater's delegate; what must outlive the page belongs outside it ✅
+
 * Custom event definitions ✅
 
 * Implement rapid setter / getter $ macro ( $.draggable.x = new_x; ) there is some limitations but it's a start ✅

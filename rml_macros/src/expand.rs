@@ -71,6 +71,14 @@ impl Expander {
             );
             return Err(syn::Error::new(node._span, msg));
         }
+        if kind == ItemTypeEnum::Loader && node.children.len() != 1 {
+            let msg = format!(
+                "the Loader '{}' must have exactly one child, the page it loads (found {})",
+                id,
+                node.children.len()
+            );
+            return Err(syn::Error::new(node._span, msg));
+        }
         let mut children = Vec::with_capacity(node.children.len());
         for child in node.children {
             children.push(self.expand(child, components, &id)?);
@@ -79,7 +87,7 @@ impl Expander {
         let functions = node
             .functions
             .into_iter()
-            .map(|f| ScopedFn { f, this_id: String::new(), parent_id: String::new(), global: true })
+            .map(|f| ScopedFn { f, this_id: String::new(), parent_id: String::new(), global: true, in_loader: false })
             .collect();
         Ok(ENode {
             kind,
@@ -193,6 +201,7 @@ impl Expander {
             this_id: n_id.clone(),
             parent_id: parent_id.to_string(),
             global: false,
+            in_loader: false,
         }));
         // Functions declared in the instance (when the `rml!` root is a component).
         enode.functions.extend(own_functions.into_iter().map(|f| ScopedFn {
@@ -200,6 +209,7 @@ impl Expander {
             this_id: String::new(),
             parent_id: String::new(),
             global: true,
+            in_loader: false,
         }));
         enode.delegate = delegate;
         Ok(enode)
@@ -611,6 +621,37 @@ pub fn check_unique_ids(root: &ENode) -> syn::Result<()> {
     let mut errors = None;
     visit(root, &mut HashSet::new(), &mut errors);
     errors.map_or(Ok(()), Err)
+}
+
+/// Mark the functions of the components in a Loader. A Loader in the delegate of a Repeater
+/// is an error: its page would need ids per item.
+pub fn check_loaders(root: &mut ENode) -> syn::Result<()> {
+    fn visit(node: &mut ENode, in_loader: bool, in_repeater: bool) -> syn::Result<()> {
+        if node.kind == ItemTypeEnum::Loader && in_repeater {
+            let msg = format!("the Loader '{}' is in the delegate of a Repeater (or of a ListView, a TableView): not supported", node.id);
+            return Err(syn::Error::new(node.span, msg));
+        }
+        for f in &mut node.functions {
+            f.in_loader = in_loader && !in_repeater && !f.global;
+        }
+        let in_loader = in_loader || node.kind == ItemTypeEnum::Loader;
+        let in_repeater = in_repeater || node.kind == ItemTypeEnum::Repeater;
+        node.children.iter_mut().try_for_each(|child| visit(child, in_loader, in_repeater))
+    }
+    visit(root, false, false)
+}
+
+/// The ids of the nodes under `node`, without those of the Repeaters' items (each has its
+/// own).
+pub fn ids_under(node: &ENode) -> Vec<&str> {
+    let mut ids = Vec::new();
+    if node.kind != ItemTypeEnum::Repeater {
+        for child in &node.children {
+            ids.push(child.id.as_str());
+            ids.extend(ids_under(child));
+        }
+    }
+    ids
 }
 
 /// A property given without a type must be one its node's type has, or one the engine

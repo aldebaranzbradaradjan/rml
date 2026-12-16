@@ -27,7 +27,10 @@ pub use properties::{AbstractValue, Property};
 
 use macroquad::color::Color;
 use slotmap::{SecondaryMap, SlotMap};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 pub type CallbackId = usize;
 
@@ -188,6 +191,10 @@ pub struct RmlEngine {
 
     models: HashMap<String, StoredModel>,
     virtual_views: HashMap<String, VirtualView>,
+    /// The nodes inside a Loader, by id, with the Loader's id.
+    loader_of: HashMap<&'static str, &'static str>,
+    /// The Loaders whose page was used while not loaded, reported once until they load it.
+    not_loaded_reported: HashSet<&'static str>,
 
     clip_render_targets: HashMap<String, (macroquad::prelude::RenderTarget, u32, u32)>,
     /// Scissor rectangles (window pixels) of the clipped ancestors being drawn; the top is
@@ -284,6 +291,8 @@ impl RmlEngine {
             textures: HashMap::new(),
             models: HashMap::new(),
             virtual_views: HashMap::new(),
+            loader_of: HashMap::new(),
+            not_loaded_reported: HashSet::new(),
             clip_render_targets: HashMap::new(),
             clip_stack: Vec::new(),
             clipboard: String::new(),
@@ -659,7 +668,17 @@ impl RmlEngine {
         }
         for sid in &owned_str_ids {
             self.clip_render_targets.remove(sid);
+            if let Some(view) = self.virtual_views.remove(sid) {
+                self.models.remove(&view.pool_model);
+            }
         }
+        // The models keep their rows, not the views of the removed Repeaters.
+        let arena = &self.arena;
+        self.models.retain(|_, model| {
+            let views = model.views.len();
+            model.views.retain(|view| view.repeater.is_none_or(|r| arena.contains(r)));
+            model.views.len() == views || !model.views.is_empty() || model.kind.is_some()
+        });
 
         // Drop the references to the removed nodes.
         let arena = &self.arena;
@@ -744,25 +763,68 @@ impl RmlEngine {
 
     /// Wire a Repeater view to a named model. `roles` are the `model.X` fields
     /// declared in the Repeater; they are used by `model_notify_*` to push data.
-    /// Register a Repeater view for a model (called by the macro).
+    /// Register a Repeater view for a model (called by the macro). A model attached before
+    /// (the Repeater is in a Loader) is shown at once.
     pub fn model_attach(
         &mut self,
         model_name: &str,
+        repeater: &str,
         template_id: &str,
         create_fn: fn(&mut RmlEngine, u32) -> u32,
         delete_fn: fn(&mut RmlEngine, u32),
         roles: &[&str],
     ) {
+        let repeater = self.arena.id_to_node_id.get(repeater).copied();
         let m = self
             .models
             .entry(model_name.to_string())
             .or_insert_with(StoredModel::new_pending);
         m.views.push(ModelView {
+            repeater,
             template_id: template_id.to_string(),
             create_fn,
             delete_fn,
             roles: roles.iter().map(|s| s.to_string()).collect(),
         });
+        if m.kind.is_some() {
+            for key in m.keys.clone() {
+                create_fn(self, key);
+                self.model_notify(model_name, key);
+            }
+        }
+    }
+
+    // ── Loader (called by macro-generated code) ───────────────────────────────
+
+    /// The nodes inside Loader `loader`: using them while it isn't loaded is reported.
+    pub fn register_loader(&mut self, loader: &'static str, nodes: &[&'static str]) {
+        self.loader_of.extend(nodes.iter().map(|&node| (node, loader)));
+    }
+
+    /// The page of `loader` was just created (`loaded`), or removed.
+    pub fn set_loaded(&mut self, loader: &str, loaded: bool) {
+        self.not_loaded_reported.remove(loader);
+        self.set_property_of_node(loader, "loaded", AbstractValue::Bool(loaded));
+    }
+
+    /// In debug, report that `$.{node}.{member}` was written or called (by a handler or a
+    /// function: a binding may well read a page before it is loaded) while the Loader around
+    /// `node` isn't loaded: nothing else would show that it did nothing.
+    pub fn warn_not_loaded(&mut self, node: &str, member: &str) {
+        if !cfg!(debug_assertions) || self.binds.evaluating() {
+            return;
+        }
+        let Some(&loader) = self.loader_of.get(node) else {
+            return;
+        };
+        if !self.arena.id_to_node_id.contains_key(node) && self.not_loaded_reported.insert(loader) {
+            eprintln!("rml: `$.{node}.{member}` used while the Loader `{loader}` is not loaded (test `$.{loader}.loaded`, or use `on_loaded`)");
+        }
+    }
+
+    /// Whether [`Self::warn_not_loaded`] reported `loader` since it was last loaded.
+    pub fn not_loaded_reported(&self, loader: &str) -> bool {
+        self.not_loaded_reported.contains(loader)
     }
 
     // ── RmlTableModel ─────────────────────────────────────────────────────────
@@ -1141,6 +1203,8 @@ impl RmlEngine {
                 last_y: 0.0,
             },
         );
+        // Its model may be attached already (a list in a Loader).
+        self.virtual_list_refresh(view_name);
     }
 
     /// Create the fixed pool model backing a virtual ListView.
@@ -1825,7 +1889,10 @@ impl RmlEngine {
     ) -> bool {
         match self.arena.id_to_node_id.get(node_name) {
             Some(&nid) => self.set_prop_nid(nid, property_name, value),
-            None => false,
+            None => {
+                self.warn_not_loaded(node_name, property_name);
+                false
+            }
         }
     }
 

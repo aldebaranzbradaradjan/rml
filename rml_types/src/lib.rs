@@ -17,10 +17,12 @@ pub enum ItemTypeEnum {
     Row,
     TextInput,
     Timer,
+    /// Creates its child while `active`, removes it otherwise.
+    Loader,
 }
 
 impl ItemTypeEnum {
-    pub const ALL: [ItemTypeEnum; 10] = [
+    pub const ALL: [ItemTypeEnum; 11] = [
         ItemTypeEnum::Node,
         ItemTypeEnum::Rectangle,
         ItemTypeEnum::Text,
@@ -31,6 +33,7 @@ impl ItemTypeEnum {
         ItemTypeEnum::Row,
         ItemTypeEnum::TextInput,
         ItemTypeEnum::Timer,
+        ItemTypeEnum::Loader,
     ];
 
     /// The type's name in RML (`Rectangle`...), which is also the `node_name` property of
@@ -47,6 +50,7 @@ impl ItemTypeEnum {
             ItemTypeEnum::Row => "Row",
             ItemTypeEnum::TextInput => "TextInput",
             ItemTypeEnum::Timer => "Timer",
+            ItemTypeEnum::Loader => "Loader",
         }
     }
 
@@ -86,6 +90,8 @@ impl ItemTypeEnum {
                 ("interval", Number(0.0)),
                 ("frame_time", Number(0.0)),
             ],
+            // `loaded`: its child exists (written by the Loader).
+            ItemTypeEnum::Loader => &[("active", Bool(true)), ("loaded", Bool(false))],
             ItemTypeEnum::Node | ItemTypeEnum::Texture => &[],
         }
     }

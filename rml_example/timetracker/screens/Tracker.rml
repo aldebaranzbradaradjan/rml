@@ -1,40 +1,34 @@
 import "../../../rml_components"
 
 // The report open: a task (activité, catégorie, étiquette) is chosen in the list, START starts
-// the clock, STOP asks what was done and adds the session to the file of the times.
+// the clock, STOP asks what was done and adds the session to the file of the times. The
+// session and the task chosen are in the node `session` of the app: they outlive the page.
 Node {
     id: page
     anchors: fill
 
-    // The report (a row of the model `reports`), and the file its sessions are added to.
-    number report: -1
+    // The report, and the file its sessions are added to.
     string name: ""
     string times_file: ""
     string status: ""
     signal close
     signal open_times
 
-    // The task chosen (a row of the model `tasks`, -1: none), its fields separated by tabs,
-    // and the one in the popup.
-    number selected: -1
+    // The fields of the task chosen, separated by tabs, and the task in the popup.
     string task: ""
     number edited: -1
 
-    // The session: its task, its start and its end.
-    bool running: false
+    // The session's end, once STOP was clicked.
     bool stopping: false
-    string session_task: ""
-    string start: ""
     string end: ""
     string elapsed: "00:00:00"
 
-    fn open(report: f32) {
-        // The date of the opening names the file until the report is closed.
-        let times = dated_now(&$.reports.get(report, "times"));
+    fn open(report: f32, times: String) {
         let tasks = TabFile::load(&$.reports.get(report, "tasks"), TASK_ROLES);
         engine.attach_table_model("tasks", Box::new(tasks));
-        $.page.select(-1.0);
-        $.page.report = report;
+        let selected = $.session.selected;
+        $.page.select(selected);
+        $.page.tick();
         $.page.name = $.reports.get(report, "name");
         $.page.status = format!("Les sessions sont ajoutées à {times}.");
         $.page.times_file = times;
@@ -48,7 +42,7 @@ Node {
 
     // ── Tasks ─────────────────────────────────────────────────────────────────
     fn select(row: f32) {
-        $.page.selected = row;
+        $.session.selected = row;
         $.page.task = [$.tasks.get(row, "activity"), $.tasks.get(row, "category"), $.tasks.get(row, "tag")].join("\t");
     }
 
@@ -85,7 +79,7 @@ Node {
         $.tasks.set(row, "category", $.page_edit_category.text);
         $.tasks.set(row, "tag", $.page_edit_tag.text);
         $.tasks.notify(row);
-        let selected = $.page.selected;
+        let selected = $.session.selected;
         $.page.select(selected);
         $.page.close_task();
     }
@@ -97,7 +91,7 @@ Node {
 
     fn delete_task(row: f32) {
         $.tasks.remove(row);
-        let selected = $.page.selected;
+        let selected = $.session.selected;
         if selected == row {
             $.page.select(-1.0);
         } else if selected > row {
@@ -105,25 +99,31 @@ Node {
         }
     }
 
+    fn tick() {
+        if $.session.running {
+            $.page.elapsed = clock_text(seconds_between(&$.session.start, &now_text()));
+        }
+    }
+
     // ── Session ───────────────────────────────────────────────────────────────
     fn start_stop() {
-        if $.page.running {
+        if $.session.running {
             // The session ends now: the popup asks what was done.
             $.page.end = now_text();
-            $.page.elapsed = clock_text(seconds_between(&$.page.start, &$.page.end));
+            $.page.elapsed = clock_text(seconds_between(&$.session.start, &$.page.end));
             $.page.stopping = true;
             $.page_done.text = "";
             $.page_done.focus();
-        } else if $.page.selected >= 0.0 {
-            $.page.session_task = $.page.task;
-            $.page.start = now_text();
+        } else if $.session.selected >= 0.0 {
+            $.session.task = $.page.task;
+            $.session.start = now_text();
             $.page.elapsed = clock_text(0);
-            $.page.running = true;
+            $.session.running = true;
         }
     }
 
     fn save_session() {
-        let (file, task, start, end) = ($.page.times_file, $.page.session_task, $.page.start, $.page.end);
+        let (file, task, start, end) = ($.page.times_file, $.session.task, $.session.start, $.page.end);
         let mut fields = task.split('\t').map(String::from);
         let mut field = || fields.next().unwrap_or_default();
         let (activity, category, tag) = (field(), field(), field());
@@ -135,7 +135,7 @@ Node {
             return;
         }
         $.page.status = format!("Ajouté à {file} : {}, {minutes} min.", $.page.label(task));
-        $.page.running = false;
+        $.session.running = false;
         $.page.resume();
     }
 
@@ -148,8 +148,8 @@ Node {
     Timer {
         id: page_tick
         interval: 0.5
-        running: $.page.running && !$.page.stopping
-        on_tick: $.page.elapsed = clock_text(seconds_between(&$.page.start, &now_text()))
+        running: $.session.running && !$.page.stopping
+        on_tick: $.page.tick()
     }
 
     Column {
@@ -164,7 +164,7 @@ Node {
             spacing: 12
 
             // Not during a session: its clock runs.
-            Button { id: page_back_btn  width: 110  height: 32  text: "< Rapports"  enabled: !$.page.running  on_click: $.page.close() }
+            Button { id: page_back_btn  width: 110  height: 32  text: "< Rapports"  enabled: !$.session.running  on_click: $.page.close() }
             Text { stretch: 1  elide: right  font_size: 20  color: $.palette.text  text: $.page.name }
             Button { id: page_times_btn  width: 90  height: 32  text: "Temps"  on_click: emit(engine, $.page.id, "open_times") }
         }
@@ -211,7 +211,7 @@ Node {
                     id: page_item
                     width: $.page_list.computed_width
                     height: 36
-                    color: if $.page.selected == $.page_item.row { let c = $.palette.accent; Color::new(c.r, c.g, c.b, 0.2) }
+                    color: if $.session.selected == $.page_item.row { let c = $.palette.accent; Color::new(c.r, c.g, c.b, 0.2) }
                         else { Color::from_rgba(0, 0, 0, 0) }
 
                     MouseArea { anchors: fill  on_click: $.page.select($.page_item.row) }
@@ -262,8 +262,8 @@ Node {
                         elide: right
                         font_size: 15
                         color: $.palette.text
-                        text: if $.page.running { $.page.label($.page.session_task) }
-                            else if $.page.selected >= 0.0 { $.page.label($.page.task) }
+                        text: if $.session.running { $.page.label($.session.task) }
+                            else if $.session.selected >= 0.0 { $.page.label($.page.task) }
                             else { "Choisis une tâche dans la liste.".to_string() }
                     }
                     Text {
@@ -271,7 +271,7 @@ Node {
                         elide: right
                         font_size: 13
                         color: $.palette.text_muted
-                        text: if $.page.running { format!("depuis {}", $.page.start.get(11..16).unwrap_or("")) } else { String::new() }
+                        text: if $.session.running { format!("depuis {}", $.session.start.get(11..16).unwrap_or("")) } else { String::new() }
                     }
                 }
                 Text { font_size: 28  color: $.palette.text  text: $.page.elapsed }
@@ -279,9 +279,9 @@ Node {
                     id: page_start_btn
                     width: 140
                     height: 44
-                    text: if $.page.running { "STOP" } else { "START" }
-                    base_color: if $.page.running { $.palette.danger } else { $.palette.success }
-                    enabled: $.page.running || $.page.selected >= 0.0
+                    text: if $.session.running { "STOP" } else { "START" }
+                    base_color: if $.session.running { $.palette.danger } else { $.palette.success }
+                    enabled: $.session.running || $.session.selected >= 0.0
                     on_click: $.page.start_stop()
                 }
             }
@@ -323,7 +323,7 @@ Node {
             top_margin: $.page_stop_popup.box_top + 52.0
             font_size: 13
             color: $.palette.text_muted
-            text: format!("{} — {}", $.page.label($.page.session_task), $.page.elapsed)
+            text: format!("{} — {}", $.page.label($.session.task), $.page.elapsed)
         }
         TextField {
             id: page_done

@@ -320,6 +320,8 @@ pub struct ScopedFn {
     /// Declared in the `rml!` input: called by its bare name. A component's functions are
     /// renamed per instance (`{instance}_{name}`) and called with `$.instance.name()`.
     pub global: bool,
+    /// A component's function, in a Loader: calling it while not loaded is reported.
+    pub in_loader: bool,
 }
 
 pub struct Delegate {

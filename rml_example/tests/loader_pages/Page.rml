@@ -1,0 +1,12 @@
+// The page of the Loader tests (regression_tests.rs).
+Node {
+    id: p
+    string title: ""
+    on_ready: $.p.title = "ready"
+
+    fn open(name: &str) {
+        $.p.title = format!("{}, {name}", $.p.title);
+    }
+
+    Text { id: p_label  text: $.p.title }
+}

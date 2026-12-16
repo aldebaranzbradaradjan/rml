@@ -1442,3 +1442,196 @@ fn a_layout_that_never_settles_is_reported() {
     }
     assert!(engine.layout_loop().is_some_and(|report| report.contains("layout loop")));
 }
+
+// ---------------------------------------------------------------------------
+// Loader
+// ---------------------------------------------------------------------------
+
+/// Labels, one per row (role `label`).
+struct Labels(Vec<&'static str>);
+
+impl RmlTableModel for Labels {
+    fn row_count(&self) -> usize {
+        self.0.len()
+    }
+    fn col_count(&self) -> usize {
+        1
+    }
+    fn data(&self, row: usize, _: usize, role: &str) -> AbstractValue {
+        match role {
+            "label" => AbstractValue::String(self.0[row].to_string()),
+            _ => AbstractValue::Null,
+        }
+    }
+}
+
+fn set_bool(engine: &mut RmlEngine, node: &str, name: &str, value: bool) {
+    engine.set_property_of_node(node, name, AbstractValue::Bool(value));
+    engine.run_callbacks();
+}
+
+fn text_of(engine: &RmlEngine, node: &str, name: &str) -> String {
+    engine.get_string_property_of_node(node, name, "?".to_string())
+}
+
+#[test]
+fn a_loader_creates_its_page_while_active() {
+    let mut engine = rml!(
+        import "tests/loader_pages"
+        Node {
+            id: root
+            bool shown: false
+            string seen: $.page.title
+            number opened: 0
+            Loader {
+                id: loader
+                active: $.root.shown
+                on_loaded: { $.root.opened += 1.0; $.page.open("first"); }
+                Page { id: page }
+            }
+        }
+    );
+    engine.run_callbacks();
+    assert!(engine.get_node_id("page").is_none());
+    assert_eq!(text_of(&engine, "root", "seen"), "");
+    assert!(!engine.get_bool_property_of_node("loader", "loaded", true));
+
+    set_bool(&mut engine, "root", "shown", true);
+    assert!(engine.get_bool_property_of_node("loader", "loaded", false));
+    // `on_loaded` ran after the page's own `on_ready`; a binding outside follows the page.
+    assert_eq!(text_of(&engine, "page", "title"), "ready, first");
+    assert_eq!(text_of(&engine, "page_label", "text"), "ready, first");
+    assert_eq!(text_of(&engine, "root", "seen"), "ready, first");
+
+    // Unloaded, then loaded again: a new page.
+    engine.set_property_of_node("page", "title", AbstractValue::String("changed".into()));
+    set_bool(&mut engine, "root", "shown", false);
+    assert!(engine.get_node_id("page").is_none() && engine.get_node_id("page_label").is_none());
+    assert_eq!(text_of(&engine, "root", "seen"), "");
+    set_bool(&mut engine, "root", "shown", true);
+    assert_eq!(text_of(&engine, "root", "seen"), "ready, first");
+    assert_eq!(engine.get_number_property_of_node("root", "opened", 0.0), 2.0);
+}
+
+#[test]
+fn a_page_loaded_again_and_again_leaves_nothing_behind() {
+    let mut engine = rml!(
+        import "../rml_components"
+        Node {
+            id: root
+            bool shown: false
+            Loader {
+                id: loader
+                active: $.root.shown
+                Node {
+                    id: page
+                    ListView {
+                        id: list
+                        width: 100
+                        height: 100
+                        model: names
+                        model.label: string
+                        item_height: 20
+                        pool_size: 6
+                        Text { id: item  text: $.list.model.label }
+                    }
+                    Repeater {
+                        id: rep
+                        model: names
+                        model.label: string
+                        Text { id: rep_item  text: $.rep.model.label }
+                    }
+                    TextField { id: field }
+                    Timer { id: tick  on_tick: {} }
+                }
+            }
+        }
+    );
+    engine.attach_table_model("names", Box::new(Labels(vec!["a", "b", "c"])));
+    engine.run_callbacks();
+    let count = |engine: &RmlEngine| (engine.get_flat_children_str_ids_by_id("root").len(), engine.callback_count(), engine.binding_count());
+    let empty = count(&engine);
+    set_bool(&mut engine, "root", "shown", true);
+    let full = count(&engine);
+    assert!(full.1 > empty.1 && full.2 > empty.2);
+    for _ in 0..100 {
+        set_bool(&mut engine, "root", "shown", false);
+        assert_eq!(count(&engine), empty);
+        set_bool(&mut engine, "root", "shown", true);
+        assert_eq!(count(&engine), full);
+    }
+    // The model attached before the page is shown, and followed.
+    assert_eq!(engine.get_number_property_of_node("list", "_total_rows", 0.0), 3.0);
+    assert_eq!(text_of(&engine, "item_1", "text"), "b");
+    assert_eq!(text_of(&engine, "rep_item_2", "text"), "c");
+    assert_eq!(engine.get_childrens_ids("rep").len(), 3);
+    // Attached while the page is unloaded.
+    set_bool(&mut engine, "root", "shown", false);
+    engine.attach_table_model("names", Box::new(Labels(vec!["z"])));
+    set_bool(&mut engine, "root", "shown", true);
+    assert_eq!(text_of(&engine, "item_0", "text"), "z");
+    assert_eq!(engine.get_childrens_ids("rep").len(), 1);
+}
+
+#[test]
+fn a_page_can_unload_itself_and_hold_a_loader() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            width: 200
+            height: 200
+            bool shown: true
+            bool inner: true
+            Loader {
+                id: outer
+                active: $.root.shown
+                Node {
+                    id: page
+                    MouseArea { id: close_area  width: 100  height: 100  on_click: { $.root.shown = false; } }
+                    Loader { id: nested  active: $.root.inner  Rectangle { id: deep } }
+                }
+            }
+        }
+    );
+    engine.run_callbacks();
+    assert!(engine.get_node_id("deep").is_some());
+    set_bool(&mut engine, "root", "inner", false);
+    assert!(engine.get_node_id("deep").is_none() && engine.get_node_id("page").is_some());
+    set_bool(&mut engine, "root", "inner", true);
+    engine.layout((200.0, 200.0));
+    press(&mut engine, MouseButton::Left, 50.0, 50.0);
+    release(&mut engine, MouseButton::Left, 50.0, 50.0);
+    engine.run_callbacks();
+    assert!(engine.get_node_id("page").is_none() && engine.get_node_id("deep").is_none());
+    set_bool(&mut engine, "root", "shown", true);
+    assert!(engine.get_node_id("deep").is_some());
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn using_a_page_not_loaded_is_reported() {
+    let mut engine = rml!(
+        import "tests/loader_pages"
+        Node {
+            id: root
+            bool shown: false
+            number write: 0
+            number call: 0
+            string seen: $.page.title
+            on_write_changed: $.page.title = "lost"
+            on_call_changed: $.page.open("lost")
+            Loader { id: loader  active: $.root.shown  Page { id: page } }
+        }
+    );
+    engine.run_callbacks();
+    // A binding may read it.
+    assert!(!engine.not_loaded_reported("loader"));
+    for name in ["write", "call"] {
+        engine.set_property_of_node("root", name, AbstractValue::Number(1.0));
+        engine.run_callbacks();
+        assert!(engine.not_loaded_reported("loader"), "{name}");
+        set_bool(&mut engine, "root", "shown", true);
+        assert!(!engine.not_loaded_reported("loader"));
+        set_bool(&mut engine, "root", "shown", false);
+    }
+}

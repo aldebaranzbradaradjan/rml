@@ -1,0 +1,5 @@
+error: the Loader 'pages' must have exactly one child, the page it loads (found 2)
+ --> tests/compile_errors/loader_two_children.rs:8:13
+  |
+8 |             Loader {
+  |             ^^^^^^
