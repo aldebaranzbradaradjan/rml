@@ -144,9 +144,13 @@ Node {
                         right_margin: 12
                         spacing: 12
 
+                        // As wide as its texts, which are cut when there is no room for them.
                         Column {
-                            Text { elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.name }
-                            Text { elide: right  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.description }
+                            stretch: 3
+                            max_width: $.page_item_name.implicit_width.max($.page_item_text.implicit_width).ceil()
+
+                            Text { id: page_item_name  anchors: left | right  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.name }
+                            Text { id: page_item_text  anchors: left | right  elide: right  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.description }
                         }
                         // A long path keeps its end: the name of the file.
                         Column {
