@@ -1689,3 +1689,93 @@ fn a_text_has_a_translation_by_context() {
     engine.run_callbacks();
     assert_eq!(["time", "weather", "other"].map(|name| text_of(&engine, "root", name)), ["Time", "Weather", "Time"]);
 }
+
+// ---------------------------------------------------------------------------
+// Focus with Tab
+// ---------------------------------------------------------------------------
+
+fn press_key(engine: &mut RmlEngine, key: KeyCode, shift: bool) {
+    engine.dispatch_events(&key_press(key, KeyMods { shift, ..Default::default() }));
+    engine.run_callbacks();
+}
+
+fn focused_id(engine: &RmlEngine) -> String {
+    let node = engine.get_event_manager().get_focused_node().and_then(|node| engine.get_node(node));
+    node.map(|node| node.id.clone()).unwrap_or_default()
+}
+
+#[test]
+fn tab_goes_through_the_fields_and_the_buttons() {
+    let mut engine = rml!(
+        import "../rml_components"
+        Node {
+            id: root
+            number clicks: 0
+            bool dialog: false
+            TextField { id: first  text: "abc" }
+            Button { id: hidden  visible: false }
+            Node { id: off  enabled: false  Button { id: disabled } }
+            CheckBox { id: check  on_change: $.check.checked = !$.check.checked }
+            TextField { id: out  tab_stop: false }
+            Button { id: button  on_click: { $.root.clicks += 1.0; $.root.dialog = true; } }
+            Popup {
+                id: popup
+                visible: $.root.dialog
+                on_confirm: $.root.dialog = false
+                TextField { id: name }
+            }
+        }
+    );
+    engine.run_callbacks();
+    let tab = |engine: &mut RmlEngine, shift| {
+        press_key(engine, KeyCode::Tab, shift);
+        focused_id(engine)
+    };
+    assert_eq!(tab(&mut engine, false), "first_input");
+    // Its text selected, to be typed over.
+    assert!(engine.get_bool_property_of_node("first", "focused", false));
+    assert_eq!(engine.get_number_property_of_node("first_input", "cursor_pos", 0.0), 3.0);
+    assert!(engine.get_bool_property_of_node("first_input", "has_selection", false));
+    assert_eq!(tab(&mut engine, false), "check");
+    assert!(!engine.get_bool_property_of_node("first", "focused", true));
+    press_key(&mut engine, KeyCode::Space, false);
+    assert!(engine.get_bool_property_of_node("check", "checked", false));
+    assert_eq!(tab(&mut engine, false), "button");
+    assert!(engine.get_bool_property_of_node("button", "focused", false));
+    assert_eq!(tab(&mut engine, false), "first_input");
+    assert_eq!(tab(&mut engine, true), "button");
+
+    // The button opens the dialog: a second Enter doesn't press it behind.
+    press_key(&mut engine, KeyCode::Enter, false);
+    press_key(&mut engine, KeyCode::Enter, false);
+    assert_eq!(engine.get_number_property_of_node("root", "clicks", 0.0), 1.0);
+    assert_eq!(focused_id(&engine), "");
+    // Tab stays in it.
+    let stops: Vec<String> = (0..4).map(|_| tab(&mut engine, false)).collect();
+    assert_eq!(stops, ["popup_cancel_bg", "popup_confirm_bg", "name_input", "popup_cancel_bg"]);
+    tab(&mut engine, false);
+    press_key(&mut engine, KeyCode::Enter, false);
+    assert!(!engine.get_bool_property_of_node("root", "dialog", true));
+    assert_eq!(tab(&mut engine, false), "first_input");
+}
+
+#[test]
+fn a_node_that_is_no_tab_stop_keeps_the_tab_key() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number tabs: 0
+            Node { id: grid  on_key_pressed: if get_key_event!(engine) == Some(KeyCode::Tab) { $.root.tabs += 1.0; } }
+            TextInput { id: input }
+        }
+    );
+    engine.set_focused_node("grid");
+    press_key(&mut engine, KeyCode::Tab, false);
+    assert_eq!(focused_id(&engine), "grid");
+    assert_eq!(engine.get_number_property_of_node("root", "tabs", 0.0), 1.0);
+    // Ctrl+Tab is not the engine's.
+    engine.set_focused_node("input");
+    let ctrl = KeyMods { ctrl: true, ..Default::default() };
+    engine.dispatch_events(&key_press(KeyCode::Tab, ctrl));
+    assert_eq!(focused_id(&engine), "input");
+}

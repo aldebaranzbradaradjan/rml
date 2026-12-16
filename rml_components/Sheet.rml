@@ -413,6 +413,7 @@ Rectangle {
 
         TextField {
             id: sheet_editor
+            tab_stop: false
             visible: $.sheet.editing
             x: $.sheet.column_x($.sheet.col) - $.sheet_grid.scroll_x
             y: $.sheet.row * $.sheet.cell_height - $.sheet_grid.scroll_y
@@ -445,6 +446,7 @@ Rectangle {
     // handler gave it the focus.
     TextInput {
         id: sheet_keys
+        tab_stop: false // Tab goes to the next cell
         width: 0
         height: 0
         on_submit: $.sheet.edit()

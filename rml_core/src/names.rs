@@ -159,7 +159,7 @@ known_names!(
     stretch, min_width, max_width, min_height, max_height,
     text, font, font_size, line_height, elide, rendering, debug, debug_color, source,
     keep_aspect_ratio, computed_x, computed_y, computed_width, computed_height,
-    implicit_width, implicit_height, focused, is_dragging, accepted_buttons, consume_mouse_down,
+    implicit_width, implicit_height, focused, tab_stop, tab_scope, is_dragging, accepted_buttons, consume_mouse_down,
     consume_mouse_up, consume_mouse_click, consume_mouse_move, consume_mouse_wheel,
     consume_mouse_enter, consume_mouse_leave,
 );

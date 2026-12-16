@@ -4,6 +4,7 @@ pub mod color;
 pub mod draw;
 pub mod drive;
 pub mod events;
+mod focus;
 pub mod i18n;
 pub mod layout;
 pub mod model;
@@ -2103,14 +2104,6 @@ impl RmlEngine {
         }
     }
 
-    /// Give the keyboard focus to the node with string id `node_id_str`; the other
-    /// TextInputs lose theirs (`focused` false), so that at most one is focused.
-    pub fn set_focused_node(&mut self, node_id_str: &str) {
-        let node_id = self.get_node_id(node_id_str);
-        self.unfocus_text_inputs(|input| Some(input) != node_id);
-        self.event_manager.set_focused_node(node_id);
-    }
-
     /// Set `focused` false on the focused TextInputs that `which` selects.
     fn unfocus_text_inputs(&mut self, which: impl Fn(NodeId) -> bool) {
         let focused = names().focused;
@@ -2219,6 +2212,12 @@ impl RmlEngine {
                     key,
                     mods,
                 } => {
+                    self.check_focus();
+                    if *key == macroquad::prelude::KeyCode::Tab && self.tab_pressed(*mods) {
+                        continue;
+                    }
+                    // The node focused before the events, unless it has just lost the focus.
+                    let focused_node = focused_node.filter(|_| self.event_manager.get_focused_node().is_some());
                     if let Some(node_id) = focused_node {
                         self.handle_system_event(&SystemEvent::KeyPressed {
                             node_id,
@@ -2260,7 +2259,7 @@ impl RmlEngine {
                         !(any_dragging && Some(input) == focused_node)
                     });
                     if !any_dragging {
-                        self.event_manager.set_focused_node(None);
+                        self.focus_node(None);
                     }
 
                     // The click goes to the hovered nodes that were pressed with this button:

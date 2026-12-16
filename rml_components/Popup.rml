@@ -2,6 +2,7 @@
 Rectangle {
     id: popup_root
     z_index: 1
+    tab_scope: true
     anchors: fill
     color: $.palette_color("overlay", Color::from_rgba(0, 0, 0, 90))
     bool visible: false

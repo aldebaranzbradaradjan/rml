@@ -10,7 +10,18 @@ Rectangle {
     string font: ""
     color check_color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
 
+    // With the keyboard: Tab, then Space.
+    tab_stop: true
+    bool focused: false
+
     signal change
+
+    on_key_pressed: {
+        use ::macroquad::prelude::KeyCode;
+        if let Some(KeyCode::Space) = get_key_event!(engine) {
+            emit(engine, $.root_checkbox.id, "change");
+        }
+    }
 
     Rectangle {
         id: root_checkbox_box
@@ -20,7 +31,7 @@ Rectangle {
             else { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
 
         border_width: 1.5
-        border_color: if $.root_checkbox.checked || $.root_checkbox.hovered { $.root_checkbox.check_color }
+        border_color: if $.root_checkbox.checked || $.root_checkbox.hovered || $.root_checkbox.focused { $.root_checkbox.check_color }
             else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
 
         Rectangle {

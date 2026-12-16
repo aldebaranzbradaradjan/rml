@@ -3,7 +3,7 @@ Rectangle {
     id: root_btn_template
     width: 160
     height: 40
-    radius: $.palette_number("radius_md", 8.0)
+    number radius: $.palette_number("radius_md", 8.0)
     color: if !$.root_btn_template.enabled {
             $.palette_color("surface_hover", Color::from_rgba(230, 230, 232, 255))
         } else if $.root_btn_template.pushed { darker_color($.root_btn_template.base_color, 0.1) }
@@ -16,7 +16,18 @@ Rectangle {
     bool pushed: false
     string font: ""
 
+    // With the keyboard: Tab, then Enter or Space.
+    tab_stop: true
+    bool focused: false
+
     signal click
+
+    on_key_pressed: {
+        use ::macroquad::prelude::KeyCode;
+        if let Some(KeyCode::Enter | KeyCode::KpEnter | KeyCode::Space) = get_key_event!(engine) {
+            emit(engine, $.root_btn_template.id, "click");
+        }
+    }
 
     Text {
         anchors: center
@@ -27,6 +38,16 @@ Rectangle {
             else { $.palette_color("text_disabled", Color::from_rgba(150, 150, 155, 255)) }
 
         font_size: 15
+    }
+
+    Rectangle {
+        visible: $.root_btn_template.focused
+        anchors: fill
+        margins: 2
+        radius: ($.root_btn_template.radius - 2.0).max(0.0)
+        color: rgba(0, 0, 0, 0)
+        border_width: 2
+        border_color: WHITE
     }
 
     MouseArea {
