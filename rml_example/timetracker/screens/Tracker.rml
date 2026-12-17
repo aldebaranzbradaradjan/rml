@@ -181,14 +181,10 @@ Node {
             Button { id: page_add_btn  stretch: 1  min_width: 80  height: 36  text: tr("Ajouter")  on_click: $.page.add_task() }
         }
 
-        Rectangle {
+        Card {
             id: page_frame
             anchors: left | right
             stretch: 1
-            color: $.palette.surface
-            border_width: 1
-            border_color: $.palette.border
-            radius: 4
 
             Text {
                 visible: $.page_list._total_rows == 0.0
@@ -201,7 +197,7 @@ Node {
             ListView {
                 id: page_list
                 anchors: fill
-                margins: 1
+                margins: 4 // inside the rounded corners
                 model: tasks
                 model.activity: string
                 model.category: string
@@ -246,13 +242,9 @@ Node {
             }
         }
 
-        Rectangle {
+        Card {
             anchors: left | right
             height: 68
-            radius: 8
-            color: $.palette.surface
-            border_width: 1
-            border_color: $.palette.border
 
             Row {
                 anchors: fill

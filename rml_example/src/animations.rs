@@ -45,9 +45,22 @@ async fn main() {
                     Card {
                         width: 230
                         height: 160
-                        title: "Opacity"
-                        content: format!("{:.0} %", $.fade.value * 100.0)
                         opacity: $.fade.value
+
+                        Text {
+                            anchors: horizontal_center | top
+                            margins: 10
+                            text: "Opacity"
+                            font_size: 18
+                            color: $.palette.text
+                        }
+
+                        Text {
+                            anchors: center
+                            text: format!("{:.0} %", $.fade.value * 100.0)
+                            font_size: 15
+                            color: $.palette.text_muted
+                        }
 
                         Button {
                             anchors: bottom | horizontal_center

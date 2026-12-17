@@ -37,6 +37,8 @@ Rectangle {
         top_margin: $.popup_root.box_top
         color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
         radius: $.palette_number("radius_md", 8.0)
+        shadow_blur: 24
+        shadow_y: 8
 
         Text {
             id: popup_root_title

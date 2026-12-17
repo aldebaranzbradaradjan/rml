@@ -10,6 +10,10 @@ Rectangle {
         else if $.root_btn_template.hovered { lighter_color($.root_btn_template.base_color, 0.1) }
         else { $.root_btn_template.base_color }
     animate color: 100
+    shadow_blur: 5
+    shadow_spread: if $.root_btn_template.focused { 1.0 } else if $.root_btn_template.hovered { -1.0 } else { -2.0 }
+    animate shadow_spread: 100
+    shadow_y: if $.root_btn_template.enabled { 5.0 } else { 3.0 }
 
     string text: ""
     color base_color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))

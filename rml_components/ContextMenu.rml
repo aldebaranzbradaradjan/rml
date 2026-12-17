@@ -9,6 +9,8 @@ Rectangle {
     border_width: 1
     border_color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
     radius: $.palette_number("radius_sm", 4.0)
+    shadow_blur: 14
+    shadow_y: 5
 
     signal cut
     signal copy

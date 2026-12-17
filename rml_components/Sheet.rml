@@ -32,8 +32,11 @@ Rectangle {
     number header_width: 40
     number header_height: 26
     number font_size: 13
+    // The height that shows all the rows, with the scrollbar under them if there is one.
+    number implicit_height: $.sheet.header_height + $.sheet_grid._content_height + if $.sheet_grid._too_wide { 12.0 } else { 0.0 }
     // A text starting with `#` is an error, shown in red.
     bool errors: false
+    bool frame_visible: false
 
     // The cell selected (see `select`), and whether it is being edited.
     number row: 0
@@ -489,6 +492,7 @@ Rectangle {
 
     Rectangle {
         id: sheet_frame
+        visible: $.sheet.frame_visible
         anchors: fill
         radius: $.sheet.radius
         color: Color::from_rgba(0, 0, 0, 0)
@@ -519,6 +523,10 @@ Rectangle {
             height: $.sheet.cell_height
             font_size: $.sheet.font_size
             padding: 6
+            // In the grid, not above it.
+            shadow_blur: 0
+            shadow_spread: 0
+            shadow_y: 0
             on_submit: {
                 $.sheet.commit();
                 $.sheet.select($.sheet.row + 1.0, $.sheet.col);

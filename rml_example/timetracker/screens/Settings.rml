@@ -33,14 +33,10 @@ Node {
         }
 
         // Over the next frame: the list of the languages opens on it.
-        Rectangle {
+        Card {
             z_index: 1
             anchors: left | right
             height: 56
-            color: $.palette.surface
-            border_width: 1
-            border_color: $.palette.border
-            radius: 4
 
             Row {
                 anchors: fill
@@ -52,13 +48,9 @@ Node {
             }
         }
 
-        Rectangle {
+        Card {
             anchors: left | right
             height: 126
-            color: $.palette.surface
-            border_width: 1
-            border_color: $.palette.border
-            radius: 4
 
             Column {
                 anchors: left | right | top

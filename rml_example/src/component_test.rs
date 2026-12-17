@@ -58,7 +58,7 @@ async fn main() {
                 on_click: {
                     println!("Main button clicked!");
                     println!("Parent info: {}", $.parent.info);
-                    $.info_card.content = "Main button clicked! (with unique ID) - see console output for more info about the event".to_string();
+                    $.info_text.text = "Main button clicked! (with unique ID) - see console output for more info about the event".to_string();
                 }
             }
 
@@ -69,7 +69,7 @@ async fn main() {
                 font: "noto_sans"
                 on_click: {
                     println!("Second button clicked!");
-                    $.info_card.content = "Second button clicked! (with unique ID) - see console output for more info about the event".to_string();
+                    $.info_text.text = "Second button clicked! (with unique ID) - see console output for more info about the event".to_string();
                 }
             }
 
@@ -84,7 +84,7 @@ async fn main() {
                 number count: 0
                 on_click: {
                     println!("Third button clicked!");
-                    $.info_card.content = "Third button clicked! (with unique ID) - see console output for more info about the event".to_string();
+                    $.info_text.text = "Third button clicked! (with unique ID) - see console output for more info about the event".to_string();
                     $.this.count += 1.;
                     $.third_button.text = if $.third_button.count == 0.0 {
                         "Click Me".to_string()
@@ -111,9 +111,24 @@ async fn main() {
                 anchors: center
                 width: 400
                 height: 150
-                title: "Welcome"
-                font: "noto_sans"
-                string content: "Multiple buttons test - each should have unique IDs!"
+
+                Text {
+                    anchors: horizontal_center | top
+                    margins: 10
+                    text: "Welcome"
+                    font: "noto_sans"
+                    font_size: 18
+                    color: BLACK
+                }
+
+                Text {
+                    id: info_text
+                    anchors: center
+                    text: "Multiple buttons test - each should have unique IDs!"
+                    font: "noto_sans"
+                    font_size: 15
+                    color: GRAY
+                }
             }
         }
     );

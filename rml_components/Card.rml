@@ -1,35 +1,13 @@
-
+// A box to put things in: a background, a border and a shadow.
 Rectangle {
-    id: root_info_card
-
-    number width: 200
-    number height: 150
-    color color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
+    id: root_card
+    width: 200
+    height: 150
+    color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
     radius: $.palette_number("radius_md", 8.0)
     border_width: 1
     border_color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
-
-    string content: "Card content goes here"
-    string title: "Card Title"
-    string font: ""
-
-    Text {
-        id: root_info_card_title
-        anchors: top | horizontal_center
-        margins: 10
-        text: $.root_info_card.title
-        color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
-        font_size: 18
-        string font: $.root_info_card.font
-    }
-
-    Text {
-        id: root_info_card_content
-        anchors: center
-        text: $.root_info_card.content
-        color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
-        font_size: 15
-        width: $.root_info_card.computed_width - 20.0
-        string font: $.root_info_card.font
-    }
+    shadow_blur: 5
+    shadow_spread: -2
+    shadow_y: 5
 }

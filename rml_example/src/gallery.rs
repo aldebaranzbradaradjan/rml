@@ -175,8 +175,21 @@ async fn main() {
                         anchors: center
                         width: 320
                         height: 95
-                        title: "Info Card"
-                        content: "Un composant card avec titre et contenu."
+
+                        Text {
+                            anchors: horizontal_center | top
+                            margins: 10
+                            text: "Info Card"
+                            font_size: 18
+                            color: $.palette.text
+                        }
+
+                        Text {
+                            anchors: center
+                            text: "Une carte, avec ce qu'on met dedans."
+                            font_size: 15
+                            color: $.palette.text_muted
+                        }
                     }
                 }
             }

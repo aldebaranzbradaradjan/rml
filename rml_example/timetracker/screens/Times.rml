@@ -100,19 +100,27 @@ Node {
             Text { stretch: 1  elide: left  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page.total }
         }
 
-        Sheet {
-            id: page_sheet
+        Card {
             anchors: left | right
+            // As high as its rows, up to the bottom of the window.
             stretch: 1
-            model: times
-            titles: $.page.columns
-            cell_width: 140
-            resizable_columns: true
-            fit_columns: true
-            fill_column: 5 // the description
-            font_size: $.palette.font_size_md
-            radius: 5
-            on_change: $.page.update_total()
+            //max_height: $.page_sheet.implicit_height + 2.0
+            clip: true
+
+            Sheet {
+                id: page_sheet
+                anchors: fill
+                margins: 1 // the border of the card
+                model: times
+                titles: $.page.columns
+                cell_width: 140
+                resizable_columns: true
+                fit_columns: true
+                fill_column: 5 // the description
+                font_size: $.palette.font_size_md
+                radius: 7
+                on_change: $.page.update_total()
+            }
         }
 
         Text {

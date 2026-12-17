@@ -11,6 +11,10 @@ Rectangle {
         else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
     animate border_width: 100
     animate border_color: 100
+    shadow_blur: 5
+    shadow_spread: if $.root_combo.open || $.root_combo.focused { 1.0 } else if $.root_combo.hovered { -1.0 } else { -2.0 }
+    animate shadow_spread: 100
+    shadow_y: 5
 
     string selected: ""
     number selected_index: -1
@@ -136,6 +140,8 @@ Rectangle {
         border_width: 1
         border_color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
         radius: $.palette_number("radius_sm", 4.0)
+        shadow_blur: 14
+        shadow_y: 5
 
         Repeater {
             id: root_combo_rep

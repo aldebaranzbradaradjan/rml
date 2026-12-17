@@ -14,6 +14,10 @@ Rectangle {
             $.palette_color("border", Color::from_rgba(225, 225, 232, 255))
         }
     animate border_color: 100
+    shadow_blur: 5
+    shadow_spread: if $.dp_root.focused { 1.0 } else { -2.0 }
+    animate shadow_spread: 100
+    shadow_y: if $.dp_root.enabled { 5.0 } else { 3.0 }
 
     string text: ""
     bool enabled: true

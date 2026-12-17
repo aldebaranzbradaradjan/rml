@@ -97,14 +97,10 @@ Node {
             }
         }
 
-        Rectangle {
+        Card {
             id: page_frame
             anchors: left | right
             stretch: 1
-            color: $.palette.surface
-            border_width: 1
-            border_color: $.palette.border
-            radius: 4
 
             Column {
                 id: page_empty
@@ -123,7 +119,7 @@ Node {
             ListView {
                 id: page_list
                 anchors: fill
-                margins: 1
+                margins: 4 // inside the rounded corners
                 model: reports
                 model.name: string
                 model.description: string

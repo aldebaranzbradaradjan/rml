@@ -35,6 +35,10 @@ Rectangle {
         border_color: if $.root_checkbox.checked || $.root_checkbox.hovered || $.root_checkbox.focused { $.root_checkbox.check_color }
             else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
         animate border_color: 100
+        shadow_blur: 4
+        shadow_spread: if $.root_checkbox.focused { 1.0 } else if $.root_checkbox.hovered { 0.0 } else { -1.0 }
+        animate shadow_spread: 100
+        shadow_y: 3
 
         Rectangle {
             anchors: center
