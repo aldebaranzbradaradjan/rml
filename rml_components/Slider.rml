@@ -90,7 +90,8 @@ Rectangle {
         color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
 
         Rectangle {
-            visible: $.root_slider.focused
+            opacity: if $.root_slider.focused { 1.0 } else { 0.0 }
+            animate opacity: 100
             anchors: center
             width: 24
             height: 24

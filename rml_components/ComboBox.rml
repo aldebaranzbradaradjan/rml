@@ -9,6 +9,8 @@ Rectangle {
     border_width: if $.root_combo.open || $.root_combo.focused { 2.0 } else { 1.0 }
     border_color: if $.root_combo.open || $.root_combo.focused { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
         else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+    animate border_width: 100
+    animate border_color: 100
 
     string selected: ""
     number selected_index: -1

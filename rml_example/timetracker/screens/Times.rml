@@ -79,7 +79,7 @@ Node {
             spacing: 12
 
             Button { id: page_back_btn  width: 110  height: 32  text: tr("< Retour")  on_click: $.page.close() }
-            Text { stretch: 1  elide: right  font_size: 20  color: $.palette.text  text: $.page.title }
+            Text { stretch: 1  elide: right  font_size: $.palette.font_size_lg  color: $.palette.text  text: $.page.title }
             ComboBox { id: page_files  width: 240  model_name: "time_files"  on_change: $.page.show($.page_files.selected) }
         }
 
@@ -97,7 +97,7 @@ Node {
                 enabled: $.page_sheet.row < $.page_sheet_grid._total_rows
                 on_click: $.page.delete_line()
             }
-            Text { stretch: 1  elide: left  font_size: 15  color: $.palette.text  text: $.page.total }
+            Text { stretch: 1  elide: left  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page.total }
         }
 
         Sheet {
@@ -108,6 +108,9 @@ Node {
             titles: $.page.columns
             cell_width: 140
             resizable_columns: true
+            fit_columns: true
+            fill_column: 5 // the description
+            font_size: $.palette.font_size_md
             radius: 5
             on_change: $.page.update_total()
         }
@@ -115,7 +118,7 @@ Node {
         Text {
             anchors: left | right
             elide: left
-            font_size: 13
+            font_size: $.palette.font_size_sm
             color: $.palette.text_muted
             text: tr("{file} · double-clic ou Entrée : modifier · Suppr : effacer", file: $.page.file)
         }

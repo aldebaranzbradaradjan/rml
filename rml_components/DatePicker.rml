@@ -13,6 +13,7 @@ Rectangle {
         } else {
             $.palette_color("border", Color::from_rgba(225, 225, 232, 255))
         }
+    animate border_color: 100
 
     string text: ""
     bool enabled: true
@@ -354,7 +355,8 @@ Rectangle {
 
                 // The day the keys are on.
                 Rectangle {
-                    visible: $.dp_root.focused && $.dp_root._cursor == $.dp_root_cell._d
+                    opacity: if $.dp_root.focused && $.dp_root._cursor == $.dp_root_cell._d { 1.0 } else { 0.0 }
+                    animate opacity: 100
                     anchors: fill
                     margins: 2
                     radius: 3

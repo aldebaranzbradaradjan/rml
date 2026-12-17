@@ -247,9 +247,11 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
     }
 }
 
-/// Draw the lines of a Text at (`x`, `y`), on whole device pixels. In super mode, each
-/// character is drawn on its own at twice the size and half the scale, and advanced by its
-/// width at the visual size, for an even spacing.
+/// Draw the lines of a Text at (`x`, `y`), on whole device pixels, each character on its own,
+/// advanced by its width. Each one is put on a whole pixel too: between two, the texture of
+/// its glyph would be interpolated, and blurred. Not in super mode, where the glyph is drawn
+/// at twice the size and half the scale: interpolated anyway, for an even spacing. (Without
+/// kerning, which macroquad draws but doesn't measure: the caret of a TextField would be off.)
 fn paint_text(lines: &TextLines, x: f32, y: f32, params: &TextParams) {
     let dpi = screen_dpi_scale();
     let snap = |v: f32| (v * dpi).round() / dpi;
@@ -257,14 +259,11 @@ fn paint_text(lines: &TextLines, x: f32, y: f32, params: &TextParams) {
     let mut buf = [0u8; 4];
     for (i, line) in lines.lines.iter().enumerate() {
         let ly = snap(y + lines.baseline + (i as f32 * lines.step));
-        if lines.super_mode() {
-            let mut cx = sx;
-            for (ch, advance) in line.text.chars().zip(&line.advances) {
-                draw_text_ex(&*ch.encode_utf8(&mut buf), cx, ly, params.clone());
-                cx += advance;
-            }
-        } else {
-            draw_text_ex(&line.text, sx, ly, params.clone());
+        let mut cx = sx;
+        for (ch, advance) in line.text.chars().zip(&line.advances) {
+            let at = if lines.super_mode() { cx } else { snap(cx) };
+            draw_text_ex(&*ch.encode_utf8(&mut buf), at, ly, params.clone());
+            cx += advance;
         }
     }
 }

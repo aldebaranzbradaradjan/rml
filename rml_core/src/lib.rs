@@ -144,6 +144,9 @@ pub fn invert_color(color: Color, amount: f32) -> Color {
     color
 }
 
+/// What the bindings that measured a text wait for, as a node id no node has.
+const FONTS: &str = "\0fonts";
+
 /// Legacy color string parser, kept for compatibility: accepts the former `Display` format
 /// of colors, `rgba(r, g, b, a)` with every component in 0.0–1.0, then any form accepted by
 /// [`parse_color`]. Returns transparent black for an invalid string (never panics).
@@ -895,9 +898,15 @@ impl RmlEngine {
         self.refresh_views_of(name, true);
     }
 
+    /// Wake the bindings that measured model `name` (see [`Self::model_text_width`]).
+    fn model_changed(&mut self, name: &str) {
+        self.binds.notify_name(name, &mut self.jobs);
+    }
+
     /// Show again the virtual views (ListView, TableView) of model `name`: from its start if
     /// `to_start`, where they are otherwise.
     fn refresh_views_of(&mut self, name: &str, to_start: bool) {
+        self.model_changed(name);
         let views: Vec<(String, bool)> = (self.virtual_views.iter())
             .filter(|(_, vv)| vv.actual_model == name)
             .map(|(view, vv)| (view.clone(), vv.pool_cols > 0))
@@ -1020,12 +1029,14 @@ impl RmlEngine {
             }
             self.model_notify(name, key);
         }
+        self.model_changed(name);
     }
 
     // ── Notifications ─────────────────────────────────────────────────────────
 
     /// Push updated data for one item from the model to its UI nodes.
     pub fn model_notify(&mut self, name: &str, key: u32) {
+        self.model_changed(name);
         let Some(m) = self.models.get(name) else {
             return;
         };
@@ -1151,6 +1162,18 @@ impl RmlEngine {
             Some(StoredModel { kind: Some(m), .. }) => m.row_count(),
             _ => 0,
         }
+    }
+
+    /// The width of the widest text of role `role` in column `col` of a model, all its rows
+    /// measured, shown or not (see [`Self::text_width`]). A binding that reads it follows the
+    /// model: rows added, removed or notified, another model attached.
+    pub fn model_text_width(&self, name: &str, col: usize, role: &str, font: &str, font_size: f32) -> f32 {
+        // The name of the model stands for its content: a node with this id only wakes the
+        // binding for nothing.
+        self.binds.track_name(name);
+        (0..self.model_row_count(name))
+            .map(|row| self.text_width(&self.model_get_cell(name, row, col, role).to_string(), font, font_size))
+            .fold(0.0, f32::max)
     }
 
     pub fn model_item_count(&self, name: &str) -> usize {
@@ -2667,9 +2690,20 @@ impl RmlEngine {
         self.fonts_changed();
     }
 
+    /// The width of `text` on one line, as the `implicit_width` of a Text with this `font`
+    /// ("": the default one) and size. A binding that reads it follows the fonts.
+    pub fn text_width(&self, text: &str, font: &str, font_size: f32) -> f32 {
+        self.binds.track_name(FONTS);
+        if text.is_empty() {
+            return 0.0;
+        }
+        macroquad::text::measure_text(text, self.get_effective_font(font), font_size as u16, 1.0).width
+    }
+
     /// The texts are measured again at the next layout.
     fn fonts_changed(&mut self) {
         self.fonts_generation = self.fonts_generation.wrapping_add(1);
+        self.binds.notify_name(FONTS, &mut self.jobs);
         self.changes += 1;
         self.mark_root_layout(layout::NEEDS_SUBTREE);
     }
@@ -2773,7 +2807,7 @@ mod tests {
         );
         assert_eq!(
             engine.get_string_property_of_node("t", "rendering", String::new()),
-            "super"
+            "smooth"
         );
         // Not a Rectangle property.
         assert_eq!(

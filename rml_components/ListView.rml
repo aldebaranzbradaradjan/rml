@@ -39,6 +39,17 @@ Node {
         }
     }
 
+    // Take the focus frame to the current row: at once when it is not seen, else it fades out
+    // first (its opacity calls this again).
+    fn move_frame() {
+        if $.root_focus_frame.row != $.root.current && $.root_focus_frame.opacity > 0.0 {
+            $.root_focus_frame.shown = false;
+        } else {
+            $.root_focus_frame.row = $.root.current;
+            $.root_focus_frame.shown = $.root.focused;
+        }
+    }
+
     on_key_down: {
         use ::macroquad::input::KeyCode;
         let Some(key) = get_key_event!(engine) else { return; };
@@ -75,13 +86,21 @@ Node {
     }
 
     // ── Focus: around the current row, or the list when there is none ─────────
+    // Fades out where it is, then in around the new current row.
     Rectangle {
         id: root_focus_frame
         number current: $.root.current
-        on_current_changed: $.root.show_current()
-        bool has_row: $.root.current >= 0.0 && $.root.current < $.root._total_rows
-        visible: $.root.focused
-        y: if $.root_focus_frame.has_row { $.root.current * $.root.item_height - $.root.content_y } else { 0.0 }
+        on_current_changed: { $.root.show_current(); $.root.move_frame(); }
+        bool list_focused: $.root.focused
+        on_list_focused_changed: $.root.move_frame()
+        // The row it is around, which is `current` once it has faded out.
+        number row: -1
+        bool shown: false
+        opacity: if $.root_focus_frame.shown { 1.0 } else { 0.0 }
+        animate opacity: 150
+        on_opacity_changed: $.root.move_frame()
+        bool has_row: $.root_focus_frame.row >= 0.0 && $.root_focus_frame.row < $.root._total_rows
+        y: if $.root_focus_frame.has_row { $.root_focus_frame.row * $.root.item_height - $.root.content_y } else { 0.0 }
         width: $.root.computed_width
         height: if $.root_focus_frame.has_row { $.root.item_height } else { $.root.computed_height }
         radius: $.palette_number("radius_sm", 4.0)

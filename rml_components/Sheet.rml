@@ -23,6 +23,11 @@ Rectangle {
     string column_widths: ""
     // The user can drag the right edge of a title: it changes `column_widths`.
     bool resizable_columns: false
+    // The columns take the width of the sheet, and keep to it: each is as wide as its title and
+    // its texts, or as its field of `column_widths`, and `fill_column` (-1: the last one) takes
+    // what is left. With `resizable_columns`, a click on the corner turns it on or off.
+    bool fit_columns: false
+    number fill_column: -1
     number cell_height: 26
     number header_width: 40
     number header_height: 26
@@ -42,6 +47,8 @@ Rectangle {
     // The column being resized (-1: none), and how far its right edge is from the mouse.
     number _resized: -1
     number _grip: 0
+    // What the columns need to show their texts whole, when they are fitted.
+    string _wanted: if $.sheet.fit_columns { $.sheet.wanted_widths() } else { String::new() }
     color _header: $.palette_color("surface_hover", Color::from_rgba(218, 220, 230, 255))
     color _line: $.palette_color("border", Color::from_rgba(190, 192, 202, 255))
     color _text: $.palette_color("text", Color::from_rgba(28, 30, 36, 255))
@@ -66,9 +73,8 @@ Rectangle {
         $.sheet.row = row;
         $.sheet.col = col;
 
-        // Without the scrollbars of the grid.
-        let width = $.sheet_grid.computed_width - 12.0;
-        let height = $.sheet_grid.computed_height - 12.0;
+        let width = $.sheet_grid.view_width;
+        let height = $.sheet_grid.view_height;
         let (left, top) = ($.sheet.column_x(col), row * $.sheet.cell_height);
         let (right, bottom) = ($.sheet.column_x(col + 1.0), top + $.sheet.cell_height);
         if left < $.sheet_grid.scroll_x {
@@ -158,13 +164,63 @@ Rectangle {
         let edge = if columns.x(col + 1) - x <= 5.0 { col as f32 }
             else if x - columns.x(col) <= 5.0 { col as f32 - 1.0 }
             else { -1.0 };
-        if edge < $.sheet_grid._total_cols { edge } else { -1.0 }
+        // Fitted, the last edge is the one of the sheet.
+        let edges = if $.sheet.fit_columns { $.sheet_grid._total_cols - 1.0 } else { $.sheet_grid._total_cols };
+        if edge < edges { edge } else { -1.0 }
     }
 
-    fn resize_column(col: f32, width: f32) {
+    // Move the right edge of column `col` to `x`, from the left of the first column.
+    fn move_edge(col: f32, x: f32) {
         let mut columns = engine.virtual_grid_columns($.sheet_grid.id);
-        columns.set_width(col as usize, width.round().max(24.0));
+        let (col, least) = (col as usize, ::rml_core::GridColumns::MIN);
+        if $.sheet.fit_columns {
+            // The column that fills the sheet gives or takes the difference: past it, an edge
+            // resizes the column on its right.
+            let fill = $.sheet.filling();
+            let (resized, width) = if col < fill { (col, x - columns.x(col)) } else { (col + 1, columns.x(col + 2) - x) };
+            let most = columns.width(resized) + columns.width(fill) - least;
+            columns.set_width(resized, width.round().min(most).max(least));
+        } else {
+            columns.set_width(col, (x - columns.x(col)).round().max(least));
+        }
         $.sheet.column_widths = columns.to_string();
+    }
+
+    // The column that takes what the others leave.
+    fn filling() -> usize {
+        let last = ($.sheet_grid._total_cols - 1.0).max(0.0);
+        if $.sheet.fill_column < 0.0 { last as usize } else { $.sheet.fill_column.min(last) as usize }
+    }
+
+    // The width of the title and of the widest text of each column, with their margins.
+    fn wanted_widths() -> String {
+        let (model, titles, size) = ($.sheet.model, $.sheet.titles, $.sheet.font_size);
+        let widths: Vec<String> = (0..$.sheet_grid._total_cols as usize).map(|col| {
+            let title = $.sheet.title(titles.clone(), col as f32);
+            let title = engine.text_width(&title, "", size);
+            let text = engine.model_text_width(&model, col, "value", "", size);
+            (title.max(text).ceil() + 13.0).to_string()
+        }).collect();
+        widths.join(",")
+    }
+
+    fn shown_widths() -> String {
+        if !$.sheet.fit_columns {
+            return $.sheet.column_widths;
+        }
+        let given = ::rml_core::GridColumns::new(&$.sheet.column_widths, $.sheet.cell_width);
+        let wanted = ::rml_core::GridColumns::new(&$.sheet._wanted, $.sheet.cell_width);
+        // Without the vertical scrollbar, if there is one; the columns need no other. (Not
+        // `view_width`: it depends on them.)
+        let width = $.sheet_grid.computed_width - if $.sheet_grid._too_high { 12.0 } else { 0.0 };
+        given.fitted(&wanted, $.sheet_grid._total_cols as usize, $.sheet.filling(), width).to_string()
+    }
+
+    // Fitted again, the columns forget the widths the user gave them; no longer fitted, they
+    // keep the widths they had.
+    fn toggle_fit() {
+        $.sheet.column_widths = if $.sheet.fit_columns { $.sheet_grid.column_widths } else { String::new() };
+        $.sheet.fit_columns = !$.sheet.fit_columns;
     }
 
     fn end_resize() {
@@ -207,7 +263,7 @@ Rectangle {
     Node {
         id: sheet_titles
         x: $.sheet.header_width
-        width: $.sheet.computed_width - $.sheet.header_width - 12.0
+        width: $.sheet_grid.view_width
         height: $.sheet.header_height
         clip: true
 
@@ -290,10 +346,8 @@ Rectangle {
                 $.sheet.end_resize();
                 return;
             }
-            let col = $.sheet._resized;
-            let right = engine.get_mouse_position().0 + $.sheet._grip - $.sheet_titles.computed_x + $.sheet_grid.scroll_x;
-            let left = $.sheet.column_x(col);
-            $.sheet.resize_column(col, right - left);
+            let x = engine.get_mouse_position().0 + $.sheet._grip - $.sheet_titles.computed_x + $.sheet_grid.scroll_x;
+            $.sheet.move_edge($.sheet._resized, x);
         }
         on_mouse_up: $.sheet.end_resize()
     }
@@ -303,7 +357,7 @@ Rectangle {
         id: sheet_numbers
         y: $.sheet.header_height
         width: $.sheet.header_width
-        height: $.sheet.computed_height - $.sheet.header_height - 12.0
+        height: $.sheet_grid.view_height
         clip: true
 
         number count: 0
@@ -328,7 +382,7 @@ Rectangle {
                 Text {
                     id: sheet_number_text
                     anchors: center
-                    font_size: $.sheet.font_size - 1.0
+                    font_size: $.sheet.font_size
                     color: $.sheet._text
                     text: ($.sheet_number.shown_row + $.sheet.first_number).to_string()
                 }
@@ -340,9 +394,33 @@ Rectangle {
         id: sheet_corner
         width: $.sheet.header_width
         height: $.sheet.header_height
-        color: $.sheet._header
+        color: if $.sheet_corner_area.hovered { $.sheet._selection } else { $.sheet._header }
         border_width: 1
         border_color: $.sheet._line
+
+        // Fit the columns to the sheet or not: |--|, in color when they are.
+        Node {
+            id: sheet_fit_icon
+            visible: $.sheet.resizable_columns
+            anchors: center
+            width: 18
+            height: 10
+            color ink: if $.sheet.fit_columns { $.palette_color("accent", Color::from_rgba(66, 133, 244, 255)) } else { $.sheet._text }
+
+            Rectangle { width: 2  height: 10  color: $.sheet_fit_icon.ink }
+            Rectangle { x: 4  y: 4  width: 10  height: 2  color: $.sheet_fit_icon.ink }
+            Rectangle { x: 16  width: 2  height: 10  color: $.sheet_fit_icon.ink }
+        }
+
+        MouseArea {
+            id: sheet_corner_area
+            enabled: $.sheet.resizable_columns
+            anchors: fill
+            bool hovered: false
+            on_mouse_enter: $.sheet_corner_area.hovered = true
+            on_mouse_leave: $.sheet_corner_area.hovered = false
+            on_click: { $.sheet.commit(); $.sheet.toggle_fit(); $.sheet.focus(); }
+        }
     }
 
     // ── Cells ─────────────────────────────────────────────────────────────────
@@ -355,7 +433,7 @@ Rectangle {
         model: $.sheet.model
         model.value: string
         item_width: $.sheet.cell_width
-        column_widths: $.sheet.column_widths
+        column_widths: $.sheet.shown_widths()
         item_height: $.sheet.cell_height
 
         Rectangle {
@@ -398,6 +476,17 @@ Rectangle {
         }
     }
 
+    // The bottom of the last row: that of the others is the top border of the next one.
+    Rectangle {
+        id: sheet_last_row
+        number end: $.sheet_grid._total_rows * $.sheet.cell_height - $.sheet_grid.scroll_y
+        visible: $.sheet_last_row.end <= $.sheet_grid.view_height
+        y: $.sheet.header_height + $.sheet_last_row.end
+        width: $.sheet.header_width + ($.sheet_grid._content_width - $.sheet_grid.scroll_x).min($.sheet_grid.view_width)
+        height: 1
+        color: $.sheet._line
+    }
+
     Rectangle {
         id: sheet_frame
         anchors: fill
@@ -407,6 +496,7 @@ Rectangle {
         // The keys go to the sheet.
         border_color: if $.sheet_keys.focused || $.sheet.editing { $.palette_color("border_active", Color::from_rgba(66, 133, 244, 255)) }
             else { $.sheet._line }
+        animate border_color: 100
     }
 
     // ── Editor, over the cell selected ────────────────────────────────────────
@@ -414,8 +504,8 @@ Rectangle {
         id: sheet_editor_clip
         x: $.sheet.header_width
         y: $.sheet.header_height
-        width: $.sheet_grid.computed_width - 12.0
-        height: $.sheet_grid.computed_height - 12.0
+        width: $.sheet_grid.view_width
+        height: $.sheet_grid.view_height
         clip: true
         z_index: 2
 

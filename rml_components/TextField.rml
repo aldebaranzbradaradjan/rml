@@ -11,6 +11,8 @@ Rectangle {
     border_color: if !$.text_field_root.enabled { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
         else if $.text_field_root_input.focused { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
         else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+    animate border_width: 100
+    animate border_color: 100
 
     // The input shows `text` (binding) and writes what is typed back into it
     // (on_text_changed): `$.field.text = ...` can't remove that path.

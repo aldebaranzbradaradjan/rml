@@ -1,12 +1,14 @@
 //! The time spent on tasks, by report. A report is a name, a description, a file of the times
-//! and a file of the tasks. Three screens, in `screens/`:
+//! and a file of the tasks. Four screens, in `screens/`:
 //! - `Reports`: the reports (rapports.csv), to open, create and edit;
 //! - `Tracker`: the tasks of a report and the clock, which adds sessions to the times;
-//! - `Times`: the files of the times of a report, in a sheet.
+//! - `Times`: the files of the times of a report, in a sheet;
+//! - `Settings`: the language, the version.
 //!
 //! The files are in the current directory, unless their path says otherwise.
 
 mod dates;
+mod settings;
 mod tab_file;
 mod times;
 
@@ -14,6 +16,7 @@ use dates::*;
 use macroquad::prelude::*;
 use rml_core::prelude::*;
 use rml_macros::rml;
+use settings::*;
 use tab_file::*;
 use times::*;
 
@@ -37,7 +40,7 @@ async fn main() {
             anchors: fill
             color: $.palette.background
 
-            // The screen shown: "reports", "tracker" or "times"; and the one "times" goes
+            // The screen shown: "reports", "tracker", "times" or "settings"; and the one "times" goes
             // back to. Each is created when shown and removed after: what outlives it is here.
             string screen: "reports"
             string back: "reports"
@@ -79,6 +82,7 @@ async fn main() {
                     id: reports_page
                     on_open: open("tracker", $.reports_page.row)
                     on_open_times: open("times", $.reports_page.row)
+                    on_open_settings: $.root.screen = "settings"
                 }
             }
 
@@ -106,6 +110,14 @@ async fn main() {
 
                 Times { id: times_page  on_close: $.root.screen = $.root.back }
             }
+
+            Loader {
+                id: settings_loader
+                anchors: fill
+                active: $.root.screen == "settings"
+
+                Settings { id: settings_page  on_close: $.root.screen = "reports" }
+            }
         }
     );
 
@@ -113,6 +125,9 @@ async fn main() {
         "reports",
         Box::new(TabFile::load("rapports.csv", REPORT_ROLES)),
     );
+
+    let names = LANGUAGES.map(|(_, name)| name.to_string()).to_vec();
+    engine.attach_table_model("languages", Box::new(Labels(names)));
 
     // The texts of the code are in French.
     for (language, texts) in [
@@ -122,11 +137,7 @@ async fn main() {
     ] {
         engine.add_language(language, texts).unwrap();
     }
-    engine.set_language(if system_language() == "fr" {
-        "fr"
-    } else {
-        "en"
-    });
+    engine.set_language(language());
 
     let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);

@@ -167,7 +167,7 @@ Node {
 
             // Not during a session: its clock runs.
             Button { id: page_back_btn  width: 110  height: 32  text: tr("< Rapports")  enabled: !$.session.running  on_click: $.page.close() }
-            Text { stretch: 1  elide: right  font_size: 20  color: $.palette.text  text: $.page.name }
+            Text { stretch: 1  elide: right  font_size: $.palette.font_size_lg  color: $.palette.text  text: $.page.name }
             Button { id: page_times_btn  width: 90  height: 32  text: tr("Temps")  on_click: emit(engine, $.page.id, "open_times") }
         }
 
@@ -193,7 +193,7 @@ Node {
             Text {
                 visible: $.page_list._total_rows == 0.0
                 anchors: center
-                font_size: 15
+                font_size: $.palette.font_size_md
                 color: $.palette.text_muted
                 text: tr("Ajoute une tâche : activité, catégorie, étiquette.")
             }
@@ -227,9 +227,9 @@ Node {
                         right_margin: 12
                         spacing: 8
 
-                        Text { stretch: 1  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.activity }
-                        Text { stretch: 1  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.category }
-                        Text { stretch: 1  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.tag }
+                        Text { stretch: 1  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.activity }
+                        Text { stretch: 1  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.category }
+                        Text { stretch: 1  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.tag }
                         // Tab stops at the buttons of the current row only.
                         Button { id: page_item_edit  tab_stop: $.page_list.current == $.page_item.row  width: 30  height: 26  text: "E"  on_click: $.page.edit_task($.page_item.row) }
                         Button {
@@ -266,7 +266,7 @@ Node {
                     Text {
                         anchors: left | right
                         elide: right
-                        font_size: 15
+                        font_size: $.palette.font_size_md
                         color: $.palette.text
                         text: if $.session.running { $.page.label($.session.task) }
                             else if $.session.selected >= 0.0 { $.page.label($.page.task) }
@@ -275,12 +275,12 @@ Node {
                     Text {
                         anchors: left | right
                         elide: right
-                        font_size: 13
+                        font_size: $.palette.font_size_sm
                         color: $.palette.text_muted
                         text: if $.session.running { tr("depuis {time}", time: $.session.start.get(11..16).unwrap_or("")) } else { String::new() }
                     }
                 }
-                Text { font_size: 28  color: $.palette.text  text: $.page.elapsed }
+                Text { font_size: $.palette.font_size_xl  color: $.palette.text  text: $.page.elapsed }
                 Button {
                     id: page_start_btn
                     width: 140
@@ -293,7 +293,7 @@ Node {
             }
         }
 
-        Text { anchors: left | right  elide: right  font_size: 13  color: $.palette.text_muted  text: $.page.status }
+        Text { anchors: left | right  elide: right  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page.status }
     }
 
     Popup {
@@ -327,7 +327,7 @@ Node {
         Text {
             anchors: horizontal_center | top
             top_margin: $.page_stop_popup.box_top + 52.0
-            font_size: 13
+            font_size: $.palette.font_size_sm
             color: $.palette.text_muted
             text: format!("{} — {}", $.page.label($.session.task), $.page.elapsed)
         }

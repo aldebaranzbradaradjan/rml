@@ -17,16 +17,28 @@ Node {
     number _total_cols: 0
     number _content_width: 0
 
+    // The part that shows the cells: all of it but the scrollbars shown. Each takes 12 pixels,
+    // which can make the other one needed.
+    number _content_height: $.root._total_rows * $.root.item_height
+    bool _too_wide: $.root._content_width > $.root.computed_width
+    bool _too_high: $.root._content_height > $.root.computed_height
+    bool _scrolls_x: $.root._too_wide || $.root._too_high && $.root._content_width > $.root.computed_width - 12.0
+    bool _scrolls_y: $.root._too_high || $.root._too_wide && $.root._content_height > $.root.computed_height - 12.0
+    number view_width: $.root.computed_width - if $.root._scrolls_y { 12.0 } else { 0.0 }
+    number view_height: $.root.computed_height - if $.root._scrolls_x { 12.0 } else { 0.0 }
+
+    // How far it scrolls: no further when the view grows or the content shrinks.
+    number _max_x: ($.root._content_width - $.root.view_width).max(0.0)
+    number _max_y: ($.root._content_height - $.root.view_height).max(0.0)
+    on__max_x_changed: if $.root.scroll_x > $.root._max_x { $.root.scroll_x = $.root._max_x; }
+    on__max_y_changed: if $.root.scroll_y > $.root._max_y { $.root.scroll_y = $.root._max_y; }
+
     on_scroll_x_changed: engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y)
     on_scroll_y_changed: engine.virtual_grid_scroll(&$.root.node_id, $.root.scroll_x, $.root.scroll_y)
 
     on_column_widths_changed: {
         $.root.fit();
         engine.virtual_grid_refresh(&$.root.node_id);
-        let max_x = ($.root._content_width - ($.root.computed_width - 12.0)).max(0.0);
-        if $.root.scroll_x > max_x {
-            $.root.scroll_x = max_x;
-        }
     }
 
     // As many slots as the view can show.
@@ -54,10 +66,7 @@ Node {
         accepted_buttons: none
         on_mouse_wheel: {
             let (dx, dy) = ::macroquad::input::mouse_wheel();
-            let view_w = $.root.computed_width  - 12.0;
-            let view_h = $.root.computed_height - 12.0;
-            let max_x  = ($.root._content_width - view_w).max(0.0);
-            let max_y  = ($.root._total_rows * $.root.item_height - view_h).max(0.0);
+            let (max_x, max_y) = ($.root._max_x, $.root._max_y);
             if dy != 0.0 {
                 let new_y = ($.root.scroll_y - dy.signum() * $.root.item_height).clamp(0.0, max_y);
                 $.root.scroll_y = new_y;
@@ -75,11 +84,11 @@ Node {
         x: $.root.computed_width - 12.0
         y: 0
         width:  12
-        height: $.root.computed_height - 12.0
-        visible: $.root_vsb.content_size > $.root_vsb.page_size
+        height: $.root.view_height
+        visible: $.root._scrolls_y
         value:        $.root.scroll_y
-        page_size:    $.root.computed_height - 12.0
-        content_size: $.root._total_rows * $.root.item_height
+        page_size:    $.root.view_height
+        content_size: $.root._content_height
         on_value_changed: $.root.scroll_y = $.root_vsb.value
     }
 
@@ -88,12 +97,12 @@ Node {
         id: root_hsb
         x: 0
         y: $.root.computed_height - 12.0
-        width:  $.root.computed_width - 12.0
+        width:  $.root.view_width
         height: 12
         horizontal: true
-        visible: $.root_hsb.content_size > $.root_hsb.page_size
+        visible: $.root._scrolls_x
         value:        $.root.scroll_x
-        page_size:    $.root.computed_width - 12.0
+        page_size:    $.root.view_width
         content_size: $.root._content_width
         on_value_changed: $.root.scroll_x = $.root_hsb.value
     }

@@ -27,10 +27,10 @@ Node {
     // Overlay (popup backdrop)
     color overlay:         rgba(  0,   0,   0,  90)
 
-    // Typography
-    number font_size_xs:   12
-    number font_size_sm:   14
-    number font_size_md:   16
+    // Typography: the sizes the components use (details, texts, titles), and a bigger one
+    number font_size_xs:   11
+    number font_size_sm:   13
+    number font_size_md:   15
     number font_size_lg:   20
     number font_size_xl:   28
     string font:           ""

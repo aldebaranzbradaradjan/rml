@@ -70,6 +70,35 @@ impl GridColumns {
         (0..=self.widths.len()).map(from).max().unwrap_or(0)
     }
 
+    /// The first `count` columns made to take `width` together: each has the width given here,
+    /// or else its width in `wanted`, and column `fill` takes what is left, at least
+    /// 80 pixels ([`Self::MIN`] when all the others are given: the user chose so). When the
+    /// others leave less than that, the widest are cut.
+    pub fn fitted(&self, wanted: &GridColumns, count: usize, fill: usize, width: f32) -> GridColumns {
+        let mut widths: Vec<f32> = (0..count)
+            .map(|col| self.widths.get(col).copied().flatten().unwrap_or_else(|| wanted.width(col)).ceil())
+            .collect();
+        let width = width.floor();
+        let given = |col: usize| self.widths.get(col).copied().flatten().is_some();
+        let least = if (0..count).all(|col| col == fill || given(col)) { Self::MIN } else { 80.0 };
+        // The narrowest first: each takes at most an equal part of what those before it left.
+        let mut others: Vec<usize> = (0..count).filter(|col| *col != fill).collect();
+        others.sort_by(|a, b| widths[*a].total_cmp(&widths[*b]));
+        let mut left = (width - least).max(0.0);
+        for (done, &col) in others.iter().enumerate() {
+            let part = (left / (others.len() - done) as f32).floor();
+            widths[col] = widths[col].min(part).max(1.0);
+            left -= widths[col];
+        }
+        if let Some(filled) = widths.get_mut(fill) {
+            *filled = (left + least).min(width).max(1.0);
+        }
+        GridColumns { widths: widths.into_iter().map(Some).collect(), common: self.common }
+    }
+
+    /// The least width the user can give to a column.
+    pub const MIN: f32 = 24.0;
+
     pub fn set_width(&mut self, col: usize, width: f32) {
         if self.widths.len() <= col {
             self.widths.resize(col + 1, None);
@@ -153,6 +182,17 @@ mod tests {
         assert_eq!(columns.to_fill(220.0), 3);
         columns.set_width(5, 50.0);
         assert_eq!(columns.to_string(), "200,,,30,,50");
+        // Fitted: column 1 takes what is left.
+        let given = GridColumns::new("50", 100.0);
+        let wanted = GridColumns::new("70,300,60.5,140", 100.0);
+        assert_eq!(given.fitted(&wanted, 4, 1, 500.4).to_string(), "50,249,61,140");
+        // Too narrow: the widest of the others are cut.
+        assert_eq!(given.fitted(&wanted, 4, 1, 280.0).to_string(), "50,80,61,89");
+        assert_eq!(given.fitted(&wanted, 4, 1, 230.0).to_string(), "50,80,50,50");
+        // All given but the one that fills: it goes under 80.
+        let given = GridColumns::new("50,,60,140", 100.0);
+        assert_eq!(given.fitted(&wanted, 4, 1, 280.0).to_string(), "50,30,60,140");
+        assert_eq!(given.fitted(&wanted, 4, 1, 254.0).to_string(), "50,24,60,120");
         // All the same.
         let same = GridColumns::new("", 90.0);
         assert_eq!((same.x(3), same.at(185.0), same.to_fill(1018.0)), (270.0, 2, 12));

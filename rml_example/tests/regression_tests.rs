@@ -1857,6 +1857,29 @@ fn the_arrows_move_the_current_row_of_a_list() {
     assert_eq!((focused_id(&engine).as_str(), state(&engine)), ("list", (16.0, 300.0)));
     press_key(&mut engine, KeyCode::Down, false);
     assert_eq!(state(&engine), (17.0, 300.0));
+    // The focus frame fades out where it is, then in around the new row.
+    let frame = |engine: &RmlEngine| ["row", "opacity"].map(|prop| engine.get_number_property_of_node("list_focus_frame", prop, -9.0));
+    let after = |engine: &mut RmlEngine, seconds: f64| { let now = engine.now(); engine.advance_animations(now + seconds); };
+    for _ in 0..3 { after(&mut engine, 1.0); }
+    assert_eq!(frame(&engine), [17.0, 1.0]);
+    press_key(&mut engine, KeyCode::Up, false);
+    after(&mut engine, 0.05);
+    let [row, opacity] = frame(&engine);
+    assert!(row == 17.0 && opacity > 0.0 && opacity < 1.0, "{row} {opacity}");
+    after(&mut engine, 1.0);
+    assert_eq!(frame(&engine), [16.0, 0.0]);
+    after(&mut engine, 0.05);
+    let [row, opacity] = frame(&engine);
+    assert!(row == 16.0 && opacity > 0.0 && opacity < 1.0, "{row} {opacity}");
+    after(&mut engine, 1.0);
+    assert_eq!(frame(&engine), [16.0, 1.0]);
+    // Without the animations it is there at once.
+    engine.set_animations_enabled(false);
+    press_key(&mut engine, KeyCode::Up, false);
+    assert_eq!(frame(&engine), [15.0, 1.0]);
+    engine.set_focused_node("");
+    engine.run_callbacks();
+    assert_eq!(frame(&engine), [15.0, 0.0]);
 }
 
 /// A table of texts that can be written: the roles `label` and `value`.

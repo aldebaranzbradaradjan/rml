@@ -36,3 +36,11 @@
 "{n} lignes" = { one = "{n} line", other = "{n} lines" }
 "{file} · double-clic ou Entrée : modifier · Suppr : effacer" = "{file} · double-click or Enter: edit · Del: clear"
 "Activité\tDébut\tFin\tMinutes\tCatégorie\tDescription\tÉtiquettes" = "Activity\tStart\tEnd\tMinutes\tCategory\tDescription\tTags"
+
+# Settings
+"Paramètres" = "Settings"
+"Langue" = "Language"
+"À propos" = "About"
+"Suivi du temps : le temps passé sur des tâches, par rapport, dans des fichiers CSV." = "Time tracker: the time spent on tasks, by report, in CSV files."
+"Écrit en Rust avec RML et macroquad." = "Written in Rust with RML and macroquad."
+"Version {version}" = "Version {version}"

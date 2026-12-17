@@ -10,6 +10,7 @@ Node {
     number row: -1
     signal open
     signal open_times
+    signal open_settings
 
     // The report in the popup (-1: a new one).
     bool editing: false
@@ -61,6 +62,12 @@ Node {
         $.page_list.focus();
     }
 
+    // The widest name or description of all the reports.
+    number texts_width: {
+        let names = engine.model_text_width("reports", 0, "name", "", $.palette.font_size_md);
+        names.max(engine.model_text_width("reports", 0, "description", "", $.palette.font_size_sm)).ceil()
+    }
+
     Column {
         anchors: fill
         margins: 20
@@ -72,16 +79,13 @@ Node {
             height: 36
             spacing: 8
 
-            Text { stretch: 1  font_size: 22  color: $.palette.text  text: tr("Rapports") }
+            Text { stretch: 1  font_size: $.palette.font_size_lg  color: $.palette.text  text: tr("Rapports") }
             Button {
-                id: page_language_btn
-                width: 44
+                id: page_settings_btn
+                width: 110
                 height: 36
-                text: if engine.language() == "fr" { "EN" } else { "FR" }
-                on_click: {
-                    let other = if engine.language() == "fr" { "en" } else { "fr" };
-                    engine.set_language(other);
-                }
+                text: tr("Paramètres")
+                on_click: emit(engine, $.page.id, "open_settings")
             }
             Button {
                 id: page_new_btn
@@ -109,7 +113,7 @@ Node {
                 spacing: 16
 
                 Text {
-                    font_size: 15
+                    font_size: $.palette.font_size_md
                     color: $.palette.text_muted
                     text: tr("Aucun rapport : un rapport réunit des tâches et le temps passé dessus.")
                 }
@@ -144,13 +148,13 @@ Node {
                         right_margin: 12
                         spacing: 12
 
-                        // As wide as its texts, which are cut when there is no room for them.
+                        // As wide in every row: its texts are cut when there is no room for them.
                         Column {
                             stretch: 3
-                            max_width: $.page_item_name.implicit_width.max($.page_item_text.implicit_width).ceil()
+                            max_width: $.page.texts_width
 
-                            Text { id: page_item_name  anchors: left | right  elide: right  font_size: 15  color: $.palette.text  text: $.page_list.model.name }
-                            Text { id: page_item_text  anchors: left | right  elide: right  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.description }
+                            Text { id: page_item_name  anchors: left | right  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.name }
+                            Text { id: page_item_text  anchors: left | right  elide: right  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page_list.model.description }
                         }
                         // A long path keeps its end: the name of the file.
                         Column {
@@ -160,15 +164,15 @@ Node {
                                 anchors: left | right
                                 spacing: 4
 
-                                Text { font_size: 13  color: $.palette.text_muted  text: tr("temps :") }
-                                Text { stretch: 1  elide: left  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.times }
+                                Text { font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: tr("temps :") }
+                                Text { stretch: 1  elide: left  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page_list.model.times }
                             }
                             Row {
                                 anchors: left | right
                                 spacing: 4
 
-                                Text { font_size: 13  color: $.palette.text_muted  text: tr("tâches :") }
-                                Text { stretch: 1  elide: left  font_size: 13  color: $.palette.text_muted  text: $.page_list.model.tasks }
+                                Text { font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: tr("tâches :") }
+                                Text { stretch: 1  elide: left  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page_list.model.tasks }
                             }
                         }
                         // Tab stops at the buttons of the current row only.

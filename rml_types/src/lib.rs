@@ -69,7 +69,7 @@ impl ItemTypeEnum {
                 ("font_size", Number(16.0)),
                 ("implicit_width", Number(0.0)),
                 ("implicit_height", Number(0.0)),
-                ("rendering", String("super")),
+                ("rendering", String("smooth")),
             ],
             ItemTypeEnum::TextInput => &[
                 ("text", String("")),

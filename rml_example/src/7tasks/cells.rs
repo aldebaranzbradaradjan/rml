@@ -367,11 +367,6 @@ fn window_conf() -> Conf {
         window_title: "7GUIs – 7. Cells".into(),
         window_width: 1050,
         window_height: 600,
-        window_resizable: true,
-        platform: miniquad::conf::Platform {
-            linux_backend: miniquad::conf::LinuxBackend::WaylandWithX11Fallback,
-            ..Default::default()
-        },
         ..Default::default()
     }
 }
@@ -425,9 +420,7 @@ async fn main() {
 
     engine.attach_table_model("cells_model", Box::new(SpreadsheetModel::new()));
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf")
-        .await
-        .unwrap();
+    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 

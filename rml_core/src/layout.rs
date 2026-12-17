@@ -375,8 +375,7 @@ pub(crate) struct TextLines {
     wrap_width: f32,
     line_height: f32,
     elide: Elide,
-    /// Size and scale passed to macroquad: in super mode, twice the size at half the scale,
-    /// each character drawn on its own.
+    /// Size and scale passed to macroquad: in super mode, twice the size at half the scale.
     pub(crate) draw_size: u16,
     pub(crate) scale: f32,
     /// From the top of the node to the baseline of the first line.
@@ -395,20 +394,22 @@ impl TextLines {
 #[derive(Debug)]
 pub(crate) struct TextLine {
     pub(crate) text: String,
-    /// In super mode, the advance after each character.
+    /// The advance after each character.
     pub(crate) advances: Vec<f32>,
 }
 
-/// The advance after each character of a line drawn in super mode, where each character is
-/// drawn on its own at `draw_size` and half the scale: its width at the visual size. They
-/// add up to the width of the line at that size. Each character is measured at `draw_size`
-/// first, which rasterizes the glyph drawn (see [`crate::layout`]).
-fn super_advances(text: &str, font: Option<&Font>, draw_size: u16, visual_size: f32) -> Vec<f32> {
+/// The advance after each character of a line, each drawn on its own: its width at the visual
+/// size. They add up to the width of the line. Each character is measured at `draw_size`
+/// first (twice the visual size in super mode), which rasterizes the glyph drawn (see
+/// [`crate::layout`]).
+fn advances(text: &str, font: Option<&Font>, draw_size: u16, visual_size: f32) -> Vec<f32> {
     let mut buf = [0u8; 4];
     text.chars()
         .map(|ch| {
             let ch: &str = ch.encode_utf8(&mut buf);
-            measure_text(ch, font, draw_size, 0.5);
+            if draw_size != visual_size as u16 {
+                measure_text(ch, font, draw_size, 0.5);
+            }
             measure_text(ch, font, visual_size as u16, 1.0).width
         })
         .collect()
@@ -539,8 +540,7 @@ fn break_lines(
     let lines = texts
         .into_iter()
         .map(|text| {
-            let advances =
-                if super_mode { super_advances(&text, font, draw_size, visual_size) } else { Vec::new() };
+            let advances = advances(&text, font, draw_size, visual_size);
             TextLine { text, advances }
         })
         .collect();
@@ -1256,7 +1256,7 @@ impl RmlEngine {
         let n = names();
         let max_width = self.number_of(nid, n.max_width, f32::MAX);
         let line_height = self.number_of(nid, n.line_height, 0.0);
-        let super_mode = self.str_of(nid, n.rendering).is_none_or(|r| r == "super");
+        let super_mode = self.str_of(nid, n.rendering).is_some_and(|r| r == "super");
         let elide = self.str_of(nid, n.elide).map_or(Elide::None, |e| Elide::parse(&e));
         let wrap_width = if max_width < width { max_width } else { width };
         let Some(cache) = self.arena.get_node(nid).and_then(|node| node.text.as_deref()) else {

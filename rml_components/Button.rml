@@ -42,13 +42,14 @@ Rectangle {
     }
 
     Rectangle {
-        visible: $.root_btn_template.focused
+        opacity: if $.root_btn_template.focused { 1.0 } else { 0.0 }
         anchors: fill
         margins: 2
         radius: ($.root_btn_template.radius - 2.0).max(0.0)
         color: rgba(0, 0, 0, 0)
         border_width: 2
         border_color: WHITE
+        animate opacity: 100
     }
 
     MouseArea {
