@@ -1989,6 +1989,39 @@ fn a_date_is_chosen_with_the_keyboard() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn the_shadow_of_a_rectangle_is_animated_and_read_without_types() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            bool raised: false
+            Rectangle {
+                id: card
+                shadow_blur: if $.root.raised { 20.0 } else { 0.0 }
+                animate shadow_blur: 100 linear
+                shadow_color: if $.root.raised { Color::new(0.0, 0.0, 0.0, 1.0) } else { Color::new(0.0, 0.0, 0.0, 0.0) }
+                animate shadow_color: 100 linear
+            }
+            Rectangle {
+                id: same
+                shadow_y: $.card.shadow_blur / 2.0
+                shadow_color: $.card.shadow_color
+            }
+        }
+    );
+    engine.layout((100.0, 100.0));
+    engine.advance_animations(1.0);
+    engine.set_property_of_node("root", "raised", AbstractValue::Bool(true));
+    engine.run_callbacks();
+    engine.advance_animations(1.05);
+    for (node, prop, expected) in [("card", "shadow_blur", 10.0), ("same", "shadow_y", 5.0)] {
+        assert!((engine.get_number_property_of_node(node, prop, -1.0) - expected).abs() < 0.01, "{node}");
+    }
+    for node in ["card", "same"] {
+        assert!((engine.get_color_property_of_node(node, "shadow_color", RED).a - 0.5).abs() < 0.01, "{node}");
+    }
+}
+
+#[test]
 fn an_animated_property_goes_to_the_value_of_its_binding() {
     let mut engine = rml!(
         Node {

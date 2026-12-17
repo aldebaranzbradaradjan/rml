@@ -823,6 +823,75 @@ async fn main() {
     }
 
     // -----------------------------------------------------------------------
+    // Shadows: blurred, sharp, grown, under a translucent box (not seen through it), in a clip
+    // and of an overlay.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle {
+                    width: 400
+                    height: 300
+                    color: "#eff1f5"
+                }
+                Rectangle {
+                    x: 30  y: 30  width: 90  height: 70
+                    radius: 10
+                    shadow_blur: 20
+                    shadow_y: 6
+                }
+                Rectangle {
+                    x: 155  y: 30  width: 90  height: 70
+                    shadow_x: 8
+                    shadow_y: 8
+                    shadow_color: "#4a90d9"
+                }
+                Rectangle {
+                    x: 280  y: 30  width: 90  height: 70
+                    radius: 35
+                    shadow_blur: 12
+                    shadow_spread: 6
+                    shadow_color: "#d9444480"
+                }
+                Rectangle {
+                    x: 30  y: 170  width: 90  height: 70
+                    radius: 10
+                    color: "#4a90d940"
+                    shadow_blur: 24
+                    shadow_color: "#000000c0"
+                }
+                Rectangle {
+                    x: 155  y: 170  width: 90  height: 70
+                    color: "#ffffff"
+                    clip: true
+                    Rectangle {
+                        x: 45  y: 35  width: 90  height: 70
+                        shadow_blur: 20
+                        shadow_color: "#000000c0"
+                    }
+                }
+                Rectangle {
+                    x: 280  y: 170  width: 90  height: 70
+                    z_index: 1
+                    radius: 6
+                    opacity: 0.5
+                    border_width: 1
+                    border_color: "#d1d3dc"
+                    shadow_blur: 30
+                    shadow_y: 10
+                    shadow_color: "#000000a0"
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "shadows",
+            image: capture(&mut engine, "scene").await,
+            tolerance: TEXT_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
     // Compare or save snapshots
     // -----------------------------------------------------------------------
 

@@ -101,7 +101,9 @@ impl ItemTypeEnum {
     pub fn optional_props(self) -> &'static [&'static str] {
         match self {
             ItemTypeEnum::Text => &["font", "elide", "line_height"],
-            ItemTypeEnum::Rectangle => &["radius"],
+            ItemTypeEnum::Rectangle => {
+                &["radius", "shadow_blur", "shadow_spread", "shadow_x", "shadow_y", "shadow_color"]
+            }
             ItemTypeEnum::Texture => &["source", "keep_aspect_ratio"],
             // The model a Repeater shows, when not the one named by `model:` (ComboBox).
             ItemTypeEnum::Repeater => &["model_name"],
@@ -126,7 +128,7 @@ impl ItemTypeEnum {
         match value {
             Some(DefaultValue::Number(_) | DefaultValue::Color(_)) => !computed,
             Some(_) => false,
-            None => self.knows(name) && OPTIONAL_NUMBERS.contains(&name),
+            None => self.knows(name) && (OPTIONAL_NUMBERS.contains(&name) || OPTIONAL_COLORS.contains(&name)),
         }
     }
 
@@ -161,7 +163,11 @@ pub const OPTIONAL_PROPS: &[&str] = &[
 /// The properties of [`OPTIONAL_PROPS`] and [`ItemTypeEnum::optional_props`] that are numbers.
 pub const OPTIONAL_NUMBERS: &[&str] = &[
     "z_index", "opacity", "stretch", "min_width", "max_width", "min_height", "max_height", "radius", "line_height",
+    "shadow_blur", "shadow_spread", "shadow_x", "shadow_y",
 ];
+
+/// Those that are colors.
+pub const OPTIONAL_COLORS: &[&str] = &["debug_color", "shadow_color"];
 
 /// The words of `animate width: 200 ease_in`, with the variants of `rml_core::Easing`.
 pub const EASINGS: &[(&str, &str)] =

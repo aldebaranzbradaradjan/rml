@@ -474,6 +474,7 @@ pub fn type_map(node: &ENode, impure: &HashSet<String>) -> PreGenerated {
                 PropertyType::Color => AbstractValue::Color(RED),
                 // `opacity: 1` without a type: the engine's own.
                 _ if rml_types::OPTIONAL_NUMBERS.contains(&k.to_string().as_str()) => AbstractValue::Number(0.0),
+                _ if rml_types::OPTIONAL_COLORS.contains(&k.to_string().as_str()) => AbstractValue::Color(RED),
                 _ => return None,
             };
             Some((format!("{}.{}", id, k), value_type))
@@ -733,7 +734,8 @@ fn check_animate(node: &ENode, property: &Ident) -> syn::Result<()> {
     let msg = match typed {
         Some(PropertyType::Number | PropertyType::Color) => return Ok(()),
         None if node.kind.animates(&name) => {
-            if given.count() > 0 || !rml_types::OPTIONAL_NUMBERS.contains(&name.as_str()) {
+            let mut optional = rml_types::OPTIONAL_NUMBERS.iter().chain(rml_types::OPTIONAL_COLORS);
+            if given.count() > 0 || !optional.any(|n| *n == name) {
                 return Ok(());
             }
             format!("`animate {name}`: the {} `{}` is given no `{name}`", node.type_name, node.id)

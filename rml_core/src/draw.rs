@@ -88,6 +88,7 @@ enum InUse {
     /// The same drawing in the texture of a rounded clip ([`TEXTURE_SHAPES`]).
     TextureShapes,
     RoundedRect,
+    Shadow,
 }
 
 impl Painter {
@@ -192,6 +193,11 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
             let border = (border_width > 0.0).then(|| {
                 (border_width, color_of(n.border_color, Color::from_rgba(0, 0, 0, 255)))
             });
+            if let Some(shadow) = shadow_of(engine, nid, opacity) {
+                // What is under the box shows through it.
+                let see_through = color.a < 1.0 || border.is_some_and(|(_, color)| color.a < 1.0);
+                draw_shadow(g, radius, &shadow, see_through, painter);
+            }
             if radius > 0.0 {
                 draw_rounded_rect(g, radius, border, color, painter);
             } else {
@@ -340,11 +346,7 @@ fn draw_rounded_rect(g: Geometry, radius: f32, border: Option<(f32, Color)>, fil
         gl_use_material(material);
         painter.material = InUse::RoundedRect;
     }
-    // SAFETY: no other reference to macroquad's context is held here.
-    let gl = unsafe { get_internal_gl() }.quad_gl;
-    gl.texture(None);
-    gl.draw_mode(DrawMode::Triangles);
-    gl.geometry(&vertices, &[0, 1, 2, 0, 2, 3]);
+    draw_quad(&vertices);
 }
 
 /// The quad of a box with rounded corners (see [`ROUNDED_RECT_VERTEX`]), `None` if it covers
@@ -376,12 +378,95 @@ fn rounded_rect_quad(g: Geometry, dpi: f32, radius: f32, border: Option<(f32, Co
     Some([corner(x0, y0), corner(x1, y0), corner(x1, y1), corner(x0, y1)])
 }
 
+/// The shadow of a Rectangle, as the `box-shadow` of CSS: the box moved by (`x`, `y`), grown
+/// by `spread` on each side, and blurred over `blur` (twice the standard deviation).
+struct Shadow {
+    blur: f32,
+    spread: f32,
+    x: f32,
+    y: f32,
+    color: Color,
+}
+
+/// The shadow of `nid`, `None` when it has none to show.
+fn shadow_of(engine: &RmlEngine, nid: NodeId, opacity: f32) -> Option<Shadow> {
+    let n = names();
+    let number = |name| engine.number_of(nid, name, 0.0);
+    let (blur, spread, x, y) =
+        (number(n.shadow_blur).max(0.0), number(n.shadow_spread), number(n.shadow_x), number(n.shadow_y));
+    if blur == 0.0 && spread == 0.0 && x == 0.0 && y == 0.0 {
+        return None;
+    }
+    let color = faded(engine.color_of(nid, n.shadow_color, Color::from_rgba(0, 0, 0, 80)), opacity);
+    (color.a > 0.0).then_some(Shadow { blur, spread, x, y, color })
+}
+
+/// Draw the shadow of a box as one quad of the shadow material, under the box to be drawn.
+/// `see_through`: the box is translucent, the shadow isn't drawn under it.
+fn draw_shadow(g: Geometry, radius: f32, shadow: &Shadow, see_through: bool, painter: &mut Painter) {
+    let dpi = screen_dpi_scale();
+    let Some(vertices) = shadow_quad(g, dpi, radius, shadow, see_through) else {
+        return;
+    };
+    let material = SHADOW.get_or_init(|| {
+        let uniforms = vec![UniformDesc::new("u_dpi", UniformType::Float1)];
+        load_blended_material(SHADOW_VERTEX, SHADOW_FRAGMENT, uniforms)
+    });
+    // As for the rounded rectangles.
+    if SHADOW_DPI.swap(dpi.to_bits(), Ordering::Relaxed) != dpi.to_bits() {
+        material.set_uniform("u_dpi", dpi);
+    }
+    if painter.material != InUse::Shadow {
+        gl_use_material(material);
+        painter.material = InUse::Shadow;
+    }
+    draw_quad(&vertices);
+}
+
+/// The quad of a shadow (see [`SHADOW_VERTEX`]), `None` if there is nothing to draw.
+fn shadow_quad(g: Geometry, dpi: f32, radius: f32, shadow: &Shadow, see_through: bool) -> Option<[Vertex; 4]> {
+    let Geometry { x, y, width, height } = g.on_pixels(dpi);
+    let half = vec2(width / 2.0 + shadow.spread, height / 2.0 + shadow.spread);
+    if width <= 0.0 || height <= 0.0 || half.x <= 0.0 || half.y <= 0.0 {
+        return None;
+    }
+    let center = vec2(x + width / 2.0 + shadow.x, y + height / 2.0 + shadow.y);
+    let radius = radius.max(0.0).min(width / 2.0).min(height / 2.0);
+    // The shader needs a deviation above 0 for its sign; this one is drawn sharp.
+    let deviation = (shadow.blur / 2.0).max(0.001);
+    // Nothing is left of the shadow three deviations away from its edge.
+    let reach = half + 3.0 * deviation + 1.0;
+    let shape = vec4(radius, if see_through { -deviation } else { deviation }, shadow.x, shadow.y);
+    let corner = |sx: f32, sy: f32| {
+        let from_center = vec2(sx, sy) * reach;
+        Vertex {
+            position: (center + from_center).extend(shadow.spread),
+            uv: from_center,
+            color: shadow.color.into(),
+            normal: shape,
+        }
+    };
+    Some([corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)])
+}
+
+/// Draw a quad with the material in use.
+fn draw_quad(vertices: &[Vertex; 4]) {
+    // SAFETY: no other reference to macroquad's context is held here.
+    let gl = unsafe { get_internal_gl() }.quad_gl;
+    gl.texture(None);
+    gl.draw_mode(DrawMode::Triangles);
+    gl.geometry(vertices, &[0, 1, 2, 0, 2, 3]);
+}
+
 // The materials are shared by the engines and never dropped: macroquad panics at the end of
 // the frame if a material is dropped while draws using it wait (an engine dropped between its
 // drawing and `next_frame`).
 static ROUNDED_RECT: OnceLock<Material> = OnceLock::new();
 /// The size of the pixels last given to [`ROUNDED_RECT`] (bits of an `f32`, 0 at first).
 static ROUNDED_RECT_DPI: AtomicU32 = AtomicU32::new(0);
+static SHADOW: OnceLock<Material> = OnceLock::new();
+/// As [`ROUNDED_RECT_DPI`], for [`SHADOW`].
+static SHADOW_DPI: AtomicU32 = AtomicU32::new(0);
 static ROUNDED_CLIP: OnceLock<Material> = OnceLock::new();
 static TEXTURE_SHAPES: OnceLock<Material> = OnceLock::new();
 
@@ -443,6 +528,106 @@ void main() {
         discard;
     }
     gl_FragColor = vec4(mix(v_fill.rgb, v_border.rgb, border / alpha), alpha);
+}
+"#;
+
+/// The vertex shader of the shadows, one quad per shadow, as far as the blur goes. Each corner
+/// has its position from the center of the shadow in `texcoord`, the color in `color0`, the
+/// spread in the z of `position`, and in `normal` the radius of the box, the deviation of the
+/// blur (negative: nothing is drawn under the box) and the offset of the shadow.
+const SHADOW_VERTEX: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+
+uniform mat4 Model;
+uniform mat4 Projection;
+
+varying vec2 v_pos;
+varying vec4 v_boxes;
+varying vec4 v_shape;
+varying vec4 v_color;
+
+void main() {
+    gl_Position = Projection * Model * vec4(position.xy, 0.0, 1.0);
+    v_pos = texcoord;
+    // The half size of the shadow, then of the box.
+    vec2 size = abs(texcoord) - 3.0 * abs(normal.y) - 1.0;
+    v_boxes = vec4(size, size - position.z);
+    v_shape = normal;
+    v_color = color0 / 255.0;
+}
+"#;
+
+/// The fragment shader of the shadows: a rounded box blurred by a Gaussian, without a texture
+/// (Evan Wallace, « Fast Rounded Rectangle Shadows »). The blur is exact along x, and the sum
+/// of four samples along y.
+const SHADOW_FRAGMENT: &str = r#"#version 100
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+varying vec2 v_pos;
+varying vec4 v_boxes;
+varying vec4 v_shape;
+varying vec4 v_color;
+
+uniform float u_dpi;
+
+// Distance to the edge of a rounded box, in device pixels, negative inside.
+float distance_to(vec2 p, vec2 size, float radius) {
+    vec2 q = abs(p) - size + radius;
+    return (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius) * u_dpi;
+}
+
+vec2 erf(vec2 x) {
+    vec2 s = sign(x);
+    vec2 a = abs(x);
+    x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    x *= x;
+    return s - s / (x * x);
+}
+
+// The row of the box at `y`, blurred along x.
+float blurred_row(float x, float y, vec2 size, float radius, float deviation) {
+    float into_corner = min(size.y - radius - abs(y), 0.0);
+    float row = size.x - radius + sqrt(max(0.0, radius * radius - into_corner * into_corner));
+    vec2 edges = 0.5 + 0.5 * erf((x + vec2(-row, row)) * (0.70710678 / deviation));
+    return edges.y - edges.x;
+}
+
+void main() {
+    vec2 size = v_boxes.xy;
+    float spread = size.x - v_boxes.z;
+    // Sharp corners stay sharp when the box grows.
+    float radius = v_shape.x > 0.0 ? clamp(v_shape.x + spread, 0.0, min(size.x, size.y)) : 0.0;
+    float deviation = abs(v_shape.y);
+
+    float shown = 1.0;
+    if (v_shape.y < 0.0) {
+        // Outside the translucent box.
+        shown = clamp(0.5 + distance_to(v_pos + v_shape.zw, v_boxes.zw, v_shape.x), 0.0, 1.0);
+    }
+
+    float shadow = 0.0;
+    if (deviation * u_dpi < 0.5) {
+        shadow = clamp(0.5 - distance_to(v_pos, size, radius), 0.0, 1.0);
+    } else {
+        float reach = 3.0 * deviation;
+        float start = clamp(-reach, v_pos.y - size.y, v_pos.y + size.y);
+        float end = clamp(reach, v_pos.y - size.y, v_pos.y + size.y);
+        float step_y = (end - start) / 4.0;
+        float y = start + step_y * 0.5;
+        for (int i = 0; i < 4; i++) {
+            float weight = exp(-(y * y) / (2.0 * deviation * deviation)) / (2.50662827 * deviation);
+            shadow += blurred_row(v_pos.x, v_pos.y - y, size, radius, deviation) * weight * step_y;
+            y += step_y;
+        }
+    }
+    gl_FragColor = vec4(v_color.rgb, v_color.a * clamp(shadow, 0.0, 1.0) * shown);
 }
 "#;
 
@@ -605,5 +790,38 @@ mod tests {
         // A box that covers no pixel center draws nothing (10.6 to 10.9).
         let thin = Geometry { x: 10.6, width: 0.3, ..g };
         assert!(rounded_rect_quad(thin, 1.0, 4.0, None, fill).is_none());
+    }
+
+    #[test]
+    fn a_shadow_is_one_quad_around_the_moved_box() {
+        let g = Geometry { x: 10.0, y: 20.0, width: 50.0, height: 30.0 };
+        let shadow = Shadow { blur: 8.0, spread: 2.0, x: 3.0, y: 5.0, color: Color::from_rgba(0, 0, 0, 80) };
+        let quad = shadow_quad(g, 1.0, 100.0, &shadow, true).unwrap();
+        // Moved by (3, 5), grown by 2, then by three deviations of 4 and one more.
+        let corners: Vec<_> = quad.iter().map(|v| (v.position.x, v.position.y)).collect();
+        assert_eq!(corners, [(-2.0, 10.0), (78.0, 10.0), (78.0, 70.0), (-2.0, 70.0)]);
+        for v in &quad {
+            assert_eq!((v.uv.x.abs(), v.uv.y.abs()), (40.0, 30.0));
+            assert_eq!(v.position.z, 2.0);
+            // The radius limited as the box's; a negative deviation under a translucent box.
+            assert_eq!(v.normal, vec4(15.0, -4.0, 3.0, 5.0));
+        }
+        assert_eq!(shadow_quad(g, 1.0, 0.0, &shadow, false).unwrap()[0].normal.y, 4.0);
+        // A spread that takes the whole box leaves no shadow.
+        let gone = Shadow { spread: -15.0, ..shadow };
+        assert!(shadow_quad(g, 1.0, 0.0, &gone, false).is_none());
+    }
+
+    #[test]
+    fn a_rectangle_has_a_shadow_when_one_of_its_numbers_is_given() {
+        let mut engine = RmlEngine::new();
+        let node = engine.create_node("box".into(), ItemTypeEnum::Rectangle).unwrap();
+        assert!(shadow_of(&engine, node, 1.0).is_none());
+        engine.create_property(node, "shadow_color", crate::AbstractValue::Color(RED));
+        assert!(shadow_of(&engine, node, 1.0).is_none());
+        engine.create_property(node, "shadow_y", crate::AbstractValue::Number(4.0));
+        let shadow = shadow_of(&engine, node, 0.5).unwrap();
+        assert_eq!((shadow.y, shadow.blur, shadow.color.a), (4.0, 0.0, 0.5));
+        assert!(shadow_of(&engine, node, 0.0).is_none());
     }
 }
