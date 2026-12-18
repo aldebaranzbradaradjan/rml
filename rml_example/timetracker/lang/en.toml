@@ -10,11 +10,10 @@
 "Nom" = "Name"
 "Description" = "Description"
 "Fichier des temps : temps_{yyyy}-{mm}.csv, {dd} {hh} {ww}…" = "File of the times: times_{yyyy}-{mm}.csv, {dd} {hh} {ww}…"
-"Fichier des tâches (vide : <nom>_taches.csv)" = "File of the tasks (empty: <name>_taches.csv)"
+"Fichier des tâches (vide : <nom>.toml)" = "File of the tasks (empty: <name>.toml)"
 "Enregistrer" = "Save"
 
 # Tracker
-"< Rapports" = "< Reports"
 "Activité" = "Activity"
 "Catégorie" = "Category"
 "Étiquette" = "Tag"
@@ -29,7 +28,6 @@
 "Impossible d'écrire dans {file}." = "Can't write to {file}."
 
 # Times
-"< Retour" = "< Back"
 "Temps : {report}" = "Times: {report}"
 "Ajouter une ligne" = "Add a line"
 "Supprimer la ligne" = "Delete the line"
@@ -40,6 +38,12 @@
 # Settings
 "Paramètres" = "Settings"
 "Langue" = "Language"
+"Thème" = "Theme"
+"Icônes" = "Icons"
+"Police" = "Font"
+"{size} pt" = "{size} pt"
+"Système" = "System"
+"Intégrées" = "Built in"
 "À propos" = "About"
 "Suivi du temps" = "Time tracker"
 "Suivi du temps : le temps passé sur des tâches, par rapport, dans des fichiers CSV." = "Time tracker: the time spent on tasks, by report, in CSV files."

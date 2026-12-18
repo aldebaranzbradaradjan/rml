@@ -31,8 +31,12 @@ Node {
     number grip_outside: $.root_window.grip.min($.root_window.shadow_margin)
     number grip_band: $.root_window.grip + $.root_window.grip_outside
     number grip_corner: 2.0 * $.root_window.grip + $.root_window.grip_outside
-    // When the title bar was last pressed, for the double click.
+    // When the title bar was last pressed, for the double click; where, while it is held:
+    // the window moves once the mouse goes away from there.
     number last_press: -1
+    bool bar_held: false
+    number press_x: 0
+    number press_y: 0
     // The area under the mouse (`edge` or `edge:n`), whose cursor is shown.
     string hovered_area: ""
 
@@ -122,12 +126,28 @@ Node {
                     let now = ::macroquad::time::get_time() as f32;
                     if now - $.root_window.last_press < 0.4 {
                         $.root_window.last_press = -1.0;
+                        $.root_window.bar_held = false;
                         ::rml_core::window::toggle_maximize();
                     } else {
+                        let (x, y) = engine.get_mouse_position();
                         $.root_window.last_press = now;
+                        $.root_window.press_x = x;
+                        $.root_window.press_y = y;
+                        $.root_window.bar_held = true;
+                    }
+                }
+                // The window manager moves the window from a few pixels: a click stays a
+                // click, the second one of a double click comes to the application.
+                on_mouse_move: {
+                    if !$.root_window.bar_held { return; }
+                    let (x, y) = engine.get_mouse_position();
+                    let (dx, dy) = (x - $.root_window.press_x, y - $.root_window.press_y);
+                    if dx * dx + dy * dy >= 16.0 {
+                        $.root_window.bar_held = false;
                         ::rml_core::window::start_move();
                     }
                 }
+                on_mouse_up: $.root_window.bar_held = false
             }
 
             Text {
@@ -160,11 +180,19 @@ Node {
                     height: $.root_window.inner_corner
                     color: $.root_window_close.color
                 }
+                Icon {
+                    id: root_window_close_icon
+                    anchors: center
+                    name: "window-close"
+                    tint: if $.root_window_close.hovered { WHITE }
+                        else { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
+                }
+                // Without the icon (no feature `system`, none found).
                 Text {
                     anchors: center
+                    visible: $.root_window_close_icon.texture.is_empty()
                     font_size: 18
-                    color: if $.root_window_close.hovered { WHITE }
-                        else { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
+                    color: $.root_window_close_icon.tint
                     text: "×"
                 }
                 MouseArea {
@@ -184,8 +212,15 @@ Node {
                 bool hovered: false
                 color: if $.root_window_maximize.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
                     else { rgba(0, 0, 0, 0) }
+                Icon {
+                    id: root_window_maximize_icon
+                    anchors: center
+                    name: if $.root_window.maximized { "window-restore" } else { "window-maximize" }
+                    tint: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
+                }
                 Rectangle {
                     anchors: center
+                    visible: $.root_window_maximize_icon.texture.is_empty()
                     width: 10
                     height: 10
                     // rounded: drawn with its four sides (a square border loses two of them)
@@ -211,8 +246,15 @@ Node {
                 bool hovered: false
                 color: if $.root_window_minimize.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
                     else { rgba(0, 0, 0, 0) }
+                Icon {
+                    id: root_window_minimize_icon
+                    anchors: center
+                    name: "window-minimize"
+                    tint: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
+                }
                 Rectangle {
                     anchors: center
+                    visible: $.root_window_minimize_icon.texture.is_empty()
                     width: 10
                     height: 1
                     color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))

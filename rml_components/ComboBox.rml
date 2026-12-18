@@ -25,6 +25,25 @@ Rectangle {
 
     // The item under the mouse, or reached with the arrows.
     number _current: -1
+    // The list shows at most `max_items` items, and scrolls (wheel, arrows) through the
+    // others: `_scroll`, in pixels.
+    number max_items: 10
+    number _scroll: 0
+    // The arrows keep the current item in sight.
+    on__current_changed: $.root_combo.show_current()
+
+    fn show_current() {
+        let (row, view) = ($.root_combo._current, $.root_combo_drop.height);
+        if row < 0.0 || view <= 0.0 { return; }
+        let top = row * 30.0;
+        let scroll = $.root_combo._scroll.min(top).max(top + 30.0 - view);
+        $.root_combo.scroll_to(scroll);
+    }
+
+    fn scroll_to(y: f32) {
+        let max = ($.root_combo_rep.computed_height - $.root_combo_drop.height).max(0.0);
+        $.root_combo._scroll = y.clamp(0.0, max);
+    }
 
     // With the keyboard: Tab, then Enter, Space or an arrow opens it; the arrows move, Enter
     // or Space chooses, Escape closes.
@@ -67,8 +86,8 @@ Rectangle {
                     // On the item selected, which the app may have set by its text.
                     let selected = $.root_combo.selected;
                     let row = (0..count).find(|&row| $.root_combo.label(row as f32) == selected);
-                    $.root_combo._current = row.unwrap_or(0) as f32;
                     $.root_combo.open = true;
+                    $.root_combo._current = row.unwrap_or(0) as f32;
                 }
             }
             _ if !$.root_combo.open => {}
@@ -98,6 +117,9 @@ Rectangle {
         id: root_combo_lbl
         anchors: vertical_center | left
         left_margin: 10
+        // Cut before the arrow when too long.
+        max_width: $.root_combo.computed_width - 10.0 - 32.0
+        elide: right
         font_size: 15
         text: if $.root_combo.selected.is_empty() { $.root_combo.placeholder } else { $.root_combo.selected }
         color: if $.root_combo.selected.is_empty() { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
@@ -123,6 +145,11 @@ Rectangle {
         on_click: {
             $.root_combo._current = -1.0;
             $.root_combo.open = !$.root_combo.open;
+            // Opened on the item selected.
+            let (selected, count) = ($.root_combo.selected, engine.model_row_count(&$.root_combo.model_name));
+            if let Some(row) = (0..count).find(|&row| $.root_combo.label(row as f32) == selected) {
+                $.root_combo.scroll_to(row as f32 * 30.0 - ($.root_combo_drop.height - 30.0) / 2.0);
+            }
             $.root_combo.focus();
         }
         on_mouse_enter: $.root_combo.hovered = true
@@ -135,7 +162,8 @@ Rectangle {
         visible: $.root_combo.open
         anchors: left | right
         y: $.root_combo.height + 2.0
-        height: $.root_combo_rep.computed_height
+        height: $.root_combo_rep.computed_height.min($.root_combo.max_items * 30.0)
+        clip: true
         color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
         border_width: 1
         border_color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
@@ -146,6 +174,8 @@ Rectangle {
         Repeater {
             id: root_combo_rep
             anchors: left | right
+            // The list moves under the box, which clips it.
+            y: -$.root_combo._scroll
             model_name: $.root_combo.model_name
             model.label: string
 
@@ -162,6 +192,8 @@ Rectangle {
                 Text {
                     anchors: vertical_center | left
                     left_margin: 10
+                    max_width: $.root_combo.computed_width - 20.0
+                    elide: right
                     font_size: 15
                     color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
                     text: $.root_combo_rep.model.label
@@ -174,6 +206,39 @@ Rectangle {
                     on_click: $.root_combo.choose($.this.index)
                 }
             }
+        }
+
+        // The wheel scrolls the list; the clicks go to the items. Over them by its place (a
+        // z_index would leave it out of the rounded clip).
+        MouseArea {
+            anchors: fill
+            accepted_buttons: none
+            on_mouse_wheel: {
+                let (_, dy) = ::macroquad::input::mouse_wheel();
+                if dy != 0.0 {
+                    $.root_combo.scroll_to($.root_combo._scroll - dy.signum() * 3.0 * 30.0);
+                }
+            }
+        }
+
+        // Where the items shown are in the list, when there are more.
+        Rectangle {
+            id: root_combo_thumb
+            bool needed: $.root_combo_rep.computed_height > $.root_combo_drop.height + 0.5
+            visible: $.root_combo_thumb.needed
+            anchors: right
+            right_margin: 2
+            width: 4
+            radius: 2
+            height: if $.root_combo_thumb.needed {
+                    ($.root_combo_drop.height * $.root_combo_drop.height / $.root_combo_rep.computed_height).max(16.0)
+                } else { 0.0 }
+            y: if $.root_combo_thumb.needed {
+                    $.root_combo._scroll / ($.root_combo_rep.computed_height - $.root_combo_drop.height)
+                        * ($.root_combo_drop.height - $.root_combo_thumb.height)
+                } else { 0.0 }
+            color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
+            opacity: 0.6
         }
     }
 }

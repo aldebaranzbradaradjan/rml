@@ -1,28 +1,26 @@
-//! The settings, kept in `parametres.csv`: a line per setting, its name and its value. The file
-//! is made when one is changed.
+//! What the settings choose from: the languages and the themes. The settings themselves are
+//! in the node `settings` (main.rs), kept in `parametres.toml`.
 
-use crate::tab_file::*;
 use rml_core::prelude::*;
+pub use rml_core::system::{desktop_font_size, font_families, icon_themes, BUILT_IN_THEME};
 
-const FILE: &str = "parametres.csv";
+/// The sizes of the texts to choose from, in points, after "Système".
+pub const FONT_SIZES: [&str; 11] = ["6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"];
 
 /// The languages of the app: their code, and their own name.
 pub const LANGUAGES: [(&str, &str); 2] = [("fr", "Français"), ("en", "English")];
 
-/// The language chosen, or else the one of the system; English when the app doesn't have it.
-pub fn language() -> &'static str {
-    let saved = (read_rows(FILE).into_iter())
-        .find(|row| row[0] == "langue")
-        .and_then(|row| row.get(1).cloned());
-    let wanted = saved.unwrap_or_else(system_language);
+pub const THEMES: [(&str, &str); 3] = [
+    ("dracula", "Dracula"),
+    ("alucard", "Alucard"),
+    ("warm", "Warm"),
+];
+
+/// The language `chosen` (its code), or else ("") the one of the system; English when the app
+/// doesn't have it.
+pub fn language(chosen: &str) -> &'static str {
+    let wanted = if chosen.is_empty() { system_language() } else { chosen.to_string() };
     (LANGUAGES.iter().map(|(code, _)| *code))
         .find(|code| *code == wanted)
         .unwrap_or("en")
-}
-
-pub fn save_language(code: &str) {
-    let mut rows = read_rows(FILE);
-    rows.retain(|row| row[0] != "langue");
-    rows.push(vec!["langue".to_string(), code.to_string()]);
-    write_rows(FILE, &rows);
 }

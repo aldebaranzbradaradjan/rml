@@ -17,6 +17,27 @@ Node {
     bool focused: false
     signal activate
 
+    // The background of the rows, under the delegates: every other row, and the row under
+    // the mouse (`hovered`, -1: none). The color of the texts, a little: on a light theme
+    // as on a dark one.
+    color alternate_color: $.root.tint(0.04)
+    color hover_color: $.root.tint(0.10)
+    number hovered: -1
+
+    fn tint(alpha: f32) -> Color {
+        let c = $.palette_color("text", Color::from_rgba(28, 28, 34, 255));
+        Color::new(c.r, c.g, c.b, alpha)
+    }
+
+    // The row under the mouse, after it moved or the list scrolled.
+    fn track_hover() {
+        let (mx, my) = engine.get_mouse_position();
+        let (x, y) = (mx - $.root.computed_x, my - $.root.computed_y);
+        let inside = x >= 0.0 && x < $.root.computed_width && y >= 0.0 && y < $.root.computed_height;
+        let row = ((y + $.root.content_y) / $.root.item_height).floor();
+        $.root.hovered = if inside && row < $.root._total_rows { row } else { -1.0 };
+    }
+
     fn focus() {
         engine.set_focused_node(&$.root.node_id);
     }
@@ -76,6 +97,24 @@ Node {
         $.root.current = to.clamp(0.0, last);
     }
 
+    // ── Backgrounds of the rows: a band per slot, as many as the delegates ─────
+    // Before the delegates: drawn under them.
+    Repeater {
+        id: root_band_rep
+        model: root_lv_bands
+        Rectangle {
+            id: root_band
+            number band_row: ($.root.content_y / $.root.item_height).floor() + $.this.index
+            y: $.this.index * $.root.item_height - $.root.content_y % $.root.item_height
+            width: $.root.computed_width
+            height: $.root.item_height
+            visible: $.this.band_row < $.root._total_rows
+            color: if $.this.band_row == $.root.hovered { $.root.hover_color }
+                else if $.this.band_row % 2.0 == 1.0 { $.root.alternate_color }
+                else { Color::from_rgba(0, 0, 0, 0) }
+        }
+    }
+
     // ── Pool Repeater ─────────────────────────────────────────────────────────
     // model is renamed root_lv_pool → {id}_lv_pool at instantiation.
     // The caller's Children become the per-slot delegate template.
@@ -116,6 +155,8 @@ Node {
         z_index: 10
         // Wheel only: the clicks go to the delegates below.
         accepted_buttons: none
+        on_mouse_move: $.root.track_hover()
+        on_mouse_leave: $.root.hovered = -1.0
         on_mouse_wheel: {
             use ::macroquad::input::KeyCode;
             let (_, dy) = ::macroquad::input::mouse_wheel();
@@ -130,6 +171,7 @@ Node {
             let new_y = ($.root.content_y - dy.signum() * step).clamp(0.0, max_y);
             $.root.content_y = new_y;
             engine.virtual_list_scroll(&$.root.node_id, new_y);
+            $.root.track_hover();
         }
     }
 
@@ -160,6 +202,8 @@ Node {
 
         // Seed the fixed pool model; this triggers create_fn for each slot.
         engine.create_virtual_pool(&pool_model, pool_sz);
+        let bands_model = format!("{}_lv_bands", list_id);
+        engine.create_virtual_pool(&bands_model, pool_sz);
         // Link actual model data → pool slots for virtual scrolling.
         engine.register_virtual_list(&list_id, &actual_model, &pool_model, pool_sz, item_h);
 
@@ -169,6 +213,7 @@ Node {
             let cb = engine.add_callback(move |engine| {
                 let new_sz = (engine.get_number_property_of_node(&lid, "pool_size", 30.0) as usize).max(5);
                 engine.resize_virtual_pool(&lid, new_sz);
+                engine.create_virtual_pool(&format!("{lid}_lv_bands"), new_sz);
             });
             engine.bind_node_property_to_callback(&list_id, "pool_size", cb);
         }

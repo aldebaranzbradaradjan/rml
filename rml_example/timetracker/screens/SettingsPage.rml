@@ -1,0 +1,171 @@
+import "../../../rml_components"
+
+// The settings: the language (the model `languages`), the theme (the model `themes`), the
+// icons, the font and its size (the models `icon_themes`, `fonts`, `font_sizes`: "Système"
+// first), and what the app is.
+Node {
+    id: page
+    anchors: fill
+
+    signal close
+
+    on_ready: {
+        let name = LANGUAGES.iter().find(|(code, _)| *code == engine.language()).map_or("", |(_, name)| *name);
+        $.page_language.selected = name.to_string();
+        let name = THEMES.iter().find(|(code, _)| *code == $.settings.theme).map_or("", |(_, name)| *name);
+        $.page_theme.selected = name.to_string();
+
+        // The icon themes: that of the desktop, the icons built in, those installed.
+        let mut names = vec![tr("Système"), tr("Intégrées")];
+        names.extend(icon_themes().into_iter().map(|(_, name)| name));
+        engine.attach_table_model("icon_themes", Box::new(Labels(names)));
+        let chosen = $.settings.icones;
+        $.page_icons.selected = match chosen.as_str() {
+            "" => tr("Système"),
+            BUILT_IN_THEME => tr("Intégrées"),
+            id => icon_themes().into_iter().find(|(t, _)| t == id).map_or(id.to_string(), |(_, name)| name),
+        };
+
+        let mut names = vec![tr("Système")];
+        names.extend(font_families());
+        engine.attach_table_model("fonts", Box::new(Labels(names)));
+        let chosen = $.settings.police;
+        $.page_font.selected = if chosen.is_empty() { tr("Système") } else { chosen };
+
+        let mut names = vec![tr("Système")];
+        names.extend(FONT_SIZES.iter().map(|pt| tr("{size} pt", size: pt)));
+        engine.attach_table_model("font_sizes", Box::new(Labels(names)));
+        let chosen = $.settings.taille;
+        $.page_size.selected = if chosen.is_empty() { tr("Système") } else { tr("{size} pt", size: chosen) };
+    }
+
+    // The settings (main.rs) save the choice and apply it.
+    fn choose_language() {
+        let (code, _) = LANGUAGES[$.page_language.selected_index as usize];
+        $.settings.langue = code.to_string();
+    }
+
+    fn choose_theme() {
+        let (code, _) = THEMES[$.page_theme.selected_index as usize];
+        $.settings.theme = code.to_string();
+    }
+
+    fn choose_icons() {
+        $.settings.icones = match $.page_icons.selected_index as usize {
+            0 => String::new(),
+            1 => BUILT_IN_THEME.to_string(),
+            i => icon_themes().get(i - 2).map(|(id, _)| id.clone()).unwrap_or_default(),
+        };
+    }
+
+    fn choose_size() {
+        $.settings.taille = match $.page_size.selected_index as usize {
+            0 => String::new(),
+            i => FONT_SIZES.get(i - 1).map_or(String::new(), |pt| pt.to_string()),
+        };
+    }
+
+    fn choose_font() {
+        $.settings.police = match $.page_font.selected_index as usize {
+            0 => String::new(),
+            _ => $.page_font.selected,
+        };
+    }
+
+    Column {
+        anchors: fill
+        margins: 20
+        top_margin: 12
+        spacing: 12
+
+        Row {
+            anchors: left | right
+            spacing: 12
+
+            Button { id: page_back_btn  width: 40  height: 32  icon: "go-previous"  on_click: emit(engine, $.page.id, "close") }
+            Text { stretch: 1  elide: right  font_size: $.palette.font_size_lg  color: $.palette.text  text: tr("Paramètres") }
+        }
+
+        // The lists of the ComboBoxes open over the next frames (their z_index).
+        Card {
+            anchors: left | right
+            height: 56
+
+            Row {
+                anchors: fill
+                left_margin: 12
+                right_margin: 12
+
+                Text { stretch: 1  font_size: $.palette.font_size_md  color: $.palette.text  text: tr("Langue") }
+                ComboBox { id: page_language  width: 180  model_name: "languages"  on_change: $.page.choose_language() }
+            }
+        }
+
+        Card {
+            anchors: left | right
+            height: 56
+
+            Row {
+                anchors: fill
+                left_margin: 12
+                right_margin: 12
+
+                Text { stretch: 1  font_size: $.palette.font_size_md  color: $.palette.text  text: tr("Thème") }
+                ComboBox { id: page_theme  width: 180  model_name: "themes"  on_change: $.page.choose_theme() }
+            }
+        }
+
+        Card {
+            anchors: left | right
+            height: 56
+
+            Row {
+                anchors: fill
+                left_margin: 12
+                right_margin: 12
+
+                Text { stretch: 1  font_size: $.palette.font_size_md  color: $.palette.text  text: tr("Icônes") }
+                ComboBox { id: page_icons  width: 240  max_items: 7  model_name: "icon_themes"  on_change: $.page.choose_icons() }
+            }
+        }
+
+        Card {
+            anchors: left | right
+            height: 56
+
+            Row {
+                anchors: fill
+                left_margin: 12
+                right_margin: 12
+
+                Text { stretch: 1  font_size: $.palette.font_size_md  color: $.palette.text  text: tr("Police") }
+                ComboBox { id: page_font  width: 200  max_items: 6  model_name: "fonts"  on_change: $.page.choose_font() }
+                Node { width: 8  height: 1 }
+                ComboBox { id: page_size  width: 110  max_items: 6  model_name: "font_sizes"  on_change: $.page.choose_size() }
+            }
+        }
+
+        Card {
+            anchors: left | right
+            height: 126
+
+            Column {
+                anchors: left | right | top
+                margins: 12
+                spacing: 8
+
+                Text { anchors: left  font_size: $.palette.font_size_md  color: $.palette.text  text: tr("À propos") }
+                Text {
+                    anchors: left | right
+                    // On one line: the Column leaves room for one.
+                    elide: right
+                    font_size: $.palette.font_size_sm
+                    color: $.palette.text_muted
+                    text: tr("Suivi du temps : le temps passé sur des tâches, par rapport, dans des fichiers CSV.")
+                }
+                Text { anchors: left  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: tr("Écrit en Rust avec RML et macroquad.") }
+                Text { anchors: left  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: tr("Version {version}", version: env!("CARGO_PKG_VERSION")) }
+            }
+        }
+    }
+}

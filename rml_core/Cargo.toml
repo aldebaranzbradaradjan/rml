@@ -12,7 +12,15 @@ foldhash = "0.1"
 # The language files (src/i18n.rs).
 toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde"] }
 
+# The icons and the fonts of the system (`system`, feature `system`): SVG drawn by resvg,
+# fonts found by fontdb.
+resvg = { version = "0.51", default-features = false, optional = true }
+fontdb = { version = "0.24", optional = true }
+
 [features]
+# The icons and the fonts of the system: `rml_core::system`, `RmlEngine::icon`,
+# `RmlEngine::load_system_font`, the component `Icon`.
+system = ["dep:resvg", "dep:fontdb"]
 # Measure the time spent in each step of a frame (`RmlEngine::take_timing`).
 timing = []
 # The application draws the frame of its window (`window`, `BorderlessWindow`). Needs the fork

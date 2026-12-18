@@ -1,0 +1,24 @@
+// An icon of the system by its freedesktop name (`document-save`, `edit-delete`,
+// `window-close`…): that of the icon theme of the desktop on Linux, else one of the few
+// built in (see `rml_core::system`). Needs the feature `system` of rml_core: without it,
+// nothing is drawn.
+//
+//     Icon { name: "edit-delete"  size: 16  tint: WHITE }
+Texture {
+    id: root_icon
+    string name: ""
+    number size: 16
+    // The color given to a monochrome icon (the `-symbolic` ones, those built in);
+    // transparent: the icon keeps its colors.
+    color tint: rgba(0, 0, 0, 0)
+
+    width: $.root_icon.size
+    height: $.root_icon.size
+    keep_aspect_ratio: true
+    // The texture of the icon: "" when there is none.
+    string texture: {
+        let tint = $.root_icon.tint;
+        engine.icon(&$.root_icon.name, $.root_icon.size, (tint.a > 0.0).then_some(tint))
+    }
+    source: $.root_icon.texture
+}

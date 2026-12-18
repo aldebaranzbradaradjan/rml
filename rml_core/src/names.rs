@@ -114,6 +114,11 @@ impl PropertyMap {
         self.entries.len()
     }
 
+    /// The names of the properties, in no particular order.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.entries.iter().map(|&(name, _)| name.as_str())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

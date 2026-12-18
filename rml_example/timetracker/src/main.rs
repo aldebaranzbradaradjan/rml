@@ -1,11 +1,12 @@
 //! The time spent on tasks, by report. A report is a name, a description, a file of the times
 //! and a file of the tasks. Four screens, in `screens/`:
-//! - `Reports`: the reports (rapports.csv), to open, create and edit;
+//! - `Reports`: the reports (reports/reports.toml), to open, create and edit;
 //! - `Tracker`: the tasks of a report and the clock, which adds sessions to the times;
 //! - `Times`: the files of the times of a report, in a sheet;
-//! - `Settings`: the language, the version.
+//! - `SettingsPage`: the language, the theme, the version (parametres.toml).
 //!
-//! The files are in the current directory, unless their path says otherwise.
+//! The files are in the current directory: `parametres.toml` and `reports/` (see
+//! `tab_file.rs`).
 
 mod dates;
 mod settings;
@@ -51,18 +52,69 @@ async fn main() {
             number report: -1
             string times_file: ""
 
-            on_ready: $.palette.preset_dracula()
-
             fn open(screen: &str, report: f32) {
                 $.root.report = report;
                 // The date of the opening names the file until the report is closed.
-                $.root.times_file = dated_now(&$.reports.get(report, "times"));
+                $.root.times_file = dated_now(&report_file("times", &$.reports.get(report, "times")));
                 $.session.selected = -1.0;
                 $.root.back = "reports";
                 $.root.screen = screen;
             }
 
             Palette { id: palette }
+
+            // The settings, kept in parametres.toml: the language, the theme, the icon theme
+            // (a folder of /usr/share/icons), the font (a family) and its size (in points);
+            // "": those of the system.
+            Settings {
+                id: settings
+                file: "parametres.toml"
+                string langue: ""
+                string theme: "dracula"
+                string icones: ""
+                string police: ""
+                string taille: ""
+
+                on_ready: {
+                    $.settings.apply_theme();
+                    $.settings.apply_font();
+                    $.settings.apply_size();
+                    engine.set_icon_theme(&$.settings.icones);
+                }
+                on_taille_changed: $.settings.apply_size()
+
+                // The texts are made for 15 pixels (the font_size of most): scaled to the size
+                // chosen, else to that of the desktop.
+                fn apply_size() {
+                    let chosen = $.settings.taille.parse::<f32>().ok().map(|pt| pt * 96.0 / 72.0);
+                    let px = chosen.or_else(desktop_font_size).unwrap_or(15.0);
+                    engine.set_text_scale(px / 15.0);
+                }
+                on_langue_changed: engine.set_language(language(&$.settings.langue))
+                on_theme_changed: $.settings.apply_theme()
+                on_icones_changed: engine.set_icon_theme(&$.settings.icones)
+                on_police_changed: $.settings.apply_font()
+
+                // The font chosen, else that of the system, else Noto Sans, built in.
+                fn apply_font() {
+                    let family = $.settings.police;
+                    let loaded = (!family.is_empty() && engine.load_system_font("ui", &family))
+                        || engine.load_system_font("ui", "sans-serif");
+                    if !loaded {
+                        let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
+                        engine.add_font("ui".to_string(), font);
+                    }
+                    engine.set_default_font("ui");
+                }
+
+                fn apply_theme() {
+                    match $.settings.theme.as_str() {
+                        "alucard" => $.palette.preset_alucard(),
+                        "warm" => $.palette.preset_warm(),
+                        _ => $.palette.preset_dracula(),
+                    }
+                }
+            }
 
             // The task chosen (a row of the model `tasks`, -1: none), and the session: its
             // task (the fields separated by tabs) and its start.
@@ -121,7 +173,7 @@ async fn main() {
                     anchors: fill
                     active: $.root.screen == "settings"
 
-                    Settings { id: settings_page  on_close: $.root.screen = "reports" }
+                    SettingsPage { id: settings_page  on_close: $.root.screen = "reports" }
                 }
             }
         }
@@ -129,11 +181,14 @@ async fn main() {
 
     engine.attach_table_model(
         "reports",
-        Box::new(TabFile::load("rapports.csv", REPORT_ROLES)),
+        Box::new(TabFile::load(REPORTS_FILE, &REPORT)),
     );
 
     let names = LANGUAGES.map(|(_, name)| name.to_string()).to_vec();
     engine.attach_table_model("languages", Box::new(Labels(names)));
+
+    let names = THEMES.map(|(_, name)| name.to_string()).to_vec();
+    engine.attach_table_model("themes", Box::new(Labels(names)));
 
     // The texts of the code are in French.
     for (language, texts) in [
@@ -143,11 +198,8 @@ async fn main() {
     ] {
         engine.add_language(language, texts).unwrap();
     }
-    engine.set_language(language());
-
-    let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
-    engine.add_font("noto_sans".to_string(), font);
-    engine.set_default_font("noto_sans");
+    let saved = engine.get_string_property_of_node("settings", "langue", String::new());
+    engine.set_language(language(&saved));
 
     loop {
         engine.process_events();

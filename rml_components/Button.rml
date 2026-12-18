@@ -1,7 +1,8 @@
 
 Rectangle {
     id: root_btn_template
-    width: 160
+    // As wide as its content, unless given a width.
+    width: $.root_btn_template.content_width.max(40.0)
     height: 40
     number radius: $.palette_number("radius_md", 8.0)
     color: if !$.root_btn_template.enabled {
@@ -16,6 +17,19 @@ Rectangle {
     shadow_y: if $.root_btn_template.enabled { 5.0 } else { 3.0 }
 
     string text: ""
+    // An icon before the text, by its freedesktop name (`edit-delete`…), tinted as the text.
+    string icon: ""
+    number icon_size: 16
+    // The width of its icon and its text, with their margins: that of the font and of the
+    // size of the texts used.
+    number content_width: {
+        let icon = if $.root_btn_template.icon.is_empty() { 0.0 } else { $.root_btn_template.icon_size };
+        let text = engine.text_width(&$.root_btn_template.text, &$.root_btn_template.font, 15.0);
+        let gap = if icon > 0.0 && text > 0.0 { 6.0 } else { 0.0 };
+        (icon + gap + text + 28.0).ceil()
+    }
+    color content_color: if $.root_btn_template.enabled { WHITE }
+        else { $.palette_color("text_disabled", Color::from_rgba(150, 150, 155, 255)) }
     color base_color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
     bool hovered: false
     bool pushed: false
@@ -34,15 +48,33 @@ Rectangle {
         }
     }
 
-    Text {
+    // The icon (`icon`, a freedesktop name: see Icon), then the text, in the middle.
+    Row {
         anchors: center
-        max_width: $.root_btn_template.computed_width
-        text: $.root_btn_template.text
-        font: $.root_btn_template.font
-        color: if $.root_btn_template.enabled { WHITE }
-            else { $.palette_color("text_disabled", Color::from_rgba(150, 150, 155, 255)) }
+        // A Row places its hidden children too: no room for a missing icon.
+        spacing: if $.root_btn_template.icon.is_empty() || $.root_btn_template.text.is_empty() { 0.0 } else { 6.0 }
 
-        font_size: 15
+        Icon {
+            id: root_btn_template_icon
+            anchors: vertical_center
+            visible: !$.root_btn_template.icon.is_empty()
+            name: $.root_btn_template.icon
+            size: if $.root_btn_template.icon.is_empty() { 0.0 } else { $.root_btn_template.icon_size }
+            tint: $.root_btn_template.content_color
+        }
+
+        Text {
+            anchors: vertical_center
+            visible: !$.root_btn_template.text.is_empty()
+            max_width: $.root_btn_template.computed_width
+                - if $.root_btn_template.icon.is_empty() { 0.0 } else { $.root_btn_template.icon_size + 6.0 }
+            // On one line: cut when the button is too narrow.
+            elide: right
+            text: $.root_btn_template.text
+            font: $.root_btn_template.font
+            color: $.root_btn_template.content_color
+            font_size: 15
+        }
     }
 
     Rectangle {

@@ -1,5 +1,9 @@
 //! The files: a line per row, its fields separated by tabs (a description can hold commas and
-//! semicolons; a TextField takes no tab or line break).
+//! semicolons; a TextField takes no tab or line break); or TOML for a `.toml` file, its rows
+//! an array of tables (`[[task]]`).
+//!
+//! The files of the reports are in `reports/`: the list `reports/reports.toml`, and for each
+//! report its times in `reports/times/` and its tasks in `reports/tasks/`.
 
 use rml_core::prelude::*;
 use std::path::Path;
@@ -29,29 +33,112 @@ pub fn make_folder(path: &str) {
     }
 }
 
-/// The fields of a report: the last two are its files.
-pub const REPORT_ROLES: &[&str] = &["name", "description", "times", "tasks"];
-pub const TASK_ROLES: &[&str] = &["activity", "category", "tag"];
+pub const REPORTS_FILE: &str = "reports/reports.toml";
 
-/// The rows of a file as a list, their fields named by `roles` in their order. The file is
-/// written again at each change.
+/// The path of `file`, a file of a report (`kind`: "times" or "tasks"): in `reports/<kind>/`,
+/// unless it is absolute.
+pub fn report_file(kind: &str, file: &str) -> String {
+    match file.starts_with('/') {
+        true => file.to_string(),
+        false => format!("reports/{kind}/{file}"),
+    }
+}
+
+/// The inverse of [`report_file`]: `path` without the folder `reports/<kind>/`, the name given
+/// in the report.
+pub fn report_file_name(kind: &str, path: &str) -> String {
+    let folder = format!("reports/{kind}/");
+    path.strip_prefix(&folder).unwrap_or(path).to_string()
+}
+
+/// What the rows of a file are: in TOML, the name of their array of tables; their fields.
+pub struct Kind {
+    pub table: &'static str,
+    pub roles: &'static [&'static str],
+}
+
+/// A report: the last two fields are its files.
+pub const REPORT: Kind = Kind { table: "report", roles: &["name", "description", "times", "tasks"] };
+pub const TASK: Kind = Kind { table: "task", roles: &["activity", "category", "tag"] };
+
+/// The rows of a TOML file: the tables of the array `kind.table`, a field per role ("" if
+/// missing). An error if the file is there but can't be read.
+fn read_toml(path: &str, kind: &Kind) -> Result<Rows, String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Ok(Rows::new());
+    };
+    let document = text.parse::<toml::Table>().map_err(|e| e.to_string())?;
+    let Some(tables) = document.get(kind.table) else {
+        return Ok(Rows::new());
+    };
+    let tables = tables.as_array().ok_or(format!("`{}` is not an array of tables", kind.table))?;
+    let field = |table: &toml::Table, role: &str| match table.get(role) {
+        Some(toml::Value::String(s)) => s.clone(),
+        Some(value) => value.to_string(),
+        None => String::new(),
+    };
+    (tables.iter())
+        .map(|table| match table.as_table() {
+            Some(table) => Ok(kind.roles.iter().map(|role| field(table, role)).collect()),
+            None => Err(format!("`{}` holds something else than tables", kind.table)),
+        })
+        .collect()
+}
+
+fn write_toml(path: &str, kind: &Kind, rows: &Rows) {
+    let tables = (rows.iter())
+        .map(|row| {
+            let fields = kind.roles.iter().zip(row).map(|(role, field)| (role.to_string(), field.clone().into()));
+            toml::Value::Table(fields.collect())
+        })
+        .collect();
+    let mut document = toml::Table::new();
+    document.insert(kind.table.to_string(), toml::Value::Array(tables));
+    make_folder(path);
+    if let Err(e) = std::fs::write(path, document.to_string()) {
+        eprintln!("{path}: {e}");
+    }
+}
+
+/// The rows of a file as a list, their fields named by the roles of its kind in their order.
+/// The file is written again at each change; never if it couldn't be read, not to lose it.
 pub struct TabFile {
     path: String,
-    roles: &'static [&'static str],
+    kind: &'static Kind,
     rows: Rows,
+    toml: bool,
+    read_only: bool,
 }
 
 impl TabFile {
-    pub fn load(path: &str, roles: &'static [&'static str]) -> Self {
-        let mut rows = read_rows(path);
+    pub fn load(path: &str, kind: &'static Kind) -> Self {
+        let toml = path.ends_with(".toml");
+        let (mut rows, read_only) = match toml {
+            true => match read_toml(path, kind) {
+                Ok(rows) => (rows, false),
+                Err(e) => {
+                    eprintln!("{path}: {e}; the file is left as it is.");
+                    (Rows::new(), true)
+                }
+            },
+            false => (read_rows(path), false),
+        };
         for row in &mut rows {
-            row.resize(roles.len(), String::new());
+            row.resize(kind.roles.len(), String::new());
         }
-        TabFile { path: path.to_string(), roles, rows }
+        TabFile { path: path.to_string(), kind, rows, toml, read_only }
     }
 
     fn column(&self, role: &str) -> Option<usize> {
-        self.roles.iter().position(|name| *name == role)
+        self.kind.roles.iter().position(|name| *name == role)
+    }
+
+    fn write(&self) {
+        match (self.read_only, self.toml) {
+            (true, _) => eprintln!("{}: not written, it couldn't be read.", self.path),
+            (false, true) => write_toml(&self.path, self.kind, &self.rows),
+            (false, false) => write_rows(&self.path, &self.rows),
+        }
     }
 }
 
@@ -76,7 +163,7 @@ impl RmlTableModel for TabFile {
             return false;
         };
         self.rows[row][column] = value.to_string();
-        write_rows(&self.path, &self.rows);
+        self.write();
         true
     }
 
@@ -85,14 +172,14 @@ impl RmlTableModel for TabFile {
             let given = roles.iter().find(|(name, _)| name == role);
             given.map(|(_, value)| value.to_string()).unwrap_or_default()
         };
-        self.rows.insert(at, self.roles.iter().map(value).collect());
-        write_rows(&self.path, &self.rows);
+        self.rows.insert(at, self.kind.roles.iter().map(value).collect());
+        self.write();
         true
     }
 
     fn remove_row(&mut self, row: usize) -> bool {
         self.rows.remove(row);
-        write_rows(&self.path, &self.rows);
+        self.write();
         true
     }
 }

@@ -12,6 +12,8 @@ pub mod model;
 pub mod names;
 mod paint_list;
 pub mod properties;
+#[cfg(feature = "system")]
+pub mod system;
 mod timing;
 pub mod window;
 
@@ -147,6 +149,8 @@ pub fn invert_color(color: Color, amount: f32) -> Color {
 
 /// What the bindings that measured a text wait for, as a node id no node has.
 const FONTS: &str = "\0fonts";
+/// The icons ([`RmlEngine::icon`]) change with the icon theme.
+const ICONS: &str = "\0icons";
 
 /// Legacy color string parser, kept for compatibility: accepts the former `Display` format
 /// of colors, `rgba(r, g, b, a)` with every component in 0.0–1.0, then any form accepted by
@@ -255,6 +259,12 @@ pub struct RmlEngine {
     draw_dpi: f32,
     /// Bumped when the fonts change: the texts are measured again.
     fonts_generation: u32,
+    /// The scale of the texts: their `font_size` times it ([`RmlEngine::set_text_scale`]).
+    text_scale: f32,
+    /// macroquad runs (a window): the texts can be measured. Set by the first
+    /// `process_events`; until then (in the tests, while the engine is built) `text_width`
+    /// gives 0.
+    has_window: bool,
     /// Frames in a row whose layout didn't settle (see `layout::LOOP_FRAMES`).
     unsettled_frames: u32,
     /// What a test driver asked to see of each frame (see [`drive`]).
@@ -328,6 +338,8 @@ impl RmlEngine {
             pass_dpi: None,
             draw_dpi: 1.0,
             fonts_generation: 0,
+            text_scale: 1.0,
+            has_window: false,
             unsettled_frames: 0,
             drive,
             layout_loop: None,
@@ -1978,6 +1990,20 @@ impl RmlEngine {
         self.animations.forget_prop(id);
     }
 
+    /// The properties declared on node `id` in RML (`string theme: "dracula"`), not those
+    /// the engine gives the nodes of its type: sorted by name. Empty for an unknown node.
+    pub fn declared_properties(&self, id: &str) -> Vec<String> {
+        let Some(node) = self.get_node_id(id).and_then(|nid| self.arena.get_node(nid)) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = (node.properties.names())
+            .filter(|name| *name != "id" && !node.node_type.knows(name))
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names
+    }
+
     pub fn get_property_by_name(&self, node_id: NodeId, name: &str) -> Option<&Property> {
         self.property_id(node_id, name)
             .and_then(|id| self.get_property(id))
@@ -2491,6 +2517,11 @@ impl RmlEngine {
     pub fn process_events(&mut self) -> Vec<SystemEvent> {
         let input = timing::Stopwatch::start();
         self.now = macroquad::prelude::get_time();
+        if !self.has_window {
+            // The widths given before are measured now.
+            self.has_window = true;
+            self.fonts_changed();
+        }
 
         // Update from macroquad input
         let events = self.event_manager.update_from_macroquad();
@@ -2692,13 +2723,30 @@ impl RmlEngine {
     }
 
     /// The width of `text` on one line, as the `implicit_width` of a Text with this `font`
-    /// ("": the default one) and size. A binding that reads it follows the fonts.
+    /// ("": the default one) and size. A binding that reads it follows the fonts. 0 before
+    /// the first `process_events` (no window to measure with yet).
     pub fn text_width(&self, text: &str, font: &str, font_size: f32) -> f32 {
         self.binds.track_name(FONTS);
-        if text.is_empty() {
+        if text.is_empty() || !self.has_window {
             return 0.0;
         }
-        macroquad::text::measure_text(text, self.get_effective_font(font), font_size as u16, 1.0).width
+        let size = (font_size * self.text_scale) as u16;
+        macroquad::text::measure_text(text, self.get_effective_font(font), size, 1.0).width
+    }
+
+    /// Draw the texts `scale` times their `font_size` (1: as given), as a larger or smaller
+    /// font chosen by the user: they are measured again, the bindings on
+    /// [`Self::text_width`] follow.
+    pub fn set_text_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        if scale != self.text_scale {
+            self.text_scale = scale;
+            self.fonts_changed();
+        }
+    }
+
+    pub fn text_scale(&self) -> f32 {
+        self.text_scale
     }
 
     /// The texts are measured again at the next layout.
@@ -2744,6 +2792,62 @@ impl RmlEngine {
     pub fn get_texture(&self, name: &str) -> Option<&macroquad::texture::Texture2D> {
         self.textures.get(name)
     }
+
+    /// The icon `name` of the system (`document-save`, `edit-delete`…, see [`system`]) at
+    /// `size` pixels, tinted with `tint` if given: the name of its texture, for the `source`
+    /// of a Texture; "" when there is none. Each is made once.
+    ///
+    /// Without the feature `system`: always "".
+    pub fn icon(&mut self, name: &str, size: f32, tint: Option<Color>) -> String {
+        self.binds.track_name(ICONS);
+        #[cfg(feature = "system")]
+        {
+            if name.is_empty() || size < 1.0 {
+                return String::new();
+            }
+            let px = size.round() as u32;
+            let theme = system::icon_theme();
+            let key = format!("icon:{theme}:{name}:{px}:{}", tint.map(color::color_to_hex).unwrap_or_default());
+            if self.textures.contains_key(&key) {
+                return key;
+            }
+            if let Some(texture) = system::icon_texture(name, px, tint) {
+                self.add_texture(key.clone(), texture);
+                return key;
+            }
+        }
+        let _ = (name, size, tint);
+        String::new()
+    }
+
+    /// Use the icon theme `theme` (see [`system::icon_themes`]; "": that of the desktop): the
+    /// icons shown change. Without the feature `system`: nothing.
+    pub fn set_icon_theme(&mut self, theme: &str) {
+        #[cfg(feature = "system")]
+        {
+            system::set_icon_theme((!theme.is_empty()).then_some(theme));
+            self.textures.retain(|name, _| !name.starts_with("icon:"));
+            self.binds.notify_name(ICONS, &mut self.jobs);
+            self.changes += 1;
+        }
+        let _ = theme;
+    }
+
+    /// Load the font of the system for `family` (`sans-serif`, `monospace`, a family name),
+    /// named `name` for the `font` of the texts: false when there is none, or without the
+    /// feature `system`.
+    pub fn load_system_font(&mut self, name: &str, family: &str) -> bool {
+        #[cfg(feature = "system")]
+        {
+            let font = system::font_bytes(family).and_then(|bytes| macroquad::text::load_ttf_font_from_bytes(&bytes).ok());
+            if let Some(font) = font {
+                self.add_font(name.to_string(), font);
+                return true;
+            }
+        }
+        let _ = (name, family);
+        false
+    }
 }
 
 pub mod prelude {
@@ -2782,6 +2886,18 @@ pub mod prelude {
 mod tests {
     use super::*;
     use macroquad::color::{BLACK, WHITE};
+
+    #[test]
+    fn declared_properties_leave_out_those_of_the_type() {
+        let mut engine = RmlEngine::new();
+        let nid = engine.create_node("s".to_string(), ItemTypeEnum::Node).unwrap();
+        engine.create_property(nid, "theme", AbstractValue::String("dracula".into()));
+        engine.create_property(nid, "font_size", AbstractValue::Number(14.0));
+        engine.create_property(nid, "id", AbstractValue::String("s".into()));
+        engine.create_property(nid, "opacity", AbstractValue::Number(1.0));
+        assert_eq!(engine.declared_properties("s"), ["font_size", "theme"]);
+        assert!(engine.declared_properties("missing").is_empty());
+    }
 
     #[test]
     fn create_node_gives_the_default_properties() {

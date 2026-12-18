@@ -16,12 +16,14 @@ Node {
     // The times of report `row`: `current`, the file it writes now, then the others its name
     // gives (fields of a date), the most recent first.
     fn open(row: f32, current: String) {
-        let mut files = dated_files(&$.reports.get(row, "times"));
+        let mut files = dated_files(&report_file("times", &$.reports.get(row, "times")));
         if !files.contains(&current) {
             files.insert(0, current.clone());
         }
-        engine.attach_table_model("time_files", Box::new(Labels(files)));
-        $.page_files.selected = current.clone();
+        // Their names in the report, without the folder of the times.
+        let names = files.iter().map(|file| report_file_name("times", file)).collect();
+        engine.attach_table_model("time_files", Box::new(Labels(names)));
+        $.page_files.selected = report_file_name("times", &current);
         $.page.title = tr("Temps : {report}", report: $.reports.get(row, "name"));
         $.page.show(current);
     }
@@ -78,19 +80,18 @@ Node {
             anchors: left | right
             spacing: 12
 
-            Button { id: page_back_btn  width: 110  height: 32  text: tr("< Retour")  on_click: $.page.close() }
+            Button { id: page_back_btn  width: 40  height: 32  icon: "go-previous"  on_click: $.page.close() }
             Text { stretch: 1  elide: right  font_size: $.palette.font_size_lg  color: $.palette.text  text: $.page.title }
-            ComboBox { id: page_files  width: 240  model_name: "time_files"  on_change: $.page.show($.page_files.selected) }
+            ComboBox { id: page_files  width: 240  model_name: "time_files"  on_change: $.page.show(report_file("times", &$.page_files.selected)) }
         }
 
         Row {
             anchors: left | right
             spacing: 8
 
-            Button { id: page_add_btn  width: 150  height: 32  text: tr("Ajouter une ligne")  on_click: $.page.add_line() }
+            Button { id: page_add_btn  height: 32  text: tr("Ajouter une ligne")  on_click: $.page.add_line() }
             Button {
                 id: page_delete_btn
-                width: 170
                 height: 32
                 text: tr("Supprimer la ligne")
                 base_color: $.palette.danger

@@ -171,6 +171,12 @@ impl Expander {
             }
         }
 
+        // Forward model.* role declarations from the caller to the internal Repeater,
+        // so that it registers the right roles and $.id.model.role transforms work: the
+        // Repeater of the slot, where the instance's children go, else the first one.
+        let slot_id = slot.as_ref().map(|(id, _)| id.as_str());
+        forward_model_props_to_repeater(&mut root, &props, slot_id);
+
         // The instance's children go into the component's `Children` slot, or after its own.
         let delegate = delegate_of(&props, &user_children);
         match slot {
@@ -186,10 +192,6 @@ impl Expander {
             }
             _ => root.children.extend(user_children),
         }
-
-        // Forward model.* role declarations from the caller to the internal Repeater,
-        // so that it registers the right roles and $.id.model.role transforms work.
-        forward_model_props_to_first_repeater(&mut root, &props);
 
         // The component's own components first: its user's only complete them.
         let mut components = Components::clone(parent_components);
@@ -366,10 +368,33 @@ fn replace_slot_node_with_children(node: &mut RmlNode, slot_id: &str, children: 
     false
 }
 
+/// Push the `model.*` properties of an instance to a Repeater of its component: the one
+/// holding the node `slot_id` (the `Children` slot) when there is one, else the first one.
+/// This lets components that act as delegate containers (like ListView, which has other
+/// Repeaters) forward the caller's role type declarations to the Repeater of the delegates
+/// so that `auto_repeater_init` registers the right roles and `$.id.model.role` transforms
+/// work.
+fn forward_model_props_to_repeater(node: &mut RmlNode, props: &[(PropertyType, PropertyKey, Value)], slot_id: Option<&str>) {
+    fn holds(node: &RmlNode, id: &str) -> bool {
+        node.explicit_id().as_deref() == Some(id) || node.children.iter().any(|child| holds(child, id))
+    }
+    fn slot_repeater<'a>(node: &'a mut RmlNode, id: &str) -> Option<&'a mut RmlNode> {
+        if node._ident == "Repeater" && holds(node, id) {
+            return Some(node);
+        }
+        node.children.iter_mut().find_map(|child| slot_repeater(child, id))
+    }
+    match slot_id.and_then(|id| slot_repeater(node, id)) {
+        Some(repeater) => {
+            forward_model_props_to_first_repeater(repeater, props);
+        }
+        None => {
+            forward_model_props_to_first_repeater(node, props);
+        }
+    }
+}
+
 /// Recursively find the first Repeater node and push `model.*` properties to it.
-/// This lets components that act as delegate containers (like ListView) forward
-/// the caller's role type declarations to the internal Repeater so that
-/// `auto_repeater_init` registers the right roles and `$.id.model.role` transforms work.
 fn forward_model_props_to_first_repeater(node: &mut RmlNode, props: &[(PropertyType, PropertyKey, Value)]) -> bool {
     if node._ident == "Repeater" {
         for (pt, pk, pv) in props {

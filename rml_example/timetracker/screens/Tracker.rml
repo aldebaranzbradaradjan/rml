@@ -24,7 +24,7 @@ Node {
     string elapsed: "00:00:00"
 
     fn open(report: f32, times: String) {
-        let tasks = TabFile::load(&$.reports.get(report, "tasks"), TASK_ROLES);
+        let tasks = TabFile::load(&report_file("tasks", &$.reports.get(report, "tasks")), &TASK);
         engine.attach_table_model("tasks", Box::new(tasks));
         let selected = $.session.selected;
         $.page.select(selected);
@@ -166,9 +166,9 @@ Node {
             spacing: 12
 
             // Not during a session: its clock runs.
-            Button { id: page_back_btn  width: 110  height: 32  text: tr("< Rapports")  enabled: !$.session.running  on_click: $.page.close() }
+            Button { id: page_back_btn  width: 40  height: 32  icon: "go-previous"  enabled: !$.session.running  on_click: $.page.close() }
             Text { stretch: 1  elide: right  font_size: $.palette.font_size_lg  color: $.palette.text  text: $.page.name }
-            Button { id: page_times_btn  width: 90  height: 32  text: tr("Temps")  on_click: emit(engine, $.page.id, "open_times") }
+            Button { id: page_times_btn  height: 32  icon: "chronometer"  text: tr("Temps")  on_click: emit(engine, $.page.id, "open_times") }
         }
 
         Row {
@@ -178,7 +178,7 @@ Node {
             TextField { id: page_activity  stretch: 1  min_width: 80  max_width: 150  placeholder: tr("Activité")  on_submit: $.page.add_task() }
             TextField { id: page_category  stretch: 1  min_width: 100  max_width: 150  placeholder: tr("Catégorie")  on_submit: $.page.add_task() }
             TextField { id: page_tag  stretch: 10  placeholder: tr("Étiquette")  on_submit: $.page.add_task() }
-            Button { id: page_add_btn  stretch: 1  min_width: 80  height: 36  text: tr("Ajouter")  on_click: $.page.add_task() }
+            Button { id: page_add_btn  stretch: 1  min_width: $.page_add_btn.content_width  height: 36  text: tr("Ajouter")  on_click: $.page.add_task() }
         }
 
         Card {
@@ -227,13 +227,13 @@ Node {
                         Text { stretch: 1  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.category }
                         Text { stretch: 1  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.tag }
                         // Tab stops at the buttons of the current row only.
-                        Button { id: page_item_edit  tab_stop: $.page_list.current == $.page_item.row  width: 30  height: 26  text: "E"  on_click: $.page.edit_task($.page_item.row) }
+                        Button { id: page_item_edit  tab_stop: $.page_list.current == $.page_item.row  width: 30  height: 26  icon: "document-edit"  on_click: $.page.edit_task($.page_item.row) }
                         Button {
                             id: page_item_delete
                             tab_stop: $.page_list.current == $.page_item.row
                             width: 30
                             height: 26
-                            text: "X"
+                            icon: "edit-delete"
                             base_color: $.palette.danger
                             on_click: $.page.delete_task($.page_item.row)
                         }
@@ -275,7 +275,7 @@ Node {
                 Text { font_size: $.palette.font_size_xl  color: $.palette.text  text: $.page.elapsed }
                 Button {
                     id: page_start_btn
-                    width: 140
+                    width: $.page_start_btn.content_width.max(140.0)
                     height: 44
                     text: if $.session.running { "STOP" } else { "START" }
                     base_color: if $.session.running { $.palette.danger } else { $.palette.success }

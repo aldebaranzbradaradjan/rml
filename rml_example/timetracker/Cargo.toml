@@ -6,8 +6,10 @@ description = "The time spent on tasks, by report, in CSV files: an application 
 
 [dependencies]
 # `borderless`: the application draws the frame of its window (see `[patch.crates-io]`
-# in the Cargo.toml of the workspace).
-rml_core = { path = "../../rml_core", features = ["borderless"] }
+# in the Cargo.toml of the workspace). `system`: the icons and the font of the system.
+rml_core = { path = "../../rml_core", features = ["borderless", "system"] }
 rml_macros = { path = "../../rml_macros" }
 macroquad = "0.4.16"
 chrono = "0.4"
+# The keys in the order they are given, that of the roles.
+toml = { version = "0.9", features = ["preserve_order"] }

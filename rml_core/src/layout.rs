@@ -1214,7 +1214,7 @@ impl RmlEngine {
         let n = names();
         let text = self.str_of(nid, n.text).unwrap_or_default();
         let font = self.str_of(nid, n.font).unwrap_or_default();
-        let font_size = self.number_of(nid, n.font_size, 20.0);
+        let font_size = self.number_of(nid, n.font_size, 20.0) * self.text_scale;
         let fonts = self.fonts_generation;
         let same_font = self.arena.get_node(nid).and_then(|node| node.text.as_deref()).filter(|cache| {
             cache.font == *font && cache.font_size == font_size && cache.fonts == fonts && cache.dpi == dpi

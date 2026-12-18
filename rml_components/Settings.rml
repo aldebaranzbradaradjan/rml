@@ -1,0 +1,135 @@
+// Settings kept in a file: the properties declared on the instance, with their default
+// values. When it is ready, it reads them from the file (`load`), then writes the whole
+// file each time one of them changes (`save`).
+//
+//     Settings {
+//         id: settings
+//         file: "settings.toml"
+//         string theme: "dracula"
+//         number font_size: 14
+//         bool compact: false
+//     }
+//
+// The file is TOML (`name = value`) when its name ends with `.toml`, else a line per
+// setting: its name, a tab, its value. The strings, the numbers, the booleans and the
+// colors (`"#rrggbbaa"`) are kept; a setting missing from the file keeps its default
+// value. The file is written whole: what isn't a setting (comments, tables) is lost.
+Node {
+    id: root_settings
+    string file: "settings.toml"
+
+    // Loads the settings when ready, then writes them when one changes. A child: the
+    // `on_ready` of the instance would replace that of the root.
+    Node {
+        on_ready: {
+            $.root_settings.load();
+            let id = $.root_settings.node_id;
+            for name in $.root_settings.names() {
+                let callback = engine.add_callback(|engine: &mut RmlEngine| $.root_settings.save());
+                engine.bind_node_property_to_callback(&id, &name, callback);
+            }
+        }
+    }
+
+    // The settings: the properties declared on the instance, but `file`.
+    fn names() -> Vec<String> {
+        let id = $.root_settings.node_id;
+        let mut names = engine.declared_properties(&id);
+        names.retain(|name| name != "file");
+        names
+    }
+
+    fn is_toml() -> bool {
+        $.root_settings.file.ends_with(".toml")
+    }
+
+    // Give the settings the values of the file.
+    fn load() {
+        let (id, file, toml) = ($.root_settings.node_id, $.root_settings.file, $.root_settings.is_toml());
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            return;
+        };
+        for line in text.lines() {
+            let entry = if toml {
+                let line = line.trim();
+                if line.starts_with('#') || line.starts_with('[') {
+                    continue;
+                }
+                line.split_once('=').map(|(name, value)| (name.trim(), value.trim()))
+            } else {
+                line.split_once('\t')
+            };
+            let Some((name, text)) = entry else {
+                continue;
+            };
+            if !$.root_settings.names().iter().any(|n| n == name) {
+                continue;
+            }
+            // A TOML string: between quotes, with \" \\ \n \t.
+            let unquoted = if toml && text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {
+                let mut string = String::new();
+                let mut chars = text[1..text.len() - 1].chars();
+                while let Some(c) = chars.next() {
+                    match (c, c == '\\') {
+                        (_, false) => string.push(c),
+                        (_, true) => match chars.next() {
+                            Some('n') => string.push('\n'),
+                            Some('t') => string.push('\t'),
+                            Some(other) => string.push(other),
+                            None => {}
+                        },
+                    }
+                }
+                Some(string)
+            } else {
+                (!toml).then(|| text.to_string())
+            };
+            let nid = engine.get_node_id(&id).unwrap();
+            let current = engine.get_property_by_name(nid, name).map(|p| p.value.clone());
+            let value = match current {
+                Some(AbstractValue::String(_)) => unquoted.map(AbstractValue::String),
+                Some(AbstractValue::Number(_)) => text.parse::<f32>().ok().map(AbstractValue::Number),
+                Some(AbstractValue::Bool(_)) => text.parse::<bool>().ok().map(AbstractValue::Bool),
+                Some(AbstractValue::Color(_)) => {
+                    unquoted.and_then(|s| ::rml_core::color::parse_color(&s)).map(AbstractValue::Color)
+                }
+                _ => None,
+            };
+            match value {
+                Some(value) => {
+                    engine.assign_property_of_node(&id, name, value);
+                }
+                None => eprintln!("Settings: {file}: can't read {name} = {text}"),
+            }
+        }
+    }
+
+    // Write all the settings in the file.
+    fn save() {
+        let (id, file, toml) = ($.root_settings.node_id, $.root_settings.file, $.root_settings.is_toml());
+        let nid = engine.get_node_id(&id).unwrap();
+        let quote = |s: &str| {
+            if toml {
+                let escaped = s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t");
+                format!("\"{escaped}\"")
+            } else {
+                s.replace(['\t', '\n'], " ")
+            }
+        };
+        let mut lines = String::new();
+        for name in $.root_settings.names() {
+            let text = match engine.get_property_by_name(nid, &name).map(|p| &p.value) {
+                Some(AbstractValue::String(s)) => quote(s),
+                Some(AbstractValue::Number(n)) => n.to_string(),
+                Some(AbstractValue::Bool(b)) => b.to_string(),
+                Some(AbstractValue::Color(c)) => quote(&::rml_core::color::color_to_hex(*c)),
+                _ => continue,
+            };
+            let separator = if toml { " = " } else { "\t" };
+            lines.push_str(&format!("{name}{separator}{text}\n"));
+        }
+        if let Err(error) = std::fs::write(&file, lines) {
+            eprintln!("Settings: can't write {file}: {error}");
+        }
+    }
+}

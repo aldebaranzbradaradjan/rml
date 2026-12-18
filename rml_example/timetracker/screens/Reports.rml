@@ -32,18 +32,19 @@ Node {
         $.page_name.focus()
     }
 
-    // A file left empty is named after the report.
+    // A file left empty is named after the report: <name>_temps.csv in reports/times/,
+    // <name>.toml in reports/tasks/.
     fn save() {
         let name = $.page_name.text.trim().to_string();
         if name.is_empty() {
             return $.page_name.focus();
         }
-        let path = |text: String, suffix: &str| match text.trim() {
-            "" => format!("{name}_{suffix}.csv"),
+        let path = |text: String, default: String| match text.trim() {
+            "" => default,
             text => text.to_string(),
         };
-        let times = path($.page_times.text, "temps");
-        let tasks = path($.page_tasks.text, "taches");
+        let times = path($.page_times.text, format!("{name}_temps.csv"));
+        let tasks = path($.page_tasks.text, format!("{name}.toml"));
         let row = $.page.edited;
         if row >= 0.0 {
             $.reports.set(row, "name", name);
@@ -82,15 +83,14 @@ Node {
             Text { stretch: 1  font_size: $.palette.font_size_lg  color: $.palette.text  text: tr("Rapports") }
             Button {
                 id: page_settings_btn
-                width: 110
+                width: 40
                 height: 36
-                text: tr("Paramètres")
+                icon: "configure"
                 on_click: emit(engine, $.page.id, "open_settings")
             }
             Button {
                 id: page_new_btn
                 visible: $.page_list._total_rows > 0.0
-                width: 160
                 height: 36
                 text: tr("Nouveau rapport")
                 on_click: $.page.edit(-1.0)
@@ -113,7 +113,7 @@ Node {
                     color: $.palette.text_muted
                     text: tr("Aucun rapport : un rapport réunit des tâches et le temps passé dessus.")
                 }
-                Button { id: page_first_btn  width: 180  height: 36  text: tr("Créer un rapport")  on_click: $.page.edit(-1.0) }
+                Button { id: page_first_btn  height: 36  text: tr("Créer un rapport")  on_click: $.page.edit(-1.0) }
             }
 
             ListView {
@@ -175,22 +175,22 @@ Node {
                         Button {
                             id: page_item_times
                             tab_stop: $.page_list.current == $.page_item.row
-                            width: 60
                             height: 26
+                            icon: "chronometer"
                             text: tr("Temps")
                             on_click: {
                                 $.page.row = $.page_item.row;
                                 emit(engine, $.page.id, "open_times");
                             }
                         }
-                        Button { id: page_item_edit  tab_stop: $.page_list.current == $.page_item.row  width: 30  height: 26  text: "E"  on_click: $.page.edit($.page_item.row) }
+                        Button { id: page_item_edit  tab_stop: $.page_list.current == $.page_item.row  width: 30  height: 26  icon: "document-edit"  on_click: $.page.edit($.page_item.row) }
                         // The report leaves the list; its files stay.
                         Button {
                             id: page_item_delete
                             tab_stop: $.page_list.current == $.page_item.row
                             width: 30
                             height: 26
-                            text: "X"
+                            icon: "edit-delete"
                             base_color: $.palette.danger
                             on_click: {
                                 $.reports.remove($.page_item.row);
@@ -222,7 +222,7 @@ Node {
             TextField { id: page_name  width: 460  placeholder: tr("Nom")  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
             TextField { id: page_description  width: 460  placeholder: tr("Description")  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
             TextField { id: page_times  width: 460  placeholder: tr("Fichier des temps : temps_{yyyy}-{mm}.csv, {dd} {hh} {ww}…")  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
-            TextField { id: page_tasks  width: 460  placeholder: tr("Fichier des tâches (vide : <nom>_taches.csv)")  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
+            TextField { id: page_tasks  width: 460  placeholder: tr("Fichier des tâches (vide : <nom>.toml)")  on_submit: $.page.save()  on_cancel: $.page.close_popup() }
         }
     }
 }
