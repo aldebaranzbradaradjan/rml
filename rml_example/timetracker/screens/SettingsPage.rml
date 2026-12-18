@@ -19,7 +19,7 @@ Node {
         let mut names = vec![tr("Système"), tr("Intégrées")];
         names.extend(icon_themes().into_iter().map(|(_, name)| name));
         engine.attach_table_model("icon_themes", Box::new(Labels(names)));
-        let chosen = $.settings.icones;
+        let chosen = $.settings.icons;
         $.page_icons.selected = match chosen.as_str() {
             "" => tr("Système"),
             BUILT_IN_THEME => tr("Intégrées"),
@@ -29,20 +29,20 @@ Node {
         let mut names = vec![tr("Système")];
         names.extend(font_families());
         engine.attach_table_model("fonts", Box::new(Labels(names)));
-        let chosen = $.settings.police;
+        let chosen = $.settings.font_family;
         $.page_font.selected = if chosen.is_empty() { tr("Système") } else { chosen };
 
         let mut names = vec![tr("Système")];
         names.extend(FONT_SIZES.iter().map(|pt| tr("{size} pt", size: pt)));
         engine.attach_table_model("font_sizes", Box::new(Labels(names)));
-        let chosen = $.settings.taille;
+        let chosen = $.settings.text_size;
         $.page_size.selected = if chosen.is_empty() { tr("Système") } else { tr("{size} pt", size: chosen) };
     }
 
     // The settings (main.rs) save the choice and apply it.
     fn choose_language() {
         let (code, _) = LANGUAGES[$.page_language.selected_index as usize];
-        $.settings.langue = code.to_string();
+        $.settings.language = code.to_string();
     }
 
     fn choose_theme() {
@@ -51,7 +51,7 @@ Node {
     }
 
     fn choose_icons() {
-        $.settings.icones = match $.page_icons.selected_index as usize {
+        $.settings.icons = match $.page_icons.selected_index as usize {
             0 => String::new(),
             1 => BUILT_IN_THEME.to_string(),
             i => icon_themes().get(i - 2).map(|(id, _)| id.clone()).unwrap_or_default(),
@@ -59,14 +59,14 @@ Node {
     }
 
     fn choose_size() {
-        $.settings.taille = match $.page_size.selected_index as usize {
+        $.settings.text_size = match $.page_size.selected_index as usize {
             0 => String::new(),
             i => FONT_SIZES.get(i - 1).map_or(String::new(), |pt| pt.to_string()),
         };
     }
 
     fn choose_font() {
-        $.settings.police = match $.page_font.selected_index as usize {
+        $.settings.font_family = match $.page_font.selected_index as usize {
             0 => String::new(),
             _ => $.page_font.selected,
         };

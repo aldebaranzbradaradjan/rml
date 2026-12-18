@@ -69,35 +69,35 @@ async fn main() {
             Settings {
                 id: settings
                 file: "parametres.toml"
-                string langue: ""
+                string language: ""
                 string theme: "dracula"
-                string icones: ""
-                string police: ""
-                string taille: ""
+                string icons: ""
+                string font_family: ""
+                string text_size: ""
 
                 on_ready: {
                     $.settings.apply_theme();
                     $.settings.apply_font();
                     $.settings.apply_size();
-                    engine.set_icon_theme(&$.settings.icones);
+                    engine.set_icon_theme(&$.settings.icons);
                 }
-                on_taille_changed: $.settings.apply_size()
+                on_text_size_changed: $.settings.apply_size()
 
                 // The texts are made for 15 pixels (the font_size of most): scaled to the size
                 // chosen, else to that of the desktop.
                 fn apply_size() {
-                    let chosen = $.settings.taille.parse::<f32>().ok().map(|pt| pt * 96.0 / 72.0);
+                    let chosen = $.settings.text_size.parse::<f32>().ok().map(|pt| pt * 96.0 / 72.0);
                     let px = chosen.or_else(desktop_font_size).unwrap_or(15.0);
                     engine.set_text_scale(px / 15.0);
                 }
-                on_langue_changed: engine.set_language(language(&$.settings.langue))
+                on_language_changed: engine.set_language(language(&$.settings.language))
                 on_theme_changed: $.settings.apply_theme()
-                on_icones_changed: engine.set_icon_theme(&$.settings.icones)
-                on_police_changed: $.settings.apply_font()
+                on_icons_changed: engine.set_icon_theme(&$.settings.icons)
+                on_font_family_changed: $.settings.apply_font()
 
                 // The font chosen, else that of the system, else Noto Sans, built in.
                 fn apply_font() {
-                    let family = $.settings.police;
+                    let family = $.settings.font_family;
                     let loaded = (!family.is_empty() && engine.load_system_font("ui", &family))
                         || engine.load_system_font("ui", "sans-serif");
                     if !loaded {
@@ -198,7 +198,7 @@ async fn main() {
     ] {
         engine.add_language(language, texts).unwrap();
     }
-    let saved = engine.get_string_property_of_node("settings", "langue", String::new());
+    let saved = engine.get_string_property_of_node("settings", "language", String::new());
     engine.set_language(language(&saved));
 
     loop {
