@@ -13,6 +13,7 @@ pub mod names;
 mod paint_list;
 pub mod properties;
 mod timing;
+pub mod window;
 
 use arena::ArenaNodeId;
 pub use animation::Easing;

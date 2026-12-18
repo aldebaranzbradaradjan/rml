@@ -21,12 +21,13 @@ use tab_file::*;
 use times::*;
 
 fn window_conf() -> Conf {
-    Conf {
+    // Without the frame of the system: the application draws it (`BorderlessWindow`).
+    rml_core::window::conf(Conf {
         window_title: "Suivi du temps".to_owned(),
         window_width: 640,
         window_height: 540,
         ..Default::default()
-    }
+    })
 }
 
 #[macroquad::main(window_conf)]
@@ -50,7 +51,7 @@ async fn main() {
             number report: -1
             string times_file: ""
 
-            on_ready: $.palette.preset_alucard()
+            on_ready: $.palette.preset_dracula()
 
             fn open(screen: &str, report: f32) {
                 $.root.report = report;
@@ -73,50 +74,55 @@ async fn main() {
                 string start: ""
             }
 
-            Loader {
-                id: reports_loader
-                anchors: fill
-                active: $.root.screen == "reports"
+            // The frame of the window, drawn here (rml_core with the feature `borderless`).
+            BorderlessWindow {
+                title: tr("Suivi du temps")
 
-                Reports {
-                    id: reports_page
-                    on_open: open("tracker", $.reports_page.row)
-                    on_open_times: open("times", $.reports_page.row)
-                    on_open_settings: $.root.screen = "settings"
-                }
-            }
+                Loader {
+                    id: reports_loader
+                    anchors: fill
+                    active: $.root.screen == "reports"
 
-            Loader {
-                id: tracker_loader
-                anchors: fill
-                active: $.root.screen == "tracker"
-                on_loaded: $.tracker_page.open($.root.report, $.root.times_file)
-
-                Tracker {
-                    id: tracker_page
-                    on_close: $.root.screen = "reports"
-                    on_open_times: {
-                        $.root.back = "tracker";
-                        $.root.screen = "times";
+                    Reports {
+                        id: reports_page
+                        on_open: open("tracker", $.reports_page.row)
+                        on_open_times: open("times", $.reports_page.row)
+                        on_open_settings: $.root.screen = "settings"
                     }
                 }
-            }
 
-            Loader {
-                id: times_loader
-                anchors: fill
-                active: $.root.screen == "times"
-                on_loaded: $.times_page.open($.root.report, $.root.times_file)
+                Loader {
+                    id: tracker_loader
+                    anchors: fill
+                    active: $.root.screen == "tracker"
+                    on_loaded: $.tracker_page.open($.root.report, $.root.times_file)
 
-                Times { id: times_page  on_close: $.root.screen = $.root.back }
-            }
+                    Tracker {
+                        id: tracker_page
+                        on_close: $.root.screen = "reports"
+                        on_open_times: {
+                            $.root.back = "tracker";
+                            $.root.screen = "times";
+                        }
+                    }
+                }
 
-            Loader {
-                id: settings_loader
-                anchors: fill
-                active: $.root.screen == "settings"
+                Loader {
+                    id: times_loader
+                    anchors: fill
+                    active: $.root.screen == "times"
+                    on_loaded: $.times_page.open($.root.report, $.root.times_file)
 
-                Settings { id: settings_page  on_close: $.root.screen = "reports" }
+                    Times { id: times_page  on_close: $.root.screen = $.root.back }
+                }
+
+                Loader {
+                    id: settings_loader
+                    anchors: fill
+                    active: $.root.screen == "settings"
+
+                    Settings { id: settings_page  on_close: $.root.screen = "reports" }
+                }
             }
         }
     );

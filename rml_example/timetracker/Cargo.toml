@@ -5,7 +5,9 @@ edition = "2021"
 description = "The time spent on tasks, by report, in CSV files: an application written with RML"
 
 [dependencies]
-rml_core = { path = "../../rml_core" }
+# `borderless`: the application draws the frame of its window (see `[patch.crates-io]`
+# in the Cargo.toml of the workspace).
+rml_core = { path = "../../rml_core", features = ["borderless"] }
 rml_macros = { path = "../../rml_macros" }
 macroquad = "0.4.16"
 chrono = "0.4"

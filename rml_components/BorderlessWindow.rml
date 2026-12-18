@@ -1,0 +1,323 @@
+// The frame of the window, drawn by the application: a title bar to move the window
+// (double click: maximize), the buttons to minimize, maximize and close it, edges and
+// corners to resize it, rounded corners and a shadow. The content of the window is its
+// children.
+//
+// Only with the feature `borderless` of rml_core, which needs the fork of miniquad
+// (`rml_core::window`); give `rml_core::window::conf(…)` to `#[macroquad::main]`, for the
+// rounded corners and the shadow: the window is transparent, larger than what is seen by
+// the margin of the shadow, and the root of the application isn't painted, so this is one
+// of its children. The clicks in the margin don't go through to what is under it. Without
+// the feature, the system keeps its frame and this is only a container of the children.
+Node {
+    id: root_window
+    anchors: fill
+
+    string title: ""
+    bool framed: ::rml_core::window::BORDERLESS
+    // The window is transparent (`rml_core::window::conf`): rounded corners, a shadow.
+    bool transparent: false
+    // Maximized: no frame around, square corners, no shadow.
+    bool maximized: false
+    bool floating: $.root_window.framed && !$.root_window.maximized
+    number shadow_margin: if $.root_window.floating && $.root_window.transparent { ::rml_core::window::SHADOW_MARGIN } else { 0.0 }
+    number frame_width: if $.root_window.floating { 1.0 } else { 0.0 }
+    number corner: if $.root_window.floating && $.root_window.transparent { 8.0 } else { 0.0 }
+    number inner_corner: ($.root_window.corner - $.root_window.frame_width).max(0.0)
+    number bar_height: if $.root_window.framed { 32.0 } else { 0.0 }
+    // The width of the edges that resize the window, inside the frame and as much outside
+    // it in the margin of the shadow; and the side of its corners.
+    number grip: 10
+    number grip_outside: $.root_window.grip.min($.root_window.shadow_margin)
+    number grip_band: $.root_window.grip + $.root_window.grip_outside
+    number grip_corner: 2.0 * $.root_window.grip + $.root_window.grip_outside
+    // When the title bar was last pressed, for the double click.
+    number last_press: -1
+    // The area under the mouse (`edge` or `edge:n`), whose cursor is shown.
+    string hovered_area: ""
+
+    on_ready: {
+        ::rml_core::window::set_borderless($.root_window.framed);
+        $.root_window.transparent = ::rml_core::window::transparent();
+    }
+    // Where the system sees the window.
+    on_shadow_margin_changed: ::rml_core::window::set_frame_extents($.root_window.shadow_margin)
+
+    fn grab(edge: &str) {
+        ::rml_core::window::start_resize(edge);
+    }
+
+    fn hover(area: &str) {
+        $.root_window.hovered_area = area.to_string();
+        ::rml_core::window::set_cursor(area.split(':').next().unwrap_or_default());
+    }
+
+    // The mouse left the area: the default cursor, unless it is already on another one.
+    fn unhover(area: &str) {
+        if $.root_window.hovered_area == area {
+            $.root_window.hovered_area = String::new();
+            ::rml_core::window::set_cursor("default");
+        }
+    }
+
+    Timer {
+        interval: 0.1
+        running: $.root_window.framed
+        on_tick: {
+            let maximized = ::rml_core::window::maximized();
+            if maximized != $.root_window.maximized {
+                $.root_window.maximized = maximized;
+            }
+        }
+    }
+
+    // What is seen of the window: the frame, this color around the background.
+    Rectangle {
+        id: root_window_frame
+        anchors: fill
+        margins: $.root_window.shadow_margin
+        color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
+        radius: $.root_window.corner
+        shadow_blur: if $.root_window.shadow_margin > 0.0 { 18.0 } else { 0.0 }
+        shadow_y: 5
+        shadow_spread: -1
+        shadow_color: rgba(0, 0, 0, 110)
+
+        Rectangle {
+            anchors: fill
+            margins: $.root_window.frame_width
+            radius: $.root_window.inner_corner
+            color: $.palette_color("background", Color::from_rgba(239, 241, 245, 255))
+        }
+
+        Children {
+            id: root_window_content
+            anchors: fill
+            margins: $.root_window.frame_width
+            top_margin: $.root_window.frame_width + $.root_window.bar_height
+        }
+
+        Node {
+            id: root_window_bar
+            visible: $.root_window.framed
+            anchors: top | left | right
+            margins: $.root_window.frame_width
+            height: $.root_window.bar_height
+
+            // Its top corners rounded as the window's, the bottom ones square.
+            Rectangle {
+                anchors: fill
+                radius: $.root_window.inner_corner
+                color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
+            }
+            Rectangle {
+                anchors: bottom | left | right
+                height: $.root_window.bar_height / 2.0
+                color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
+            }
+
+            MouseArea {
+                anchors: fill
+                on_mouse_down: {
+                    let now = ::macroquad::time::get_time() as f32;
+                    if now - $.root_window.last_press < 0.4 {
+                        $.root_window.last_press = -1.0;
+                        ::rml_core::window::toggle_maximize();
+                    } else {
+                        $.root_window.last_press = now;
+                        ::rml_core::window::start_move();
+                    }
+                }
+            }
+
+            Text {
+                anchors: center
+                max_width: $.root_window_bar.computed_width - 2.0 * 3.0 * 46.0
+                elide: right
+                font_size: 14
+                color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
+                text: $.root_window.title
+            }
+
+            // The buttons, from the right: close, maximize, minimize.
+            Rectangle {
+                id: root_window_close
+                anchors: top | right
+                width: 46
+                height: $.root_window.bar_height
+                radius: $.root_window.inner_corner
+                bool hovered: false
+                color: if $.root_window_close.hovered { $.palette_color("danger", Color::from_rgba(217, 68, 68, 255)) }
+                    else { rgba(0, 0, 0, 0) }
+                // Only its top right corner rounded, as the window's.
+                Rectangle {
+                    anchors: top | bottom | left
+                    width: $.root_window.inner_corner
+                    color: $.root_window_close.color
+                }
+                Rectangle {
+                    anchors: bottom | left | right
+                    height: $.root_window.inner_corner
+                    color: $.root_window_close.color
+                }
+                Text {
+                    anchors: center
+                    font_size: 18
+                    color: if $.root_window_close.hovered { WHITE }
+                        else { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
+                    text: "×"
+                }
+                MouseArea {
+                    anchors: fill
+                    on_click: ::rml_core::window::close()
+                    on_mouse_enter: $.root_window_close.hovered = true
+                    on_mouse_leave: $.root_window_close.hovered = false
+                }
+            }
+
+            Rectangle {
+                id: root_window_maximize
+                anchors: top | right
+                right_margin: 46
+                width: 46
+                height: $.root_window.bar_height
+                bool hovered: false
+                color: if $.root_window_maximize.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
+                    else { rgba(0, 0, 0, 0) }
+                Rectangle {
+                    anchors: center
+                    width: 10
+                    height: 10
+                    // rounded: drawn with its four sides (a square border loses two of them)
+                    radius: 1
+                    color: rgba(0, 0, 0, 0)
+                    border_width: 1
+                    border_color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
+                }
+                MouseArea {
+                    anchors: fill
+                    on_click: ::rml_core::window::toggle_maximize()
+                    on_mouse_enter: $.root_window_maximize.hovered = true
+                    on_mouse_leave: $.root_window_maximize.hovered = false
+                }
+            }
+
+            Rectangle {
+                id: root_window_minimize
+                anchors: top | right
+                right_margin: 92
+                width: 46
+                height: $.root_window.bar_height
+                bool hovered: false
+                color: if $.root_window_minimize.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
+                    else { rgba(0, 0, 0, 0) }
+                Rectangle {
+                    anchors: center
+                    width: 10
+                    height: 1
+                    color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
+                }
+                MouseArea {
+                    anchors: fill
+                    on_click: ::rml_core::window::minimize()
+                    on_mouse_enter: $.root_window_minimize.hovered = true
+                    on_mouse_leave: $.root_window_minimize.hovered = false
+                }
+            }
+        }
+    }
+
+    // The edges and the corners, over the content; the edges stop where the corners
+    // begin. The top corners in L, not to cover the buttons. Not when maximized.
+    Node {
+        id: root_window_edges
+        visible: $.root_window.floating
+        anchors: fill
+        margins: $.root_window.shadow_margin - $.root_window.grip_outside
+
+        MouseArea {
+            anchors: top | left | right
+            left_margin: $.root_window.grip_corner
+            right_margin: $.root_window.grip_corner
+            height: $.root_window.grip_band
+            on_mouse_down: $.root_window.grab("top")
+            on_mouse_enter: $.root_window.hover("top")
+            on_mouse_leave: $.root_window.unhover("top")
+        }
+        MouseArea {
+            anchors: bottom | left | right
+            left_margin: $.root_window.grip_corner
+            right_margin: $.root_window.grip_corner
+            height: $.root_window.grip_band
+            on_mouse_down: $.root_window.grab("bottom")
+            on_mouse_enter: $.root_window.hover("bottom")
+            on_mouse_leave: $.root_window.unhover("bottom")
+        }
+        MouseArea {
+            anchors: left | top | bottom
+            top_margin: $.root_window.grip_corner
+            bottom_margin: $.root_window.grip_corner
+            width: $.root_window.grip_band
+            on_mouse_down: $.root_window.grab("left")
+            on_mouse_enter: $.root_window.hover("left")
+            on_mouse_leave: $.root_window.unhover("left")
+        }
+        MouseArea {
+            anchors: right | top | bottom
+            top_margin: $.root_window.grip_corner
+            bottom_margin: $.root_window.grip_corner
+            width: $.root_window.grip_band
+            on_mouse_down: $.root_window.grab("right")
+            on_mouse_enter: $.root_window.hover("right")
+            on_mouse_leave: $.root_window.unhover("right")
+        }
+        MouseArea {
+            anchors: top | left
+            width: $.root_window.grip_corner
+            height: $.root_window.grip_band
+            on_mouse_down: $.root_window.grab("top_left")
+            on_mouse_enter: $.root_window.hover("top_left:1")
+            on_mouse_leave: $.root_window.unhover("top_left:1")
+        }
+        MouseArea {
+            anchors: top | left
+            width: $.root_window.grip_band
+            height: $.root_window.grip_corner
+            on_mouse_down: $.root_window.grab("top_left")
+            on_mouse_enter: $.root_window.hover("top_left:2")
+            on_mouse_leave: $.root_window.unhover("top_left:2")
+        }
+        MouseArea {
+            anchors: top | right
+            width: $.root_window.grip_corner
+            height: $.root_window.grip_band
+            on_mouse_down: $.root_window.grab("top_right")
+            on_mouse_enter: $.root_window.hover("top_right:1")
+            on_mouse_leave: $.root_window.unhover("top_right:1")
+        }
+        MouseArea {
+            anchors: top | right
+            width: $.root_window.grip_band
+            height: $.root_window.grip_corner
+            on_mouse_down: $.root_window.grab("top_right")
+            on_mouse_enter: $.root_window.hover("top_right:2")
+            on_mouse_leave: $.root_window.unhover("top_right:2")
+        }
+        MouseArea {
+            anchors: bottom | left
+            width: $.root_window.grip_corner
+            height: $.root_window.grip_corner
+            on_mouse_down: $.root_window.grab("bottom_left")
+            on_mouse_enter: $.root_window.hover("bottom_left")
+            on_mouse_leave: $.root_window.unhover("bottom_left")
+        }
+        MouseArea {
+            anchors: bottom | right
+            width: $.root_window.grip_corner
+            height: $.root_window.grip_corner
+            on_mouse_down: $.root_window.grab("bottom_right")
+            on_mouse_enter: $.root_window.hover("bottom_right")
+            on_mouse_leave: $.root_window.unhover("bottom_right")
+        }
+    }
+}

@@ -16,6 +16,13 @@ use std::sync::OnceLock;
 pub fn draw_root(engine: &mut RmlEngine) {
     // Left non-empty only if a previous frame was interrupted.
     engine.clip_stack.clear();
+    // The window shows what is under it where nothing is drawn (`BorderlessWindow`): the
+    // root isn't painted, its children are.
+    let transparent = crate::window::transparent();
+    if transparent {
+        // macroquad cleared the window in black
+        clear_background(Color::from_rgba(0, 0, 0, 0));
+    }
 
     let layout = Stopwatch::start();
     engine.set_draw_dpi(screen_dpi_scale());
@@ -28,7 +35,9 @@ pub fn draw_root(engine: &mut RmlEngine) {
     let g = draw_box(engine, root);
     let color = faded(engine.color_of(root, names().color, RED), engine.opacity_of(root));
     let mut painter = Painter::new();
-    draw_rectangle(g.x, g.y, g.width, g.height, color);
+    if !transparent {
+        draw_rectangle(g.x, g.y, g.width, g.height, color);
+    }
 
     engine.refresh_paint_list();
     let (overlays, end) = (engine.paint.overlays_start, engine.paint.ops.len());
@@ -43,7 +52,7 @@ pub fn draw_root(engine: &mut RmlEngine) {
         paint_op(engine, engine.paint.ops[i], &mut painter);
     }
     pass2.add_to(&mut engine.t_draw_pass2);
-    painter.use_shapes_material();
+    painter.finish();
     engine.publish_drive_state();
 }
 
@@ -68,7 +77,7 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
     for op in ops {
         paint_op(engine, op, &mut painter);
     }
-    painter.use_shapes_material();
+    painter.finish();
 }
 
 /// The state of a drawing from one step to the next.
@@ -78,6 +87,9 @@ struct Painter {
     /// The material in use. It is switched only when it changes: what follows with the same
     /// one goes in the same draw call, and macroquad isn't called before each text.
     material: InUse,
+    /// The window is transparent ([`crate::window::transparent`]): what the compositor shows
+    /// behind it depends on the alpha drawn, which macroquad's material gets wrong.
+    transparent: bool,
 }
 
 /// The materials of the drawing.
@@ -85,7 +97,8 @@ struct Painter {
 enum InUse {
     /// Macroquad's, for the shapes, the texts and the textures in the window.
     Macroquad,
-    /// The same drawing in the texture of a rounded clip ([`TEXTURE_SHAPES`]).
+    /// The same drawing in the texture of a rounded clip, or in a transparent window
+    /// ([`TEXTURE_SHAPES`]).
     TextureShapes,
     RoundedRect,
     Shadow,
@@ -95,12 +108,19 @@ impl Painter {
     /// Start drawing, with macroquad's material.
     fn new() -> Self {
         gl_use_default_material();
-        Self { rounded_clips: Vec::new(), material: InUse::Macroquad }
+        let transparent = crate::window::transparent();
+        Self { rounded_clips: Vec::new(), material: InUse::Macroquad, transparent }
+    }
+
+    /// End the drawing: macroquad's material again, for what the application draws after.
+    fn finish(self) {
+        gl_use_default_material();
     }
 
     /// Draw shapes, texts and textures from now on.
     fn use_shapes_material(&mut self) {
-        let wanted = if self.rounded_clips.is_empty() { InUse::Macroquad } else { InUse::TextureShapes };
+        let in_window = self.rounded_clips.is_empty() && !self.transparent;
+        let wanted = if in_window { InUse::Macroquad } else { InUse::TextureShapes };
         if self.material == wanted {
             return;
         }
@@ -649,8 +669,9 @@ void main() {
 }"#;
 
 /// The fragment shader of macroquad's shapes. Macroquad's material blends the alpha as a
-/// color, which makes a texture see-through under a translucent shape or the edge of a
-/// letter: it is used with the blending of [`load_blended_material`] instead.
+/// color, which makes a texture (or a transparent window) see-through under a translucent
+/// shape or the edge of a letter: it is used with the blending of [`load_blended_material`]
+/// instead.
 const TEXTURED_FRAGMENT: &str = r#"#version 100
 varying lowp vec2 uv;
 varying lowp vec4 color;
