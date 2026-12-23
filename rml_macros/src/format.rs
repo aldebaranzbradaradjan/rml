@@ -179,6 +179,35 @@ fn diagnose_dollar(
         },
         Some(prop) => (node.clone(), prop.to_string()),
     };
+    // A path of nodes (`$.p.header.title.text`): the nodes it goes through, then what failed.
+    let (owner, prop, more) = {
+        let (mut owner, mut at) = (owner, 1);
+        while let (Some(segment), true) = (path.get(at), at + 1 < path.len()) {
+            match path_step(&owner, segment, path.get(at + 1).map(String::as_str), pm, nh) {
+                Step::Node(next) => (owner, at) = (next, at + 1),
+                _ => break,
+            }
+        }
+        let prop = if at == 1 { prop } else { path[at].clone() };
+        (owner, prop, at + 1 < path.len())
+    };
+    if more && !path[1..].iter().any(|s| s == "[..]" || s == "model" || s == "childrens" || s == "flat_childrens") {
+        // `prop` is followed by more: a node of the path, misspelled. The nodes under
+        // `owner`, by the id they were written with, and those of its component.
+        let prefix = format!("{owner}_");
+        let mut under = Vec::new();
+        let mut level: Vec<&String> = children_of(&owner, nh).iter().collect();
+        while !level.is_empty() {
+            under.extend(level.iter().map(|c| local_name(c, pm)));
+            level = level.iter().flat_map(|c| children_of(c, nh)).collect();
+        }
+        let nodes = nh.iter().filter_map(|(id, _)| id.strip_prefix(&prefix)).chain(under);
+        let hint = crate::structs::closest_match(&prop, nodes).map(|c| format!(" — did you mean `{}`?", c)).unwrap_or_default();
+        return format!(
+            "`{}` has no property `{}`, and no node `{}` under it (in `{}`){}",
+            local_name(&owner, pm), prop, prop, shown, hint
+        );
+    }
     let key = format!("{}.{}", owner, prop);
     if declared.contains(&key) {
         return format!(
@@ -241,6 +270,222 @@ fn transform_slice(
     result.into_iter().collect()
 }
 
+/// The id a node was written with: its id, or the one it had before it got another
+/// because it is written in several branches (`p_status` → `status`, see `qualify_ids`).
+fn local_name<'a>(id: &'a str, pm: &'a HashMap<String, AbstractValue>) -> &'a str {
+    path_name(id, pm, true)
+}
+
+/// The name a path finds node `id` by: the id it was written with (`p_status` → `status`,
+/// see `qualify_ids`); with `components`, the name of a node of a component instance in
+/// its component too (`b1_icon` → `icon`).
+fn path_name<'a>(id: &'a str, pm: &'a HashMap<String, AbstractValue>, components: bool) -> &'a str {
+    match pm.get(&format!("__local.{id}")) {
+        Some(AbstractValue::String(local)) => local,
+        _ => match pm.get(&format!("__clocal.{id}")) {
+            Some(AbstractValue::String(local)) if components => local,
+            _ => id,
+        },
+    }
+}
+
+fn children_of<'a>(id: &str, nh: &'a [(String, Vec<String>)]) -> &'a [String] {
+    nh.iter().find(|(node, _)| node == id).map_or(&[], |(_, children)| children.as_slice())
+}
+
+fn parent_of<'a>(id: &str, nh: &'a [(String, Vec<String>)]) -> Option<&'a str> {
+    nh.iter().find(|(_, children)| children.iter().any(|c| c == id)).map(|(node, _)| node.as_str())
+}
+
+/// The nodes under `id` named `name` (see `path_name`), at any depth, but not those under
+/// one of them: `a { Column { b } Row { Column { b } } }` gives both `b`, `a { b { b } }` the
+/// outer one. More than one is ambiguous.
+fn descendants_named(id: &str, name: &str, components: bool, pm: &HashMap<String, AbstractValue>, nh: &[(String, Vec<String>)]) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack: Vec<&String> = children_of(id, nh).iter().rev().collect();
+    while let Some(node) = stack.pop() {
+        if path_name(node, pm, components) == name {
+            found.push(node.clone());
+        } else {
+            stack.extend(children_of(node, nh).iter().rev());
+        }
+    }
+    found
+}
+
+/// One step of a path of nodes, from node `from` to its part `segment`.
+enum Step {
+    Node(String),
+    /// Several nodes, under the node given.
+    Ambiguous(String, Vec<String>),
+    /// A step that names nothing: the message.
+    Invalid(String),
+    None,
+}
+
+/// `segment` after node `from` in a path: a property of `from` comes first; then the node
+/// under `from` named `segment`, written so or so named in its component (an error when
+/// there are two, see `descendants_named`); then the node `{from}_{segment}` under `from`.
+/// `next`: the segment after `segment`, if any.
+fn path_step(from: &str, segment: &str, next: Option<&str>, pm: &HashMap<String, AbstractValue>, nh: &[(String, Vec<String>)]) -> Step {
+    // `parent` goes up one node; `this` stays (`$.this` is the node the code is written in).
+    match segment {
+        "parent" => {
+            return match parent_of(from, nh) {
+                Some(parent) => Step::Node(parent.to_string()),
+                None => Step::Invalid(format!("`{}` has no parent: it is the root", local_name(from, pm))),
+            }
+        }
+        "this" => return Step::Invalid("`this` only starts a path: `$.this.…`".to_string()),
+        _ => {}
+    }
+    if matches!(segment, "model" | "childrens" | "flat_childrens") {
+        return Step::None;
+    }
+    let node = || {
+        match descendants_named(from, segment, true, pm, nh).as_slice() {
+            [] => {}
+            [one] => return Step::Node(one.clone()),
+            many => return Step::Ambiguous(from.to_string(), many.to_vec()),
+        }
+        let joined = format!("{from}_{segment}");
+        let mut above = parent_of(&joined, nh);
+        while let Some(node) = above {
+            if node == from {
+                return Step::Node(joined);
+            }
+            above = parent_of(node, nh);
+        }
+        Step::None
+    };
+    // A property of the same name as the node: the property (`$.b1.color.r`, a field of the
+    // color), unless what follows is a property or a node of the node, not of the value
+    // (`$.b1.icon.size`: the node `icon` of a Button, which has a property `icon` too).
+    if pm.contains_key(&format!("{from}.{segment}")) {
+        let of_node = |n: &str, next: &str| pm.contains_key(&format!("{n}.{next}")) || descendants_named(n, next, true, pm, nh).len() == 1;
+        return match (node(), next) {
+            (Step::Node(n), Some(next)) if of_node(&n, next) => Step::Node(n),
+            // Several nodes of that name, and what follows is of one of them.
+            (Step::Ambiguous(under, many), Some(next)) if many.iter().any(|n| of_node(n, next)) => Step::Ambiguous(under, many),
+            _ => Step::None,
+        };
+    }
+    node()
+}
+
+/// The node `name` stands for in code written in node `scope` ("" for the root), when no
+/// node has that id but nodes were written with it in several branches: the one in `scope`
+/// or under it, else under its parent, and so on; two at the same step are ambiguous.
+fn nearest_named(name: &str, scope: &str, pm: &HashMap<String, AbstractValue>, nh: &[(String, Vec<String>)]) -> Step {
+    let root = nh.last().map(|(id, _)| id.as_str()).unwrap_or("");
+    let mut at = if scope.is_empty() || !is_node(scope, pm, nh) { root } else { scope };
+    loop {
+        if path_name(at, pm, false) == name && at != name {
+            return Step::Node(at.to_string());
+        }
+        // Not into the component instances: `$.icon` alone is no node of a Button.
+        match descendants_named(at, name, false, pm, nh).as_slice() {
+            [] => {}
+            [one] => return Step::Node(one.clone()),
+            many => return Step::Ambiguous(at.to_string(), many.to_vec()),
+        }
+        match parent_of(at, nh) {
+            Some(parent) => at = parent,
+            None => return Step::None,
+        }
+    }
+}
+
+fn ambiguous_error(what: &str, under: &str, nodes: &[String], pm: &HashMap<String, AbstractValue>, nh: &[(String, Vec<String>)], span: Span) -> syn::Error {
+    // A way to name each one: through its nearest ancestor with an id written in the file
+    // (not `generated_id_N`), below `under` where they were found; else by its own id, unless
+    // it got another one (`a_b_2`, see `qualify_ids`).
+    let way = |n: &str| {
+        let mut at = parent_of(n, nh);
+        while let Some(p) = at.filter(|p| p.starts_with("generated_id_")) {
+            at = parent_of(p, nh);
+        }
+        match at {
+            Some(a) if a != under => Some(format!("`$.{}.{}`", local_name(a, pm), local_name(n, pm))),
+            _ if !pm.contains_key(&format!("__local.{n}")) => Some(format!("`$.{n}`")),
+            _ => None,
+        }
+    };
+    let ways: Vec<Option<String>> = nodes.iter().map(|n| way(n)).collect();
+    let distinct = ways.iter().flatten().collect::<std::collections::HashSet<_>>().len() == nodes.len();
+    let name = local_name(&nodes[0], pm);
+    let msg = if distinct {
+        let ways: Vec<String> = ways.into_iter().flatten().collect();
+        format!("`{what}` names several nodes: write the path of the one you mean ({})", ways.join(", "))
+    } else {
+        format!(
+            "`{what}` names several nodes `{name}`, which no path tells apart: give an id to a node \
+             between each one and the start of the path (the Column, Row… around it), then write \
+             `$.that_id.{name}`"
+        )
+    };
+    syn::Error::new(span, msg)
+}
+
+/// A path of nodes at `i`, `node` being its first segment (`this` and `parent` resolved):
+/// `$.p.status.value` (`status` the nearest node under `p` written with that id), `$.status`
+/// written in several branches (the nearest one to the code, written in node `scope`),
+/// `$.list.vsb.value` (the node `root_vsb` of the component `list` is an instance of). The
+/// tokens with the path made one node id (`$.p_status.value`), and the number of tokens
+/// they no longer have; None without a path; an error for a path that names several nodes.
+fn fold_node_path(
+    t: &[TokenTree],
+    i: usize,
+    node: &str,
+    scope: &str,
+    pm: &HashMap<String, AbstractValue>,
+    nh: &[(String, Vec<String>)],
+) -> Option<Result<(Vec<TokenTree>, usize), syn::Error>> {
+    if node.is_empty() {
+        return None;
+    }
+    let span = t[i].span();
+    let mut joined = node.to_string();
+    let mut changed = false;
+    if !is_node(node, pm, nh) {
+        match nearest_named(node, scope, pm, nh) {
+            Step::Node(found) => (joined, changed) = (found, true),
+            Step::Ambiguous(under, many) => return Some(Err(ambiguous_error(node, &under, &many, pm, nh, span))),
+            Step::Invalid(msg) => return Some(Err(syn::Error::new(span, msg))),
+            Step::None => return None,
+        }
+    }
+    let mut j = i + 3;
+    while let (Some(()), Some(segment), Some(())) = (
+        t.get(j).and_then(|tt| is_punct(tt, '.')),
+        t.get(j + 1).and_then(as_ident),
+        t.get(j + 2).and_then(|tt| is_punct(tt, '.')),
+    ) {
+        let next = t.get(j + 3).and_then(as_ident);
+        match path_step(&joined, &segment, next.as_deref(), pm, nh) {
+            Step::Node(next) => (joined, j) = (next, j + 2),
+            Step::Ambiguous(under, many) => return Some(Err(ambiguous_error(&format!("{}.{segment}", local_name(&joined, pm)), &under, &many, pm, nh, span))),
+            Step::Invalid(msg) => return Some(Err(syn::Error::new(span, msg))),
+            Step::None => break,
+        }
+    }
+    (changed || j > i + 3).then(|| {
+        let mut folded = vec![t[i].clone(), t[i + 1].clone(), TokenTree::Ident(proc_macro2::Ident::new(&joined, t[i + 2].span()))];
+        folded.extend_from_slice(&t[j..]);
+        Ok((folded, j - (i + 3)))
+    })
+}
+
+/// The number of tokens of `$.a.b.c` at `i` (a path of identifiers), for an error that
+/// replaces all of it.
+fn dollar_path_len(t: &[TokenTree], i: usize) -> usize {
+    let mut j = i + 3;
+    while t.get(j).and_then(|tt| is_punct(tt, '.')).is_some() && t.get(j + 1).and_then(as_ident).is_some() {
+        j += 2;
+    }
+    j - i
+}
+
 /// Returns `Some((replacement_ts, tokens_consumed))` when a `$.` pattern starts at `i`.
 /// `keep`: an assignment keeps the binding of the property it writes (component files).
 fn try_dollar(
@@ -257,9 +502,9 @@ fn try_dollar(
     is_punct(t.get(i + 1)?, '.')?;
     let raw_node = as_ident(t.get(i + 2)?)?;
 
-    // --- palette helpers: $.palette_color("name", fallback) / $.palette_number(...) / $.palette_string(...) ---
+    // --- palette helpers: $.palette_color("name", fallback) / $.palette_number(...) / $.palette_string(...) / $.palette_bool(...) ---
     // These 4-token patterns ($  .  fn_name  (args)) bypass the normal $.node.prop flow.
-    if matches!(raw_node.as_str(), "palette_color" | "palette_number" | "palette_string") {
+    if matches!(raw_node.as_str(), "palette_color" | "palette_number" | "palette_string" | "palette_bool") {
         if let Some(TokenTree::Group(args)) = t.get(i + 3) {
             if args.delimiter() == Delimiter::Parenthesis {
                 let fn_name_ident = proc_macro2::Ident::new(&raw_node, dollar_span);
@@ -276,6 +521,17 @@ fn try_dollar(
         "parent" => parent_id.to_string(),
         other => other.to_string(),
     };
+
+    // --- a path of nodes: `$.list.vsb.value` is `$.list_vsb.value` (see `fold_node_path`).
+    match fold_node_path(t, i, &node_id, this_id, pm, nh) {
+        Some(Ok((folded, skipped))) => {
+            let (ts, consumed) = try_dollar(&folded, 0, this_id, parent_id, pm, nh, keep)?;
+            return Some((ts, consumed + skipped));
+        }
+        Some(Err(e)) => return Some((e.to_compile_error(), dollar_path_len(t, i))),
+        None => {}
+    }
+
     is_punct(t.get(i + 3)?, '.')?;
     let prop = as_ident(t.get(i + 4)?)?;
 
@@ -314,6 +570,28 @@ fn try_dollar(
     // they'll be handled later by the per-node transform with the actual ids.
     if node_id.is_empty() {
         return None;
+    }
+
+    // --- a shared model: $.model.lock::<M>(), $.model.replace(m) ---
+    if matches!(prop.as_str(), "lock" | "replace") && !is_node(&node_id, pm, nh) {
+        let mut at = i + 5;
+        let mut turbofish = TokenStream::new();
+        while prop == "lock" && at < t.len() && !matches!(&t[at], TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis) {
+            turbofish.extend([t[at].clone()]);
+            at += 1;
+        }
+        if let Some(TokenTree::Group(args)) = t.get(at) {
+            let raw: Vec<TokenTree> = args.stream().into_iter().collect();
+            let args: Vec<TokenStream> =
+                split_comma_args(&raw).iter().map(|arg| transform_slice(arg, this_id, parent_id, pm, nh)).collect();
+            let receiver = quote! { engine.shared_model(#node_id) };
+            let code = match shared_model_call(receiver, &node_id, &prop, turbofish, &args, pm, dollar_span) {
+                Some(Ok(code)) => code,
+                Some(Err(e)) => e.to_compile_error(),
+                None => return None,
+            };
+            return Some((code, at + 1 - i));
+        }
     }
 
     // --- a model: $.model.add(…), get, set, notify, remove, row_count ---
@@ -363,6 +641,15 @@ fn try_dollar(
     let key = format!("{}.{}", node_id, prop);
     let after = i + 5;
 
+    // --- signal: $.node.signal() emits it ---
+    if pm.contains_key(&format!("__signal.{node_id}.{prop}")) {
+        if let Some(TokenTree::Group(args)) = t.get(i + 5) {
+            if args.delimiter() == Delimiter::Parenthesis && args.stream().is_empty() {
+                return Some((quote_spanned! { dollar_span => emit(engine, #id_tok, #prop) }, 6));
+            }
+        }
+    }
+
     // --- function call: $.node.fn_name(args) ---
     // A function of the component `node` is an instance of (`__component_fn.{node_id}_{prop}`
     // in pm) comes first, then a global function (`__fn.{prop}`), called by its simple name.
@@ -374,7 +661,18 @@ fn try_dollar(
             let maybe_fn_name: Option<String> = if is_own {
                 Some(own_fn)
             } else if pm.contains_key(&format!("__fn.{}", prop)) {
-                // Global (main-file) function: call by simple name.
+                // Global (main-file) function: call by simple name, through the root of the
+                // input, where it is declared: `$.other.helper()` would hide that `other`
+                // plays no part.
+                if let Some(AbstractValue::String(owner)) = pm.get(&format!("__fn_node.{prop}")) {
+                    if *owner != node_id && owner != local_name(&node_id, pm) {
+                        let msg = format!(
+                            "`{prop}` is not a fn of `{}`: it is written in `{owner}`, call it `$.{owner}.{prop}(…)` or `{prop}(…)`",
+                            local_name(&node_id, pm),
+                        );
+                        return Some((quote_spanned! { dollar_span => compile_error!(#msg) }, 6));
+                    }
+                }
                 Some(prop.clone())
             } else if !pm.contains_key(&key) {
                 // Not a known property → assume component function with prefixed name.
@@ -446,7 +744,7 @@ fn model_call(model: &str, method: &str, args: &[TokenStream], pm: &HashMap<Stri
     };
     let error = |message: String| quote_spanned! { span => compile_error!(#message) };
     match (method, args) {
-        ("row_count", []) => quote! { engine.model_row_count(#model) },
+        ("row_count", []) => quote! {{ engine.model_track(#model); engine.model_row_count(#model) }},
         ("add", pairs) if !pairs.is_empty() && pairs.len() % 2 == 0 => {
             let roles = pairs.chunks(2).map(|pair| {
                 let (role, value) = (&pair[0], &pair[1]);
@@ -475,6 +773,7 @@ fn model_call(model: &str, method: &str, args: &[TokenStream], pm: &HashMap<Stri
             let r = row(r);
             quote! {{
                 let _rml_row = #r;
+                engine.model_track(#model);
                 match engine.model_get_cell(#model, _rml_row, 0, #role) { #value => _rml_v, _ => #default }
             }}
         }
@@ -650,12 +949,12 @@ fn try_childrens_assign(
             );
             let ts = match av {
                 AbstractValue::Number(_) => quote! {{
-                    let _rml_tmp = #val_ts;
+                    let _rml_tmp = ::rml_core::IntoNumber::into_number(#val_ts);
                     let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                     engine.#setter(&_rml_cid, #prop, AbstractValue::Number(_rml_tmp));
                 }},
                 AbstractValue::String(_) => quote! {{
-                    let _rml_tmp = (#val_ts).to_string();
+                    let _rml_tmp = ::rml_core::IntoText::into_text(#val_ts);
                     let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                     engine.#setter(&_rml_cid, #prop, AbstractValue::String(_rml_tmp));
                 }},
@@ -686,13 +985,13 @@ fn try_childrens_assign(
                     AbstractValue::Number(_) => quote! {{
                         let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                         engine.#setter(&_rml_cid, #prop, AbstractValue::Number(
-                            engine.get_number_property_of_node(&_rml_cid, #prop, 0.0) #op_ts (#val_ts)
+                            engine.get_number_property_of_node(&_rml_cid, #prop, 0.0) #op_ts ::rml_core::IntoNumber::into_number(#val_ts)
                         ));
                     }},
                     AbstractValue::String(_) if op == '+' => quote! {{
                         let _rml_cid = engine.#nth_fn(#id_tok, (#idx_ts) as usize);
                         engine.#setter(&_rml_cid, #prop, AbstractValue::String(
-                            format!("{}{}", engine.get_string_property_of_node(&_rml_cid, #prop, "".to_string()), #val_ts)
+                            engine.get_string_property_of_node(&_rml_cid, #prop, "".to_string()) + &::rml_core::IntoText::into_text(#val_ts)
                         ));
                     }},
                     _ => quote! { compile_error!("Compound assignment not supported for this type") },
@@ -797,11 +1096,11 @@ fn make_setter(node_id: &str, prop: &str, av: &AbstractValue, value: TokenStream
     let id_tok = NodeId(node_id);
     match av {
         AbstractValue::Number(_) => quote! {{
-            let _rml_tmp = #value;
+            let _rml_tmp = ::rml_core::IntoNumber::into_number(#value);
             engine.#setter(#id_tok, #prop, AbstractValue::Number(_rml_tmp));
         }},
         AbstractValue::String(_) => quote! {{
-            let _rml_tmp = (#value).to_string();
+            let _rml_tmp = ::rml_core::IntoText::into_text(#value);
             engine.#setter(#id_tok, #prop, AbstractValue::String(_rml_tmp));
         }},
         AbstractValue::Bool(_) => quote! {{
@@ -832,14 +1131,14 @@ fn make_compound_setter(
             engine.#setter(
                 #id_tok, #prop,
                 AbstractValue::Number(
-                    engine.get_number_property_of_node(#id_tok, #prop, 0.0) #op_ts (#value)
+                    engine.get_number_property_of_node(#id_tok, #prop, 0.0) #op_ts ::rml_core::IntoNumber::into_number(#value)
                 )
             );
         },
         AbstractValue::String(_) if op == '+' => quote! {
             engine.#setter(
                 #id_tok, #prop,
-                AbstractValue::String(format!("{}{}", engine.get_string_property_of_node(#id_tok, #prop, "".to_string()), #value))
+                AbstractValue::String(engine.get_string_property_of_node(#id_tok, #prop, "".to_string()) + &::rml_core::IntoText::into_text(#value))
             );
         },
         _ => quote! { compile_error!("Compound assignment not supported for this type") },
@@ -884,6 +1183,347 @@ fn as_ident(tt: &TokenTree) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
+// The `run` block of a ThreadRunner
+// ---------------------------------------------------------------------------
+
+/// The variable holding the shared value of `$.node.prop` in a thread.
+pub fn shared_var(node: &str, prop: &str) -> proc_macro2::Ident {
+    format_ident!("__rml_shared_{}_{}", node, prop)
+}
+
+/// The Rust type of a `mutex` property, for its guard and its reads.
+fn shared_type(av: &AbstractValue) -> TokenStream {
+    match av {
+        AbstractValue::Number(_) => quote! { f32 },
+        AbstractValue::Bool(_) => quote! { bool },
+        AbstractValue::Color(_) => quote! { Color },
+        _ => quote! { String },
+    }
+}
+
+/// The value of a `mutex` property from the code assigned to it.
+fn shared_value(av: &AbstractValue, value: TokenStream) -> TokenStream {
+    match av {
+        AbstractValue::Number(_) => quote! { AbstractValue::Number(::rml_core::IntoNumber::into_number(#value)) },
+        AbstractValue::Bool(_) => quote! { AbstractValue::Bool(#value) },
+        AbstractValue::Color(_) => quote! { AbstractValue::Color(#value) },
+        _ => quote! { AbstractValue::String(::rml_core::IntoText::into_text(#value)) },
+    }
+}
+
+/// The `run` block of ThreadRunner `this_id`, for a thread: neither `engine` nor the
+/// properties of the engine there. `$.node.prop` of a `mutex` property reads and writes its
+/// shared value (`$.node.prop.lock()` takes its lock), `$.node.signal()` emits a signal,
+/// `$.this.cancelled()`, `wait()` and `wait_timeout(ms)` ask the job. Returns the code and
+/// the `mutex` properties it uses, as `(node, prop)`: their shared values are taken by
+/// `start()` and moved into the thread.
+pub fn transform_thread_tokens(
+    input: TokenStream,
+    this_id: &str,
+    parent_id: &str,
+    pm: &HashMap<String, AbstractValue>,
+    nh: &[(String, Vec<String>)],
+) -> syn::Result<ThreadCode> {
+    let tokens: Vec<TokenTree> = input.into_iter().collect();
+    let (mut used, mut models) = (Vec::new(), Vec::new());
+    let code = thread_slice(&tokens, this_id, parent_id, pm, nh, &mut used, &mut models)?;
+    Ok(ThreadCode { code, props: used, models })
+}
+
+/// The code of a `run` block, the `mutex` properties it uses, as `(node, prop)`, and the
+/// shared models.
+pub struct ThreadCode {
+    pub code: TokenStream,
+    pub props: Vec<(String, String)>,
+    pub models: Vec<String>,
+}
+
+fn thread_slice(
+    t: &[TokenTree],
+    this_id: &str,
+    parent_id: &str,
+    pm: &HashMap<String, AbstractValue>,
+    nh: &[(String, Vec<String>)],
+    used: &mut Vec<(String, String)>,
+    models: &mut Vec<String>,
+) -> syn::Result<TokenStream> {
+    let mut out = TokenStream::new();
+    let mut i = 0;
+    while i < t.len() {
+        match &t[i] {
+            TokenTree::Ident(ident) if ident == "engine" => {
+                let msg = format!(
+                    "`engine` in `run`: the code of the ThreadRunner '{this_id}' runs in another thread, without the \
+                     engine; it reads and writes `mutex` properties (`$.node.prop`) and emits signals (`$.node.signal()`)"
+                );
+                return Err(syn::Error::new(ident.span(), msg));
+            }
+            // A function of the `rml!` input that uses the engine: not in a thread.
+            TokenTree::Ident(ident)
+                if matches!(pm.get(&format!("__fn.{ident}")), Some(AbstractValue::Bool(true)))
+                    && matches!(t.get(i + 1), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis)
+                    && !is_method_or_path_call(t, i) =>
+            {
+                let msg = format!(
+                    "`{ident}()` in `run`: this RML function uses the engine (`$` or `engine`), which the code of the \
+                     ThreadRunner '{this_id}' doesn't have: it runs in another thread. Call it from a handler \
+                     (`on_<signal>` emitted by the thread), or make it a plain Rust function"
+                );
+                return Err(syn::Error::new(ident.span(), msg));
+            }
+            TokenTree::Group(g) => {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                let mut group = Group::new(g.delimiter(), thread_slice(&inner, this_id, parent_id, pm, nh, used, models)?);
+                group.set_span(g.span());
+                out.extend([TokenTree::Group(group)]);
+                i += 1;
+            }
+            // An assignment of a component file is marked to keep its binding: no binding in
+            // a thread, the mark is dropped.
+            TokenTree::Punct(p) if p.as_char() == '$' && is_keep_marker(t.get(i + 1)) => {
+                let unmarked: Vec<TokenTree> =
+                    std::iter::once(t[i].clone()).chain(t[i + 2..].iter().cloned()).collect();
+                let (code, consumed) = thread_dollar(&unmarked, 0, this_id, parent_id, pm, nh, used, models)?;
+                out.extend(code);
+                i += consumed + 1;
+            }
+            TokenTree::Punct(p) if p.as_char() == '$' && matches!(t.get(i + 1), Some(tt) if is_punct(tt, '.').is_some()) => {
+                let (code, consumed) = thread_dollar(t, i, this_id, parent_id, pm, nh, used, models)?;
+                out.extend(code);
+                i += consumed;
+            }
+            other => {
+                out.extend([other.clone()]);
+                i += 1;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `$.node.prop…` at `i` in `run`: the code and the number of tokens it replaces.
+fn thread_dollar(
+    t: &[TokenTree],
+    i: usize,
+    this_id: &str,
+    parent_id: &str,
+    pm: &HashMap<String, AbstractValue>,
+    nh: &[(String, Vec<String>)],
+    used: &mut Vec<(String, String)>,
+    models: &mut Vec<String>,
+) -> syn::Result<(TokenStream, usize)> {
+    let span = t[i].span();
+    let path_error = || syn::Error::new(span, "expected `$.node.property` in `run`");
+    let raw_node = t.get(i + 2).and_then(as_ident).ok_or_else(path_error)?;
+    let node = match raw_node.as_str() {
+        "this" => this_id.to_string(),
+        "parent" => parent_id.to_string(),
+        other => other.to_string(),
+    };
+    if let Some(folded) = fold_node_path(t, i, &node, this_id, pm, nh) {
+        let (folded, skipped) = folded?;
+        let (code, consumed) = thread_dollar(&folded, 0, this_id, parent_id, pm, nh, used, models)?;
+        return Ok((code, consumed + skipped));
+    }
+    t.get(i + 3).and_then(|tt| is_punct(tt, '.')).ok_or_else(path_error)?;
+    let prop = t.get(i + 4).and_then(as_ident).ok_or_else(path_error)?;
+    let call_args = |at: usize| match t.get(at) {
+        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => Some(g.stream()),
+        _ => None,
+    };
+
+    if prop == "id" {
+        let id = NodeId(&node);
+        return Ok((quote! { #id }, 5));
+    }
+    // The job of the ThreadRunner.
+    if node == this_id && matches!(prop.as_str(), "cancelled" | "wait" | "wait_timeout") {
+        if let Some(args) = call_args(i + 5) {
+            let args: Vec<TokenTree> = args.into_iter().collect();
+            let args = thread_slice(&args, this_id, parent_id, pm, nh, used, models)?;
+            let method = proc_macro2::Ident::new(&prop, span);
+            return Ok((quote_spanned! { span => __rml_job.#method(#args) }, 6));
+        }
+    }
+    // A shared model: `$.model.add(…)`, `get`, `set`, `remove`, `notify`, `row_count`,
+    // `lock::<M>()`, `replace(m)`.
+    if !is_node(&node, pm, nh) {
+        let mut at = i + 5;
+        let mut turbofish = TokenStream::new();
+        while at < t.len() && !matches!(&t[at], TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis) {
+            if prop != "lock" {
+                break;
+            }
+            turbofish.extend([t[at].clone()]);
+            at += 1;
+        }
+        if let Some(args) = call_args(at) {
+            let raw: Vec<TokenTree> = args.into_iter().collect();
+            let mut resolved = Vec::new();
+            for arg in split_comma_args(&raw) {
+                resolved.push(thread_slice(&arg, this_id, parent_id, pm, nh, used, models)?);
+            }
+            if !models.contains(&node) {
+                models.push(node.clone());
+            }
+            let receiver = shared_model_var(&node);
+            let code = shared_model_call(quote! { #receiver }, &node, &prop, turbofish, &resolved, pm, span)
+                .ok_or_else(|| {
+                    syn::Error::new(
+                        span,
+                        format!(
+                            "`$.{node}.{prop}(…)` in `run`: '{node}' is no node, so a shared model \
+                             (`engine.attach_shared_model`), whose methods are `add(\"role\", value, …)`, \
+                             `get(row, \"role\")`, `set(row, \"role\", value)`, `remove(row)`, `notify(row)`, \
+                             `row_count()`, `lock::<Model>()` and `replace(model)`"
+                        ),
+                    )
+                })??;
+            return Ok((code, at + 1 - i));
+        }
+    }
+    // A signal, emitted on the thread of the interface.
+    if pm.contains_key(&format!("__signal.{node}.{prop}")) && call_args(i + 5).is_some_and(|a| a.is_empty()) {
+        let node_tok = NodeId(&node);
+        return Ok((quote_spanned! { span => __rml_job.signal(#node_tok, #prop) }, 6));
+    }
+    let key = format!("{node}.{prop}");
+    let av = match pm.get(&key) {
+        Some(av) if pm.contains_key(&format!("__mutex.{key}")) => av.clone(),
+        _ => {
+            let what = if pm.contains_key(&key) {
+                format!("`{prop}` of '{node}' is not a `mutex` property: declare it `mutex <type> {prop}` to share it with threads")
+            } else {
+                format!("'{node}' has no `mutex` property `{prop}`")
+            };
+            let msg = format!(
+                "`$.{raw_node}.{prop}` in `run`: {what}. The code of the ThreadRunner '{this_id}' runs in another \
+                 thread: it reads and writes `mutex` properties, emits signals (`$.node.signal()`) and asks \
+                 `$.{this_id}.cancelled()`, `wait()`, `wait_timeout(ms)`"
+            );
+            return Err(syn::Error::new(span, msg));
+        }
+    };
+    if !used.contains(&(node.clone(), prop.clone())) {
+        used.push((node.clone(), prop.clone()));
+    }
+    let var = shared_var(&node, &prop);
+    let ty = shared_type(&av);
+
+    // `$.node.prop.lock()`: the guard.
+    if t.get(i + 5).is_some_and(|tt| is_punct(tt, '.').is_some())
+        && t.get(i + 6).and_then(as_ident).as_deref() == Some("lock")
+        && call_args(i + 7).is_some_and(|a| a.is_empty())
+    {
+        return Ok((quote_spanned! { span => #var.lock::<#ty>() }, 8));
+    }
+
+    let after = i + 5;
+    let is = |at: usize, c: char| t.get(at).is_some_and(|tt| is_punct(tt, c).is_some());
+    // `$.node.prop = value;`
+    if is(after, '=') && !is(after + 1, '=') && !is(after + 1, '>') {
+        let (value, len) = collect_until_semi(t, after + 1);
+        let value = thread_slice(&value, this_id, parent_id, pm, nh, used, models)?;
+        let semi = usize::from(is(after + 1 + len, ';'));
+        let value = shared_value(&av, value);
+        return Ok((quote_spanned! { span => #var.set(#value); }, 5 + 1 + len + semi));
+    }
+    // `$.node.prop += value;`…
+    if let Some(TokenTree::Punct(op)) = t.get(after) {
+        if matches!(op.as_char(), '+' | '-' | '*' | '/') && is(after + 1, '=') {
+            let (value, len) = collect_until_semi(t, after + 2);
+            let value = thread_slice(&value, this_id, parent_id, pm, nh, used, models)?;
+            let semi = usize::from(is(after + 2 + len, ';'));
+            let op = Punct::new(op.as_char(), Spacing::Alone);
+            let update = match av {
+                AbstractValue::Number(_) => quote! { #var.update::<f32>(|__v| __v #op ::rml_core::IntoNumber::into_number(#value)); },
+                AbstractValue::String(_) if op.as_char() == '+' => {
+                    quote! { #var.update::<String>(|__v| __v + &::rml_core::IntoText::into_text(#value)); }
+                }
+                _ => return Err(syn::Error::new(span, format!("`{}=` on `$.{raw_node}.{prop}`: not for this type", op.as_char()))),
+            };
+            return Ok((update, 5 + 2 + len + semi));
+        }
+    }
+    // A read.
+    Ok((quote_spanned! { span => #var.get_as::<#ty>() }, 5))
+}
+
+/// The variable holding shared model `model` in a thread.
+pub fn shared_model_var(model: &str) -> proc_macro2::Ident {
+    format_ident!("__rml_model_{}", model)
+}
+
+/// A row of RML (a number; a negative one is no row) as an index.
+fn row_index(arg: &TokenStream) -> TokenStream {
+    quote! {{
+        let _rml_row = (#arg) as f64;
+        if _rml_row >= 0.0 { _rml_row as usize } else { usize::MAX }
+    }}
+}
+
+/// A call to a shared model through `receiver` (a `SharedModel`): `None` for no method of it,
+/// an error for wrong arguments.
+fn shared_model_call(
+    receiver: TokenStream,
+    model: &str,
+    method: &str,
+    turbofish: TokenStream,
+    args: &[TokenStream],
+    pm: &HashMap<String, AbstractValue>,
+    span: Span,
+) -> Option<syn::Result<TokenStream>> {
+    let usage = |usage: &str| Some(Err(syn::Error::new(span, format!("`$.{model}.{method}(…)`: expected `$.{model}.{usage}`"))));
+    Some(Ok(match (method, args) {
+        ("row_count", []) => quote! { #receiver.row_count() },
+        ("row_count", _) => return usage("row_count()"),
+        ("add", pairs) if !pairs.is_empty() && pairs.len() % 2 == 0 => {
+            let roles = pairs.chunks(2).map(|pair| {
+                let (role, value) = (&pair[0], &pair[1]);
+                quote! { (#role, AbstractValue::from(#value)) }
+            });
+            quote! { #receiver.add(&[#(#roles),*]) }
+        }
+        ("add", _) => return usage("add(\"role\", value, …)"),
+        ("get", [r, role]) => {
+            let name = syn::parse2::<syn::LitStr>(role.clone()).ok().map(|lit| lit.value());
+            let (value, default) = match name.and_then(|name| pm.get(&format!("__model.{model}.{name}"))) {
+                Some(AbstractValue::String(_)) => (quote! { AbstractValue::String(_rml_v) }, quote! { String::new() }),
+                Some(AbstractValue::Number(_)) => (quote! { AbstractValue::Number(_rml_v) }, quote! { 0.0 }),
+                Some(AbstractValue::Bool(_)) => (quote! { AbstractValue::Bool(_rml_v) }, quote! { false }),
+                Some(AbstractValue::Color(_)) => (quote! { AbstractValue::Color(_rml_v) }, quote! { RED }),
+                _ => {
+                    let msg = format!(
+                        "`$.{model}.get(row, role)` reads a role with the type a view of `{model}` declares for it \
+                         (`model.role: string` on its ListView or Repeater), the role written as a string: `\"role\"`"
+                    );
+                    return Some(Err(syn::Error::new(span, msg)));
+                }
+            };
+            let r = row_index(r);
+            quote! { match #receiver.get(#r, #role) { #value => _rml_v, _ => #default } }
+        }
+        ("get", _) => return usage("get(row, \"role\")"),
+        ("set", [r, role, value]) => {
+            let r = row_index(r);
+            quote! { #receiver.set(#r, #role, AbstractValue::from(#value)) }
+        }
+        ("set", _) => return usage("set(row, \"role\", value)"),
+        ("remove", [r]) => {
+            let r = row_index(r);
+            quote! { #receiver.remove(#r) }
+        }
+        ("remove", _) => return usage("remove(row)"),
+        ("notify", [_]) | ("notify", []) => quote! { #receiver.changed() },
+        ("lock", []) => quote! { #receiver.lock #turbofish () },
+        ("lock", _) => return usage("lock::<Model>()"),
+        ("replace", [m]) => quote! { #receiver.replace(#m) },
+        ("replace", _) => return usage("replace(model)"),
+        _ => return None,
+    }))
+}
+
+// ---------------------------------------------------------------------------
 // Node ids in the generated code
 // ---------------------------------------------------------------------------
 
@@ -915,8 +1555,11 @@ fn marked_id(tokens: &[TokenTree], i: usize) -> Option<String> {
 }
 
 /// In the code of a Repeater's delegate, the ids `per_item` become the item's:
-/// `format!("{id}_{}", new_id)`.
-pub fn diversify_ids(ts: TokenStream, per_item: &[&str]) -> TokenStream {
+/// `format!("{id}_{}", …)` with the suffix of the item. `depth` is the Repeater's depth (1: in
+/// no other Repeater): in the code of a Repeater nested in the delegate, `new_id` is the
+/// suffix of an item further in (`0_2`), and the ids of this delegate take its first `depth`
+/// parts (`0`).
+pub fn diversify_ids(ts: TokenStream, per_item: &[&str], depth: usize) -> TokenStream {
     let tokens: Vec<TokenTree> = ts.into_iter().collect();
     let mut out: Vec<TokenTree> = Vec::with_capacity(tokens.len());
     let mut i = 0;
@@ -924,7 +1567,7 @@ pub fn diversify_ids(ts: TokenStream, per_item: &[&str]) -> TokenStream {
         if let Some(id) = marked_id(&tokens, i).filter(|id| per_item.contains(&id.as_str())) {
             let span = tokens[i + 1].span();
             let pattern = format!("{}_{{}}", id);
-            let item_id = quote_spanned! { span => format!(#pattern, &*new_id) };
+            let item_id = quote_spanned! { span => format!(#pattern, ::rml_core::item_suffix(&new_id, #depth)) };
             // `"id".to_string()` → the String; `"id"` → a `&String`.
             let to_string = matches!(tokens.get(i + 2), Some(TokenTree::Punct(p)) if p.as_char() == '.')
                 && matches!(tokens.get(i + 3), Some(TokenTree::Ident(m)) if m == "to_string")
@@ -940,7 +1583,7 @@ pub fn diversify_ids(ts: TokenStream, per_item: &[&str]) -> TokenStream {
         }
         match &tokens[i] {
             TokenTree::Group(g) => {
-                let mut group = Group::new(g.delimiter(), diversify_ids(g.stream(), per_item));
+                let mut group = Group::new(g.delimiter(), diversify_ids(g.stream(), per_item, depth));
                 group.set_span(g.span());
                 out.push(TokenTree::Group(group));
             }
@@ -1241,12 +1884,12 @@ mod id_tests {
             engine.get_number_property_of_node(#other, "x", 0.0);
             emit(engine, "row", "click");
         };
-        let code = strip_id_markers(diversify_ids(code, &["row"]));
+        let code = strip_id_markers(diversify_ids(code, &["row"], 1usize));
         assert_eq!(
             squash(code),
             squash(quote! {
-                engine.add_node(format!("row_{}", &*new_id));
-                engine.get_number_property_of_node((&format!("row_{}", &*new_id)), "x", 0.0);
+                engine.add_node(format!("row_{}", ::rml_core::item_suffix(&new_id, 1usize)));
+                engine.get_number_property_of_node((&format!("row_{}", ::rml_core::item_suffix(&new_id, 1usize))), "x", 0.0);
                 engine.get_number_property_of_node("other", "x", 0.0);
                 emit(engine, "row", "click");
             })
@@ -1301,7 +1944,7 @@ mod model_tests {
             let _rml_row = (r) as f64;
             if _rml_row >= 0.0 { _rml_row as usize } else { usize::MAX }
         }};
-        assert_eq!(out("$.tasks.row_count()"), squash(quote! { engine.model_row_count("tasks") }));
+        assert_eq!(out("$.tasks.row_count()"), squash(quote! {{ engine.model_track("tasks"); engine.model_row_count("tasks") }}));
         assert_eq!(
             out("$.tasks.remove(r)"),
             squash(quote! {{ let _rml_row = #row; engine.model_remove_row("tasks", _rml_row) }})

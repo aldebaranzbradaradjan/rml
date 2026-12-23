@@ -292,6 +292,7 @@ Rectangle {
                 border_width: 1
                 border_color: $.sheet._line
                 color: if $.sheet.col == $.sheet_title.shown_col { $.sheet._selection } else { $.sheet._header }
+                gradient_color: darker_color($.sheet_title.color, $.palette_number("gradient", 0.08) * 0.5)
 
                 Text {
                     id: sheet_title_text
@@ -398,6 +399,7 @@ Rectangle {
         width: $.sheet.header_width
         height: $.sheet.header_height
         color: if $.sheet_corner_area.hovered { $.sheet._selection } else { $.sheet._header }
+        gradient_color: darker_color($.sheet_corner.color, $.palette_number("gradient", 0.08) * 0.5)
         border_width: 1
         border_color: $.sheet._line
 
@@ -552,9 +554,11 @@ Rectangle {
     // ── Keyboard ──────────────────────────────────────────────────────────────
     // Enter comes as a submit: the editor would get it too, and end at once, if a key
     // handler gave it the focus.
-    TextInput {
+    TextEdit {
         id: sheet_keys
         keeps_tab: true // it goes to the next cell
+        // Only its keys are read: it keeps no text.
+        read_only: true
         width: 0
         height: 0
         on_submit: $.sheet.edit()

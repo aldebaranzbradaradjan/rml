@@ -1,6 +1,6 @@
 import "../../../rml_components"
 
-// The settings: the language (the model `languages`), the theme (the model `themes`), the
+// The settings: the language (the model `languages`), the theme (ThemeSystemSelector), the
 // icons, the font and its size (the models `icon_themes`, `fonts`, `font_sizes`: "Système"
 // first), and what the app is.
 Node {
@@ -12,8 +12,8 @@ Node {
     on_ready: {
         let name = LANGUAGES.iter().find(|(code, _)| *code == engine.language()).map_or("", |(_, name)| *name);
         $.page_language.selected = name.to_string();
-        let name = THEMES.iter().find(|(code, _)| *code == $.settings.theme).map_or("", |(_, name)| *name);
-        $.page_theme.selected = name.to_string();
+        // The theme saved.
+        $.page_theme.theme = $.settings.theme.clone();
 
         // The icon themes: that of the desktop, the icons built in, those installed.
         let mut names = vec![tr("Système"), tr("Intégrées")];
@@ -43,11 +43,6 @@ Node {
     fn choose_language() {
         let (code, _) = LANGUAGES[$.page_language.selected_index as usize];
         $.settings.language = code.to_string();
-    }
-
-    fn choose_theme() {
-        let (code, _) = THEMES[$.page_theme.selected_index as usize];
-        $.settings.theme = code.to_string();
     }
 
     fn choose_icons() {
@@ -111,7 +106,8 @@ Node {
                 right_margin: 12
 
                 Text { stretch: 1  font_size: $.palette.font_size_md  color: $.palette.text  text: tr("Thème") }
-                ComboBox { id: page_theme  width: 180  model_name: "themes"  on_change: $.page.choose_theme() }
+                // (`settings` puts it in the palette, with the size of the texts and the font.)
+                ThemeSystemSelector { id: page_theme  width: 240  apply: false  on_theme_changed: $.settings.theme = $.page_theme.theme.clone() }
             }
         }
 

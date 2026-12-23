@@ -1,0 +1,5 @@
+error: signal `cut` of node 'menu': a Rectangle already has a property `cut`; give the signal another name
+  --> tests/compile_errors/signal_named_like_a_property.rs:10:20
+   |
+10 |             signal cut
+   |                    ^^^

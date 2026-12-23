@@ -1,0 +1,5 @@
+error: `animate` takes the name of a property of this node: `animate width: 200`, not `$.node.width`
+  --> tests/compile_errors/animate_dollar.rs:10:21
+   |
+10 |             animate $.this.width: 200
+   |                     ^

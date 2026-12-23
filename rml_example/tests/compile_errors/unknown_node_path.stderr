@@ -1,0 +1,5 @@
+error: `p` has no property `headr`, and no node `headr` under it (in `$.p.headr.height`) — did you mean `header`?
+  --> tests/compile_errors/unknown_node_path.rs:10:23
+   |
+10 |             number h: $.p.headr.height
+   |                       ^

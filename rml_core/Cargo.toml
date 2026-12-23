@@ -5,22 +5,33 @@ edition = "2021"
 
 [dependencies]
 rml_types = { path = "../rml_types" }
+system_look = { path = "../system_look" }
 macroquad = { version = "0.4.16" }
 indexmap = "2.9.0"
 slotmap = "1.1"
 foldhash = "0.1"
 # The language files (src/i18n.rs).
 toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde"] }
+# The date of the day, local (`today`, the DatePicker).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 # The icons and the fonts of the system (`system`, feature `system`): SVG drawn by resvg,
-# fonts found by fontdb.
+# fonts found by fontdb, the characters of a font read by ttf-parser (the fonts of
+# last resort).
 resvg = { version = "0.51", default-features = false, optional = true }
 fontdb = { version = "0.24", optional = true }
+ttf-parser = { version = "0.21", optional = true }
+# Where a line of text may end (Unicode's line breaking).
+unicode-linebreak = "0.1.5"
 
 [features]
+# `system` by default: without it (`default-features = false`), a binary about 1.5 MB
+# smaller, without the icons and the fonts of the system.
+default = ["system"]
 # The icons and the fonts of the system: `rml_core::system`, `RmlEngine::icon`,
-# `RmlEngine::load_system_font`, the component `Icon`.
-system = ["dep:resvg", "dep:fontdb"]
+# `RmlEngine::load_system_font`, the fonts of last resort, the component `Icon`. (The look
+# of the desktop, its colors and its font name, comes from `system_look`, always there.)
+system = ["dep:resvg", "dep:fontdb", "dep:ttf-parser"]
 # Measure the time spent in each step of a frame (`RmlEngine::take_timing`).
 timing = []
 # The application draws the frame of its window (`window`, `BorderlessWindow`). Needs the fork

@@ -162,12 +162,19 @@ known_names!(
     x, y, width, height, anchors, margins, top_margin, bottom_margin, left_margin, right_margin,
     spacing, visible, enabled, clip, radius, z_index, opacity, color, border_width, border_color,
     shadow_blur, shadow_spread, shadow_x, shadow_y, shadow_color,
+    gradient_color, gradient_angle, gradient_length,
+    inner_shadow_blur, inner_shadow_spread, inner_shadow_x, inner_shadow_y, inner_shadow_color,
+    layer, layer_shadow_blur, layer_shadow_x, layer_shadow_y, layer_shadow_color, cut,
     stretch, min_width, max_width, min_height, max_height,
-    text, font, font_size, line_height, elide, rendering, debug, debug_color, source,
+    text, font, font_size, bold, italic, line_height, elide, wrap, align, max_lines, truncated,
+    letter_spacing, underline, strikeout, rendering, debug, debug_color, source,
     keep_aspect_ratio, computed_x, computed_y, computed_width, computed_height,
     implicit_width, implicit_height, focused, tab_stop, tab_scope, keeps_tab, is_dragging, accepted_buttons, consume_mouse_down,
     consume_mouse_up, consume_mouse_click, consume_mouse_move, consume_mouse_wheel,
-    consume_mouse_enter, consume_mouse_leave,
+    consume_mouse_enter, consume_mouse_leave, points, line_width, fill_color,
+    placeholder, placeholder_color, selection_color, multiline, read_only, model_name, scroll_x, scroll_y,
+    content_width, content_height, line_count, cursor_line, cursor_col, cursor_pos, selection_anchor,
+    has_selection, can_undo, can_redo, follow,
 );
 
 #[cfg(test)]

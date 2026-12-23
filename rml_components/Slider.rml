@@ -1,8 +1,11 @@
 Rectangle {
     id: root_slider
     width: 200
-    height: 24
+    height: $.root_slider.thumb + 6.0
     color: Color::from_rgba(0, 0, 0, 0)
+    // The side of the thumb, the height of the track.
+    number thumb: $.palette_number("slider_thumb", 18.0)
+    number track: $.palette_number("slider_track", 6.0)
 
     number value: 0
     number min: 0
@@ -58,36 +61,38 @@ Rectangle {
     Rectangle {
         id: root_slider_track
         anchors: vertical_center | left | right
-        height: 6
-        radius: 3
+        height: $.root_slider.track
+        radius: $.root_slider.track / 2.0
         color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
 
         Rectangle {
             id: root_slider_fill
             anchors: top | left
-            height: 6
-            radius: 3
+            height: $.root_slider.track
+            radius: $.root_slider.track / 2.0
             width: {
                 let range = ($.root_slider.max - $.root_slider.min).max(0.001_f32);
                 (($.root_slider.value - $.root_slider.min) / range).clamp(0.0_f32, 1.0_f32)
                     * $.root_slider.computed_width
             }
             color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
+            gradient_color: darker_color($.root_slider_fill.color, $.palette_number("gradient", 0.08))
         }
     }
 
     Rectangle {
         id: root_slider_thumb
         anchors: vertical_center
-        width: 18
-        height: 18
-        radius: 9
+        width: $.root_slider.thumb
+        height: $.root_slider.thumb
+        radius: $.root_slider.thumb / 2.0
         x: {
             let range = ($.root_slider.max - $.root_slider.min).max(0.001_f32);
             let ratio = (($.root_slider.value - $.root_slider.min) / range).clamp(0.0_f32, 1.0_f32);
-            ratio * ($.root_slider.computed_width - 18.0_f32)
+            ratio * ($.root_slider.computed_width - $.root_slider.thumb)
         }
         color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
+        gradient_color: darker_color($.root_slider_thumb.color, $.palette_number("gradient", 0.08))
         shadow_blur: 4
         shadow_spread: if $.root_slider.focused { 1.0 } else if $.root_slider_ma.hovered { 0.0 } else { -1.0 }
         animate shadow_spread: 100
@@ -97,9 +102,9 @@ Rectangle {
             opacity: if $.root_slider.focused { 1.0 } else { 0.0 }
             animate opacity: 100
             anchors: center
-            width: 24
-            height: 24
-            radius: 12
+            width: $.root_slider.thumb + 6.0
+            height: $.root_slider.thumb + 6.0
+            radius: $.root_slider.thumb / 2.0 + 3.0
             color: Color::from_rgba(0, 0, 0, 0)
             border_width: 2
             border_color: $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255))

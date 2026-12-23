@@ -1,0 +1,26 @@
+error[E0277]: a `number` property takes a number, not `&str`
+  --> tests/compile_errors/text_to_number.rs:10:37
+   |
+ 6 |       let _engine = rml!(
+   |  ___________________-
+ 7 | |         Node {
+ 8 | |             id: root
+ 9 | |             number size: 0
+10 | |             on_ready: $.root.size = "big"
+   | |                                     ^^^^^ not a number
+11 | |         }
+12 | |     );
+   | |_____- required by a bound introduced by this call
+   |
+   = help: the trait `rml_core::IntoNumber` is not implemented for `&str`
+   = note: a number of Rust (`5`, `2.5`, `len as f32`…)
+   = help: the following other types implement trait `rml_core::IntoNumber`:
+             &f32
+             &f64
+             &i128
+             &i16
+             &i32
+             &i64
+             &i8
+             &isize
+           and $N others

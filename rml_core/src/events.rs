@@ -28,7 +28,7 @@ pub enum SystemEvent {
     KeyUp { node_id: NodeId, key: KeyCode, mods: KeyMods },
     KeyPressed { node_id: NodeId, key: KeyCode, mods: KeyMods },
 
-    // TextInput events
+    // TextEdit events
     Submit { node_id: NodeId },
     CharInput { node_id: NodeId, ch: char },
 }
@@ -355,7 +355,7 @@ impl EventManager {
             events.push(SystemEvent::KeyUp { node_id: NodeId::default(), key, mods: held });
         }
 
-        // Text typed, for the focused TextInput.
+        // Text typed, for the focused TextEdit.
         events.extend(keys.chars.into_iter().filter_map(|(ch, mods)| text_event(ch, mods)));
         
         // Check window resize

@@ -198,15 +198,19 @@ fn parse_value_expr(content: &ParseBuffer) -> syn::Result<(TokenStream, Expr)> {
 
 /// Whether the value of `key` is a word rather than an expression: the keywords of
 /// `anchors` (`fill`, `top | left`), `accepted_buttons` (`left | right`, `none`) and
-/// `rendering`, the names given by `id` and `model`, the types of `model.role: type`.
+/// `rendering`, `elide`, `wrap`, `align`, the names given by `id` and `model`, the types of
+/// `model.role: type`.
 fn takes_words(key: &PropertyKey) -> bool {
     match key {
         PropertyKey::Simple(name) => {
-            matches!(name.to_string().as_str(), "id" | "model" | "anchors" | "accepted_buttons" | "rendering" | "elide")
+            matches!(
+                name.to_string().as_str(),
+                "id" | "model" | "anchors" | "accepted_buttons" | "rendering" | "elide" | "wrap" | "align"
+            )
         }
         PropertyKey::Composed { base, .. } => base == "model",
         PropertyKey::Signal(_) => true,
-        PropertyKey::Animate(_) => false,
+        PropertyKey::Animate(_) | PropertyKey::Mutex(_) => false,
     }
 }
 
@@ -311,6 +315,16 @@ fn animation_parse(content: &ParseBuffer) -> syn::Result<Value> {
     Ok(Value::Block(quote! { ((#duration) as f32, Easing::#easing) }))
 }
 
+/// The value of a typed property declared without one (`string name`).
+fn default_value(property_type: &PropertyType) -> Value {
+    match property_type {
+        PropertyType::Number => Value::Lit(syn::parse_quote!(0.0)),
+        PropertyType::Bool => Value::Lit(syn::parse_quote!(false)),
+        PropertyType::Color => color_value([0.0, 0.0, 0.0, 0.0]),
+        _ => Value::Lit(syn::parse_quote!("")),
+    }
+}
+
 /// `fn name(params) -> Ret { body }`, kept as tokens: the body may use the `$` syntax.
 fn parse_fn(input: ParseStream) -> syn::Result<RmlFn> {
     input.parse::<Token![fn]>()?;
@@ -324,7 +338,7 @@ fn parse_fn(input: ParseStream) -> syn::Result<RmlFn> {
         let is_body = matches!(&tt, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace);
         rest.extend(std::iter::once(tt));
         if is_body {
-            return Ok(RmlFn { name, rest });
+            return Ok(RmlFn { name, rest, owner: None });
         }
     }
 }
@@ -420,10 +434,11 @@ impl Parse for RmlNode {
         let mut properties = Vec::new();
         let mut children = Vec::new();
         let mut functions = Vec::new();
+        let mut own_functions: Vec<RmlFn> = Vec::new();
 
         while !content.is_empty() {
             if content.peek(Token![fn]) {
-                functions.push(parse_fn(&content)?);
+                own_functions.push(parse_fn(&content)?);
                 continue;
             }
 
@@ -441,6 +456,15 @@ impl Parse for RmlNode {
                         continue;
                     }
 
+                    if keyword == "animate" && content.peek2(Token![$]) {
+                        let fork = content.fork();
+                        fork.parse::<Ident>()?;
+                        let dollar: Token![$] = fork.parse()?;
+                        return Err(syn::Error::new(
+                            dollar.span,
+                            "`animate` takes the name of a property of this node: `animate width: 200`, not `$.node.width`",
+                        ));
+                    }
                     if keyword == "animate" && content.peek2(Ident) {
                         content.parse::<Ident>()?; // "animate"
                         let property: Ident = content.parse()?;
@@ -448,6 +472,41 @@ impl Parse for RmlNode {
                         let value = animation_parse(&content)?;
                         content.parse::<Token![,]>().ok();
                         properties.push((PropertyType::Unknown, PropertyKey::Animate(property), value));
+                        continue;
+                    }
+
+                    // `mutex string name: value` (the value is optional): a typed property that
+                    // threads read and write.
+                    if keyword == "mutex" && content.peek2(Ident) {
+                        content.parse::<Ident>()?; // "mutex"
+                        let type_word: Ident = content.parse()?;
+                        let property_type = match type_word.to_string().as_str() {
+                            "number" => PropertyType::Number,
+                            "bool" => PropertyType::Bool,
+                            "string" => PropertyType::String,
+                            "color" => PropertyType::Color,
+                            other => {
+                                return Err(syn::Error::new(
+                                    type_word.span(),
+                                    format!("`mutex {other}`: a mutex property is a `number`, a `bool`, a `string` or a `color`"),
+                                ))
+                            }
+                        };
+                        let name: Ident = content.parse()?;
+                        let key = PropertyKey::Simple(name.clone());
+                        let value = if content.peek(Token![:]) {
+                            content.parse::<Token![:]>()?;
+                            let value = property_parse(&content, &key)?;
+                            match (&property_type, value) {
+                                (PropertyType::Color, Value::Lit(Lit::Str(s))) => color_string_value(&s)?,
+                                (_, v) => v,
+                            }
+                        } else {
+                            default_value(&property_type)
+                        };
+                        content.parse::<Token![,]>().ok();
+                        properties.push((property_type, key, value));
+                        properties.push((PropertyType::Unknown, PropertyKey::Mutex(name), Value::Lit(syn::parse_quote!(true))));
                         continue;
                     }
 
@@ -466,6 +525,16 @@ impl Parse for RmlNode {
                         // If not (e.g. `color: DARKGRAY` where `color` IS the property name),
                         // fall through to the regular property-name parser below.
                         if let Ok(_key) = parse_property_key(&fork) {
+                            // `string name` without a value: the type's default.
+                            let next_is_property = fork.is_empty() || fork.peek(Ident) || fork.peek(Token![fn]);
+                            if matches!(_key, PropertyKey::Simple(_)) && !fork.peek(Token![:]) && next_is_property {
+                                content.parse::<Ident>()?; // type keyword
+                                let key = parse_property_key(&content)?;
+                                content.parse::<Token![,]>().ok();
+                                let value = default_value(&property_type);
+                                properties.push((property_type, key, value));
+                                continue;
+                            }
                             if fork.peek(Token![:]) {
                                 content.parse::<Ident>()?; // consume type keyword
                                 let key = parse_property_key(&content)?;
@@ -521,13 +590,20 @@ impl Parse for RmlNode {
             }
         }
 
-        Ok(Self {
+        let mut node = Self {
             _ident,
             _span,
             properties,
             children,
-            functions,
+            functions: Vec::new(),
             scope: None,
-        })
+        };
+        let owner = node.explicit_id();
+        for f in &mut own_functions {
+            f.owner = owner.clone();
+        }
+        own_functions.append(&mut functions);
+        node.functions = own_functions;
+        Ok(node)
     }
 }

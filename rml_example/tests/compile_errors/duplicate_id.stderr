@@ -1,4 +1,4 @@
-error: the id `box_a` is used by two nodes: each node needs its own
+error: the id `box_a` is used by two siblings: nodes in different branches may have the same id (`$.parent.box_a` tells them apart), siblings may not
   --> tests/compile_errors/duplicate_id.rs:10:13
    |
 10 |             Rectangle { id: box_a }

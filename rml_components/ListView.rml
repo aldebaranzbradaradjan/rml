@@ -11,6 +11,16 @@ Node {
     number content_y: 0
     number _total_rows: 0
 
+    // How far it scrolls: no further when the list grows taller or loses rows (a row
+    // removed while scrolled to the bottom left a gap under the last one).
+    number _max_y: ($.root._total_rows * $.root.item_height - $.root.computed_height).max(0.0)
+    on__max_y_changed: {
+        if $.root.content_y > $.root._max_y {
+            $.root.content_y = $.root._max_y;
+            engine.virtual_list_scroll(&$.root.node_id, $.root.content_y);
+        }
+    }
+
     // With the keyboard, for a list that declares `tab_stop: true`: the arrows, Page Up / Down,
     // Home and End move `current` (a row, -1: none), Enter or Space emits `activate`.
     number current: -1

@@ -160,7 +160,7 @@ pub enum Target {
 pub struct TargetSpec {
     /// The node's id; `*` stands for any characters.
     pub id: Option<String>,
-    /// The text of a Text or TextInput; `*` stands for any characters.
+    /// The text of a Text or TextEdit; `*` stands for any characters.
     pub text: Option<String>,
     /// The node's type (`MouseArea`, `Text`, `Rectangle`...).
     #[serde(rename = "type")]

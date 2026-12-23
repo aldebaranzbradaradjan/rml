@@ -15,14 +15,20 @@ pub enum ItemTypeEnum {
     Repeater,
     Column,
     Row,
-    TextInput,
+    TextEdit,
     Timer,
     /// Creates its child while `active`, removes it otherwise.
     Loader,
+    /// A line through `points`, in its box: `color` and `line_width`; with a `fill_color`,
+    /// the part of the box under the line is filled.
+    Polyline,
+    /// Runs its `run` block in a thread of its own, from `start()` to its end or `cancel()`:
+    /// see `docs/THREADS.md`.
+    ThreadRunner,
 }
 
 impl ItemTypeEnum {
-    pub const ALL: [ItemTypeEnum; 11] = [
+    pub const ALL: [ItemTypeEnum; 13] = [
         ItemTypeEnum::Node,
         ItemTypeEnum::Rectangle,
         ItemTypeEnum::Text,
@@ -31,9 +37,11 @@ impl ItemTypeEnum {
         ItemTypeEnum::Repeater,
         ItemTypeEnum::Column,
         ItemTypeEnum::Row,
-        ItemTypeEnum::TextInput,
+        ItemTypeEnum::TextEdit,
         ItemTypeEnum::Timer,
         ItemTypeEnum::Loader,
+        ItemTypeEnum::Polyline,
+        ItemTypeEnum::ThreadRunner,
     ];
 
     /// The type's name in RML (`Rectangle`...), which is also the `node_name` property of
@@ -48,9 +56,11 @@ impl ItemTypeEnum {
             ItemTypeEnum::Repeater => "Repeater",
             ItemTypeEnum::Column => "Column",
             ItemTypeEnum::Row => "Row",
-            ItemTypeEnum::TextInput => "TextInput",
+            ItemTypeEnum::TextEdit => "TextEdit",
             ItemTypeEnum::Timer => "Timer",
             ItemTypeEnum::Loader => "Loader",
+            ItemTypeEnum::Polyline => "Polyline",
+            ItemTypeEnum::ThreadRunner => "ThreadRunner",
         }
     }
 
@@ -70,15 +80,41 @@ impl ItemTypeEnum {
                 ("implicit_width", Number(0.0)),
                 ("implicit_height", Number(0.0)),
                 ("rendering", String("smooth")),
+                // Text was left out (`max_lines`, `elide`): written by the layout.
+                ("truncated", Bool(false)),
             ],
-            ItemTypeEnum::TextInput => &[
+            // A text the user edits: see `rml_core::edit`. `model_name`: the model of its
+            // lines (one row a line, role `text`), else its own, in step with `text`. Written
+            // by the engine: the cursor and the selection (`cursor_pos`, `selection_anchor`:
+            // characters from the start of the text; `cursor_line`, `cursor_col`), the size of
+            // the text, whether something can be undone or redone. `scroll_x` and `scroll_y`
+            // can be written too.
+            ItemTypeEnum::TextEdit => &[
                 ("text", String("")),
                 ("placeholder", String("")),
                 ("focused", Bool(false)),
                 ("font_size", Number(16.0)),
+                ("multiline", Bool(false)),
+                ("read_only", Bool(false)),
+                ("model_name", String("")),
+                // Scrolled to the end of a text that grows, unless the user scrolled away.
+                ("follow", Bool(false)),
+                ("placeholder_color", Color([0.5, 0.5, 0.565, 1.0])),
+                ("selection_color", Color([0.29, 0.565, 0.85, 0.35])),
+                ("scroll_x", Number(0.0)),
+                ("scroll_y", Number(0.0)),
+                ("content_width", Number(0.0)),
+                ("content_height", Number(0.0)),
+                ("implicit_width", Number(0.0)),
+                ("implicit_height", Number(0.0)),
+                ("line_count", Number(1.0)),
                 ("cursor_pos", Number(0.0)),
                 ("selection_anchor", Number(0.0)),
+                ("cursor_line", Number(0.0)),
+                ("cursor_col", Number(0.0)),
                 ("has_selection", Bool(false)),
+                ("can_undo", Bool(false)),
+                ("can_redo", Bool(false)),
             ],
             ItemTypeEnum::Rectangle => &[("border_width", Number(0.0)), ("border_color", Color(WHITE))],
             ItemTypeEnum::Row | ItemTypeEnum::Column => &[("spacing", Number(0.0))],
@@ -92,6 +128,11 @@ impl ItemTypeEnum {
             ],
             // `loaded`: its child exists (written by the Loader).
             ItemTypeEnum::Loader => &[("active", Bool(true)), ("loaded", Bool(false))],
+            // `points`: "x,y x,y …", in the node's box.
+            ItemTypeEnum::Polyline => &[("points", String("")), ("line_width", Number(1.0))],
+            // `running`: from `start()` to the end of `run` (written by the engine); `error`:
+            // why the last `run` failed, read by `on_error`.
+            ItemTypeEnum::ThreadRunner => &[("running", Bool(false)), ("error", String(""))],
             ItemTypeEnum::Node | ItemTypeEnum::Texture => &[],
         }
     }
@@ -100,13 +141,28 @@ impl ItemTypeEnum {
     /// a default otherwise, besides [`OPTIONAL_PROPS`]: not created on each node.
     pub fn optional_props(self) -> &'static [&'static str] {
         match self {
-            ItemTypeEnum::Text => &["font", "elide", "line_height"],
+            ItemTypeEnum::Text => &[
+                "font", "bold", "italic", "elide", "line_height", "wrap", "align", "max_lines", "letter_spacing",
+                "underline", "strikeout",
+            ],
             ItemTypeEnum::Rectangle => {
-                &["radius", "shadow_blur", "shadow_spread", "shadow_x", "shadow_y", "shadow_color"]
+                &[
+                    "radius", "shadow_blur", "shadow_spread", "shadow_x", "shadow_y", "shadow_color", "cut",
+                    // A linear gradient from `color` to `gradient_color`, along `gradient_angle`
+                    // (degrees, as in CSS: 180 from top to bottom, 135 from top left to bottom right),
+                    // from corner to corner, or over `gradient_length` pixels when given.
+                    "gradient_color", "gradient_angle", "gradient_length",
+                    // A shadow inside the box, as `box-shadow: inset` in CSS.
+                    "inner_shadow_blur", "inner_shadow_spread", "inner_shadow_x", "inner_shadow_y", "inner_shadow_color",
+                ]
             }
             ItemTypeEnum::Texture => &["source", "keep_aspect_ratio"],
+            ItemTypeEnum::TextEdit => &["font", "bold", "italic", "wrap", "letter_spacing", "line_height"],
+            ItemTypeEnum::Polyline => &["fill_color"],
             // The model a Repeater shows, when not the one named by `model:` (ComboBox).
             ItemTypeEnum::Repeater => &["model_name"],
+            // The code run in the thread (not a property: the macro makes it a function).
+            ItemTypeEnum::ThreadRunner => &["run"],
             ItemTypeEnum::MouseArea => &[
                 "consume_mouse_down",
                 "consume_mouse_up",
@@ -148,6 +204,13 @@ pub const OPTIONAL_PROPS: &[&str] = &[
     "z_index",
     "opacity",
     "clip",
+    // Drawn into a texture with its subtree, which `cut` Rectangles hollow out, under a
+    // shadow of the shape they leave (`layer_shadow_*`).
+    "layer",
+    "layer_shadow_blur",
+    "layer_shadow_x",
+    "layer_shadow_y",
+    "layer_shadow_color",
     "debug",
     "debug_color",
     "stretch",
@@ -163,11 +226,14 @@ pub const OPTIONAL_PROPS: &[&str] = &[
 /// The properties of [`OPTIONAL_PROPS`] and [`ItemTypeEnum::optional_props`] that are numbers.
 pub const OPTIONAL_NUMBERS: &[&str] = &[
     "z_index", "opacity", "stretch", "min_width", "max_width", "min_height", "max_height", "radius", "line_height",
-    "shadow_blur", "shadow_spread", "shadow_x", "shadow_y",
+    "max_lines", "letter_spacing",
+    "shadow_blur", "shadow_spread", "shadow_x", "shadow_y", "layer_shadow_blur", "layer_shadow_x", "layer_shadow_y",
+    "gradient_angle", "gradient_length", "inner_shadow_blur", "inner_shadow_spread", "inner_shadow_x", "inner_shadow_y",
 ];
 
 /// Those that are colors.
-pub const OPTIONAL_COLORS: &[&str] = &["debug_color", "shadow_color"];
+pub const OPTIONAL_COLORS: &[&str] =
+    &["debug_color", "shadow_color", "fill_color", "layer_shadow_color", "gradient_color", "inner_shadow_color"];
 
 /// The words of `animate width: 200 ease_in`, with the variants of `rml_core::Easing`.
 pub const EASINGS: &[(&str, &str)] =
@@ -179,6 +245,8 @@ pub fn property_words(name: &str) -> Option<&'static [&'static str]> {
     match name {
         "anchors" => Some(&["top", "bottom", "left", "right", "horizontal_center", "vertical_center", "center", "fill"]),
         "elide" => Some(&["none", "left", "middle", "right"]),
+        "wrap" => Some(&["word", "anywhere", "none"]),
+        "align" => Some(&["left", "center", "right", "justify"]),
         "accepted_buttons" => Some(&["left", "right", "middle", "all", "none"]),
         "rendering" => Some(&["super", "smooth"]),
         _ => None,

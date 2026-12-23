@@ -1,0 +1,22 @@
+// A component with a ThreadRunner inside: it counts to `target`, then emits `finished`.
+Node {
+    id: worker
+    mutex number target: 3
+    mutex number count
+    signal finished
+
+    fn begin() {
+        $.worker_job.start();
+    }
+
+    ThreadRunner {
+        id: worker_job
+        run: {
+            while $.worker.count < $.worker.target {
+                $.worker.count += 1.0;
+            }
+            $.worker.finished();
+            Ok(())
+        }
+    }
+}

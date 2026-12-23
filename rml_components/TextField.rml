@@ -2,7 +2,7 @@
 Rectangle {
     id: text_field_root
     width: 200
-    height: 36
+    height: $.palette_number("field_height", 36.0)
     color: if $.text_field_root.enabled { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
         else { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
 
@@ -22,10 +22,10 @@ Rectangle {
     // (on_text_changed): `$.field.text = ...` can't remove that path.
     string text: ""
     string placeholder: ""
-    number font_size: 15
+    number font_size: $.palette_number("font_size_md", 15.0)
     number padding: 8
-    // Pixel offset of the visible window into the text (updated synchronously when cursor moves)
-    number scroll_offset: 0
+    // Shown, selected and copied, not changed by the user.
+    bool read_only: false
     color text_color: if $.text_field_root.enabled { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
         else { $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255)) }
 
@@ -36,34 +36,15 @@ Rectangle {
     signal tab
     signal backtab
     bool focused: $.text_field_root_input.focused
-    bool cursor_blink: false
 
-    fn cursor_pos_from_x(font_name: &str, font_size: f32, text: &str, offset_x: f32) -> usize {
-        use macroquad::prelude::{measure_text, screen_dpi_scale};
-        let atlas_size = (font_size * screen_dpi_scale()).ceil() as u16;
-        let font = engine.get_effective_font(font_name);
-        let chars: Vec<char> = text.chars().collect();
-        let mut prev_w = 0.0f32;
-        for i in 0..chars.len() {
-            let prefix: String = chars[..=i].iter().collect();
-            let w = measure_text(&prefix, font, atlas_size, 1.0).width;
-            if prev_w + (w - prev_w) * 0.5 >= offset_x { return i; }
-            prev_w = w;
-        }
-        chars.len()
+    // The focus, the cursor at the end of the text.
+    fn focus() {
+        engine.set_focused_node($.text_field_root_input.id);
+        engine.edit_cursor_to_end($.text_field_root_input.id);
     }
 
-    fn focus() {
-        $.text_field_root_input.focused = true;
-        engine.set_focused_node($.text_field_root_input.id);
-        // `text`, not the input's: an assignment just before (`$.field.text = …`) reaches
-        // the input with the bindings only.
-        let len = $.text_field_root.text.chars().count() as f32;
-        $.text_field_root_input.cursor_pos = len;
-        $.text_field_root_input.selection_anchor = len;
-        $.text_field_root_input.has_selection = false;
-        // scroll_offset will be corrected by on_implicit_width_changed on cursor_measure
-        // at the next draw — no need to approximate here
+    fn select_all() {
+        engine.edit_select_all($.text_field_root_input.id);
     }
 
     // A click on an item of the context menu unfocused the input, as any click does (the
@@ -71,417 +52,86 @@ Rectangle {
     // keeps it after its menu in any toolkit. Its edit is then the user's, like one made by a
     // key (an app's on_text_changed may ignore the changes made while it isn't focused).
     fn refocus() {
-        $.text_field_root_input.focused = true;
         engine.set_focused_node($.text_field_root_input.id);
-        $.text_field_root.cursor_blink = true;
     }
 
     fn cut() {
-        use macroquad::miniquad::window::clipboard_set;
-        let text_str = $.text_field_root_input.text.clone();
-        let mut chars: Vec<char> = text_str.chars().collect();
-        let cur = $.text_field_root_input.cursor_pos as usize;
-        let anc = $.text_field_root_input.selection_anchor as usize;
-        if cur != anc {
-            let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-            let e = e.min(chars.len());
-            let selected: String = chars[s..e].iter().collect();
-            engine.clipboard = selected.clone();
-            clipboard_set(&selected);
-            chars.drain(s..e);
-            $.text_field_root_input.text = chars.iter().collect::<String>();
-            $.text_field_root_input.cursor_pos = s as f32;
-            $.text_field_root_input.selection_anchor = s as f32;
-            $.text_field_root_input.has_selection = false;
-        }
+        engine.edit_cut($.text_field_root_input.id);
     }
 
     fn copy() {
-        use macroquad::miniquad::window::clipboard_set;
-        let text_str = $.text_field_root_input.text.clone();
-        let chars: Vec<char> = text_str.chars().collect();
-        let cur = $.text_field_root_input.cursor_pos as usize;
-        let anc = $.text_field_root_input.selection_anchor as usize;
-        if cur != anc {
-            let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-            let e = e.min(chars.len());
-            let selected: String = chars[s..e].iter().collect();
-            engine.clipboard = selected.clone();
-            clipboard_set(&selected);
-        }
+        engine.edit_copy($.text_field_root_input.id);
     }
 
     fn paste() {
-        use macroquad::miniquad::window::clipboard_get;
-        let paste_str = clipboard_get()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| engine.clipboard.clone());
-        if paste_str.is_empty() { return; }
-        let text_str = $.text_field_root_input.text.clone();
-        let mut chars: Vec<char> = text_str.chars().collect();
-        let cur = $.text_field_root_input.cursor_pos as usize;
-        let anc = $.text_field_root_input.selection_anchor as usize;
-        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-        if s != e { chars.drain(s..e.min(chars.len())); }
-        let insert_pos = s.min(chars.len());
-        let new_chars: Vec<char> = paste_str.chars().filter(|c| !c.is_control()).collect();
-        for (i, ch) in new_chars.iter().enumerate() {
-            chars.insert(insert_pos + i, *ch);
-        }
-        let new_cur = insert_pos + new_chars.len();
-        $.text_field_root_input.text = chars.iter().collect::<String>();
-        $.text_field_root_input.cursor_pos = new_cur as f32;
-        $.text_field_root_input.selection_anchor = new_cur as f32;
-        $.text_field_root_input.has_selection = false;
+        engine.edit_paste($.text_field_root_input.id);
     }
 
-    // Pure functional input sink — no visuals of its own
-    TextInput {
+    fn undo() {
+        engine.edit_undo($.text_field_root_input.id);
+    }
+
+    fn redo() {
+        engine.edit_redo($.text_field_root_input.id);
+    }
+
+    // The text, its cursor and selection, drawn and edited by the engine (TextEdit): the
+    // keys, the mouse (double click: a word, triple: all), undo and redo.
+    TextEdit {
         id: text_field_root_input
+        anchors: fill
+        left_margin: $.text_field_root.padding
+        right_margin: $.text_field_root.padding
         text: $.text_field_root.text
         placeholder: $.text_field_root.placeholder
+        placeholder_color: $.text_field_root.placeholder_color
+        color: $.text_field_root.text_color
+        selection_color: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); Color::new(c.r, c.g, c.b, 0.3_f32) }
         font_size: $.text_field_root.font_size
+        read_only: $.text_field_root.read_only
         on_text_changed: $.text_field_root.text = $.text_field_root_input.text.clone()
         on_submit: {
             $.text_field_root.text = $.text_field_root_input.text.clone();
             emit(engine, $.text_field_root.id, "submit");
         }
-        on_key_down: {
+        on_key_pressed: {
             use macroquad::prelude::KeyCode;
-            use macroquad::miniquad::window::{clipboard_get, clipboard_set};
-            // Called once per frame for each key down: only that key is handled here (with
-            // Ctrl held, a Ctrl+V handled at every call pasted twice).
             let Some(key) = get_key_event!(engine) else { return; };
-            // Its press, then its repetition while held.
-            if !engine.is_key_active(key, engine.now()) { return; }
-            let pressed = engine.is_key_pressed(key);
-            // Held when the key went down, even if released within the frame.
             let mods = engine.key_modifiers();
-            let (shift, ctrl) = (mods.shift, mods.ctrl);
-            let text_str = $.text_field_root_input.text.clone();
-            let mut chars: Vec<char> = text_str.chars().collect();
-            let mut cur = ($.text_field_root_input.cursor_pos as usize).min(chars.len());
-            let mut anc = ($.text_field_root_input.selection_anchor as usize).min(chars.len());
-            let mut text_changed = false;
-
             match key {
-                KeyCode::Backspace => {
-                    if cur != anc {
-                        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                        chars.drain(s..e);
-                        cur = s; anc = s;
-                    } else if cur > 0 {
-                        cur -= 1;
-                        chars.remove(cur);
-                        anc = cur;
-                    }
-                    text_changed = true;
-                }
-                KeyCode::Delete => {
-                    if cur != anc {
-                        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                        chars.drain(s..e);
-                        cur = s; anc = s;
-                    } else if cur < chars.len() {
-                        chars.remove(cur);
-                    }
-                    text_changed = true;
-                }
-                KeyCode::Left => {
-                    if shift {
-                        if cur > 0 { cur -= 1; }
-                    } else if cur != anc {
-                        cur = cur.min(anc); anc = cur;
-                    } else if cur > 0 {
-                        cur -= 1; anc = cur;
-                    }
-                }
-                KeyCode::Right => {
-                    if shift {
-                        if cur < chars.len() { cur += 1; }
-                    } else if cur != anc {
-                        cur = cur.max(anc); anc = cur;
-                    } else if cur < chars.len() {
-                        cur += 1; anc = cur;
-                    }
-                }
-                KeyCode::Home => {
-                    cur = 0;
-                    if !shift { anc = 0; }
-                }
-                KeyCode::End => {
-                    cur = chars.len();
-                    if !shift { anc = cur; }
-                }
-                // Shortcuts and Escape on the press only, not repeated.
-                KeyCode::A if ctrl && pressed => {
-                    anc = 0; cur = chars.len();
-                }
-                KeyCode::C | KeyCode::X if ctrl && pressed => {
-                    if cur != anc {
-                        let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                        let selected: String = chars[s..e].iter().collect();
-                        engine.clipboard = selected.clone();
-                        clipboard_set(&selected);
-                        if key == KeyCode::X {
-                            chars.drain(s..e);
-                            cur = s; anc = s;
-                            text_changed = true;
-                        }
-                    }
-                }
-                KeyCode::V if ctrl && pressed => {
-                    // Prefer OS clipboard; fall back to internal
-                    // (Wayland breaks clipboard_get() after clipboard_set() in same app)
-                    let paste = clipboard_get()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| engine.clipboard.clone());
-                    if !paste.is_empty() {
-                        if cur != anc {
-                            let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                            chars.drain(s..e);
-                            cur = s; anc = s;
-                        }
-                        for ch in paste.chars().filter(|c| !c.is_control()) {
-                            chars.insert(cur, ch);
-                            cur += 1;
-                        }
-                        anc = cur;
-                        text_changed = true;
-                    }
-                }
                 // Escape cancels editing
-                KeyCode::Escape if pressed => {
-                    emit(engine, $.text_field_root.id, "cancel");
-                    return;
+                KeyCode::Escape => emit(engine, $.text_field_root.id, "cancel"),
+                // Tab reaches the field when it doesn't move the focus (`tab_stop: false`).
+                KeyCode::Tab if !mods.ctrl => {
+                    emit(engine, $.text_field_root.id, if mods.shift { "backtab" } else { "tab" })
                 }
-                KeyCode::Tab if pressed && !ctrl => {
-                    emit(engine, $.text_field_root.id, if shift { "backtab" } else { "tab" });
-                    return;
-                }
-                _ => return,
+                _ => {}
             }
-
-            if text_changed {
-                $.text_field_root_input.text = chars.iter().collect::<String>();
-            }
-            $.text_field_root_input.cursor_pos = cur as f32;
-            $.text_field_root_input.selection_anchor = anc as f32;
-            $.text_field_root_input.has_selection = cur != anc;
-        }
-        on_char_input: {
-            let ch = match engine.current_event {
-                Some(rml_core::SystemEvent::CharInput { ch, .. }) => ch,
-                _ => return,
-            };
-            let text_str = $.text_field_root_input.text.clone();
-            let mut chars: Vec<char> = text_str.chars().collect();
-            let mut cur = ($.text_field_root_input.cursor_pos as usize).min(chars.len());
-            let anc = ($.text_field_root_input.selection_anchor as usize).min(chars.len());
-            if cur != anc {
-                let (s, e) = if cur < anc { (cur, anc) } else { (anc, cur) };
-                chars.drain(s..e);
-                cur = s;
-            }
-            chars.insert(cur, ch);
-            cur += 1;
-            $.text_field_root_input.text = chars.iter().collect::<String>();
-            $.text_field_root_input.cursor_pos = cur as f32;
-            $.text_field_root_input.selection_anchor = cur as f32;
-            $.text_field_root_input.has_selection = false;
         }
     }
 
-    // Transparent measurement nodes for cursor/anchor pixel positions.
-    // implicit_width is set by the layout, before drawing: the sum of the advances of
-    // the characters, where the next one is drawn. scroll_offset is updated here
-    // in the same frame the width changes, keeping cursor/scroll always consistent.
-    Text {
-        id: text_field_root_cursor_measure
-        color: Color::from_rgba(0, 0, 0, 0)
-        text: {
-            let pos = $.text_field_root_input.cursor_pos as usize;
-            $.text_field_root_input.text.chars().take(pos).collect::<String>()
-        }
-        font_size: $.text_field_root.font_size
-        on_implicit_width_changed: {
-            let cw = $.text_field_root_cursor_measure.implicit_width;
-            let visible_w = $.text_field_root.computed_width - 2.0 * $.text_field_root.padding;
-            let old = $.text_field_root.scroll_offset;
-            let new_scroll = old.max(cw - visible_w).max(0.0).min(cw);
-            $.text_field_root.scroll_offset = new_scroll;
-        }
-    }
-
-    Text {
-        id: text_field_root_anchor_measure
-        color: Color::from_rgba(0, 0, 0, 0)
-        text: {
-            let pos = $.text_field_root_input.selection_anchor as usize;
-            $.text_field_root_input.text.chars().take(pos).collect::<String>()
-        }
-        font_size: $.text_field_root.font_size
-    }
-
-    // Clipping area: text display, selection highlight, blinking cursor.
-    // ContextMenu lives outside this clip so it can extend beyond the field.
-    Rectangle {
-        id: text_field_root_clip_area
-        anchors: fill
-        color: Color::from_rgba(0, 0, 0, 0)
-        clip: true
-
-        // Display text or placeholder
-        Text {
-            id: text_field_root_display
-            anchors: vertical_center
-            x: $.text_field_root.padding - $.text_field_root.scroll_offset
-            bool show_placeholder: $.text_field_root_input.text.is_empty() && !$.text_field_root_input.focused
-            text: if ($.text_field_root_display.show_placeholder) {
-                    $.text_field_root.placeholder
-                } else {
-                    $.text_field_root_input.text
-                }
-
-            color: if ($.text_field_root_display.show_placeholder) {
-                    $.text_field_root.placeholder_color
-                } else {
-                    $.text_field_root.text_color
-                }
-
-            font_size: $.text_field_root.font_size
-        }
-
-        // Selection highlight
-        Rectangle {
-            id: text_field_root_selection
-            anchors: vertical_center
-            color: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); Color::new(c.r, c.g, c.b, 0.3_f32) }
-            visible: $.text_field_root_input.has_selection && $.text_field_root_input.focused
-            x: {
-                let cw = $.text_field_root_cursor_measure.implicit_width;
-                let aw = $.text_field_root_anchor_measure.implicit_width;
-                let scroll = $.text_field_root.scroll_offset;
-                $.text_field_root.padding + (if cw < aw { cw } else { aw }) - scroll
-            }
-            width: {
-                let cw = $.text_field_root_cursor_measure.implicit_width;
-                let aw = $.text_field_root_anchor_measure.implicit_width;
-                (cw - aw).abs()
-            }
-            height: $.text_field_root.height * 0.6
-        }
-
-        // Blinking cursor
-        Rectangle {
-            id: text_field_root_cursor
-            anchors: vertical_center
-            width: 2
-            height: $.text_field_root.height * 0.5
-            x: {
-                let cw = $.text_field_root_cursor_measure.implicit_width;
-                let scroll = $.text_field_root.scroll_offset;
-                $.text_field_root.padding + cw - scroll
-            }
-            color: $.text_field_root.text_color
-            visible: $.text_field_root_input.focused && $.text_field_root.cursor_blink
-        }
-    }
-
-    Timer {
-        id: text_field_root_blink
-        interval: 0.5
-        on_tick: if $.text_field_root_input.focused {
-                $.text_field_root.cursor_blink = !$.text_field_root.cursor_blink;
-            } else {
-                $.text_field_root.cursor_blink = false;
-            }
-    }
-
+    // The right button: the context menu, at the click. The left button goes through, to the
+    // TextEdit.
     MouseArea {
         id: text_field_root_focus_area
         anchors: fill
-        // Right button: context menu (see on_click).
-        accepted_buttons: left | right
-
-        // Tracks whether the user is currently dragging to select
-        bool is_dragging: false
-
-        on_mouse_down: {
-            use macroquad::prelude::{MouseButton, is_mouse_button_pressed};
-            if is_mouse_button_pressed(MouseButton::Left) {
-                $.text_field_root_focus_area.is_dragging = true;
-                $.text_field_root_input.focused = true;
-                engine.set_focused_node($.text_field_root_input.id);
-                $.text_field_root.cursor_blink = true;
-                let (mx, _my) = engine.get_mouse_position();
-                let fx = $.text_field_root.computed_x;
-                let scroll = $.text_field_root.scroll_offset;
-                let offset_x = mx - fx - $.text_field_root.padding + scroll;
-                let pos = $.text_field_root.cursor_pos_from_x("", $.text_field_root.font_size, &$.text_field_root_input.text.clone(), offset_x) as f32;
-                let shift = macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::LeftShift)
-                    || macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::RightShift);
-                if !shift {
-                    $.text_field_root_input.selection_anchor = pos;
-                    $.text_field_root_input.has_selection = false;
-                }
-                // Set cursor pos last so on_cursor_pos_changed fires and scroll_offset updates
-                $.text_field_root_input.cursor_pos = pos;
-            }
-        }
-
-        on_mouse_up: $.text_field_root_focus_area.is_dragging = false
-
-        on_mouse_move: if $.text_field_root_focus_area.is_dragging {
-                // Clear drag state if button was released outside this area
-                use macroquad::prelude::{is_mouse_button_down, MouseButton};
-                if !is_mouse_button_down(MouseButton::Left) {
-                    $.text_field_root_focus_area.is_dragging = false;
-                    return;
-                }
-                let (mx, _my) = engine.get_mouse_position();
-                let fx = $.text_field_root.computed_x;
-                let scroll = $.text_field_root.scroll_offset;
-                let offset_x = mx - fx - $.text_field_root.padding + scroll;
-                let pos = $.text_field_root.cursor_pos_from_x("", $.text_field_root.font_size, &$.text_field_root_input.text.clone(), offset_x) as f32;
-                $.text_field_root_input.cursor_pos = pos;
-                $.text_field_root_input.has_selection = pos != $.text_field_root_input.selection_anchor;
-            }
-
+        accepted_buttons: right
         on_click: {
-            // on_click fires AFTER engine auto-unfocus — re-focus here.
             let (mx, my) = engine.get_mouse_position();
-            let is_right = matches!(
-                engine.current_event,
-                Some(rml_core::SystemEvent::Click { button, .. }) if button == macroquad::prelude::MouseButton::Right
-            );
-            $.text_field_root_input.focused = true;
-            engine.set_focused_node($.text_field_root_input.id);
-            $.text_field_root.cursor_blink = true;
-            if is_right {
-                // The menu opens at the click, below it and to its right. It is drawn in the
-                // window (README, "Known limitations"): on an axis where it would pass the
-                // window's edge, it opens on the other side of the click; if it fits on
-                // neither side, it is pushed back in (from the window's start, if it is
-                // bigger than the window).
-                let (menu_w, menu_h) = ($.text_field_root_ctx_menu.width, $.text_field_root_ctx_menu.height);
-                let (win_w, win_h) = (::macroquad::prelude::screen_width(), ::macroquad::prelude::screen_height());
-                let x = if mx + menu_w <= win_w { mx } else if mx >= menu_w { mx - menu_w } else { (win_w - menu_w).max(0.0) };
-                let y = if my + menu_h <= win_h { my } else if my >= menu_h { my - menu_h } else { (win_h - menu_h).max(0.0) };
-                $.text_field_root_ctx_menu.visible = true;
-                // Its position is in the field.
-                $.text_field_root_ctx_menu.x = x - $.text_field_root.computed_x;
-                $.text_field_root_ctx_menu.y = y - $.text_field_root.computed_y;
-            } else {
-                $.text_field_root_ctx_menu.visible = false;
-                // Cursor was already positioned in on_mouse_down; here we only handle shift-click
-                let shift = macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::LeftShift)
-                    || macroquad::prelude::is_key_down(macroquad::prelude::KeyCode::RightShift);
-                if !shift && !$.text_field_root_input.has_selection {
-                    // Simple click with no active drag selection: re-sync anchor to cursor
-                    $.text_field_root_input.selection_anchor = $.text_field_root_input.cursor_pos;
-                }
-            }
+            $.text_field_root.refocus();
+            // The menu opens at the click, below it and to its right. It is drawn in the
+            // window (README, "Known limitations"): on an axis where it would pass the
+            // window's edge, it opens on the other side of the click; if it fits on
+            // neither side, it is pushed back in (from the window's start, if it is
+            // bigger than the window).
+            let (menu_w, menu_h) = ($.text_field_root_ctx_menu.width, $.text_field_root_ctx_menu.height);
+            let (win_w, win_h) = (::macroquad::prelude::screen_width(), ::macroquad::prelude::screen_height());
+            let x = if mx + menu_w <= win_w { mx } else if mx >= menu_w { mx - menu_w } else { (win_w - menu_w).max(0.0) };
+            let y = if my + menu_h <= win_h { my } else if my >= menu_h { my - menu_h } else { (win_h - menu_h).max(0.0) };
+            $.text_field_root_ctx_menu.visible = true;
+            // Its position is in the field.
+            $.text_field_root_ctx_menu.x = x - $.text_field_root.computed_x;
+            $.text_field_root_ctx_menu.y = y - $.text_field_root.computed_y;
         }
     }
 
@@ -505,8 +155,8 @@ Rectangle {
     ContextMenu {
         id: text_field_root_ctx_menu
         z_index: 1
-        on_cut_changed: { $.text_field_root.refocus(); $.text_field_root.cut(); }
-        on_copy_changed: { $.text_field_root.refocus(); $.text_field_root.copy(); }
-        on_paste_changed: { $.text_field_root.refocus(); $.text_field_root.paste(); }
+        on_cut_chosen_changed: { $.text_field_root.refocus(); $.text_field_root.cut(); }
+        on_copy_chosen_changed: { $.text_field_root.refocus(); $.text_field_root.copy(); }
+        on_paste_chosen_changed: { $.text_field_root.refocus(); $.text_field_root.paste(); }
     }
 }

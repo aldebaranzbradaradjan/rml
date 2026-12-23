@@ -1,0 +1,95 @@
+// A button in relief: a gradient from top left to bottom right, light coming from the top
+// left (a lighter inner shadow there, a darker one at the bottom right) and a light shadow
+// under it. Pressed, the light swaps sides: it looks pushed in.
+Rectangle {
+    id: root_fancy
+    width: $.root_fancy.content_width.max(40.0)
+    height: $.palette_number("button_height", 40.0)
+    radius: $.palette_number("radius_md", 8.0)
+
+    color base_color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
+    // The color under the pointer, pressed or disabled; the gradient goes around it.
+    color face_color: if !$.root_fancy.enabled {
+            $.palette_color("surface_hover", Color::from_rgba(230, 230, 232, 255))
+        } else if $.root_fancy.hovered { lighter_color($.root_fancy.base_color, 0.05) }
+        else { $.root_fancy.base_color }
+    animate face_color: 120
+
+    color: lighter_color($.root_fancy.face_color, 0.08)
+    gradient_color: darker_color($.root_fancy.face_color, 0.10)
+    gradient_angle: if $.root_fancy.pushed { 315.0 } else { 135.0 }
+
+    // The light shadow under it, closer when pressed.
+    shadow_blur: if $.root_fancy.pushed { 3.0 } else { 8.0 }
+    shadow_y: if $.root_fancy.pushed { 1.0 } else { 3.0 }
+    shadow_color: rgba(0, 0, 0, 45)
+    animate shadow_blur: 100
+    animate shadow_y: 100
+
+    // The light from the top left.
+    inner_shadow_x: if $.root_fancy.pushed { -2.0 } else { 2.0 }
+    inner_shadow_y: if $.root_fancy.pushed { -2.0 } else { 2.0 }
+    inner_shadow_blur: 4
+    inner_shadow_color: Color { a: 0.55, ..lighter_color($.root_fancy.face_color, 0.35) }
+
+    string text: ""
+    string font: ""
+    color content_color: if $.root_fancy.enabled { WHITE }
+        else { $.palette_color("text_disabled", Color::from_rgba(150, 150, 155, 255)) }
+    number content_width: (engine.text_width(&$.root_fancy.text, &$.root_fancy.font, $.palette_number("font_size_md", 15.0)) + 2.0 * $.palette_number("button_padding", 14.0) + 4.0).ceil()
+    bool hovered: false
+    bool pushed: false
+
+    tab_stop: true
+    bool focused: false
+
+    signal click
+
+    on_key_pressed: {
+        use ::macroquad::prelude::KeyCode;
+        if let Some(KeyCode::Enter | KeyCode::KpEnter | KeyCode::Space) = get_key_event!(engine) {
+            emit(engine, $.root_fancy.id, "click");
+        }
+    }
+
+    // The shade at the bottom right: a second inner shadow, on a box over the first.
+    Rectangle {
+        anchors: fill
+        radius: $.root_fancy.radius
+        color: rgba(0, 0, 0, 0)
+        inner_shadow_x: if $.root_fancy.pushed { 2.0 } else { -2.0 }
+        inner_shadow_y: if $.root_fancy.pushed { 2.0 } else { -2.0 }
+        inner_shadow_blur: 4
+        inner_shadow_color: Color { a: 0.45, ..darker_color($.root_fancy.face_color, 0.35) }
+    }
+
+    Text {
+        anchors: center
+        max_width: $.root_fancy.computed_width
+        elide: right
+        text: $.root_fancy.text
+        font: $.root_fancy.font
+        color: $.root_fancy.content_color
+        font_size: $.palette_number("font_size_md", 15.0)
+    }
+
+    Rectangle {
+        opacity: if $.root_fancy.focused { 1.0 } else { 0.0 }
+        anchors: fill
+        margins: 2
+        radius: ($.root_fancy.radius - 2.0).max(0.0)
+        color: rgba(0, 0, 0, 0)
+        border_width: 2
+        border_color: WHITE
+        animate opacity: 100
+    }
+
+    MouseArea {
+        anchors: fill
+        on_click: emit(engine, $.root_fancy.id, "click")
+        on_mouse_down: $.root_fancy.pushed = true
+        on_mouse_up: $.root_fancy.pushed = false
+        on_mouse_enter: $.root_fancy.hovered = true
+        on_mouse_leave: $.root_fancy.hovered = false
+    }
+}

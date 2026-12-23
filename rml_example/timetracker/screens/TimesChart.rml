@@ -1,0 +1,129 @@
+import "../../../rml_components"
+
+// The times of a report as a chart (the model `time_series`): the hours of each day, week or
+// month, by category, by activity or in all, from all the files of the times of the report.
+Node {
+    id: page
+    anchors: fill
+
+    string title: ""
+    // The files of the times read, separated by new lines.
+    string files: ""
+    signal close
+
+    // The chart of report `row`: the files its name gives (fields of a date), and `current`,
+    // the one it writes now.
+    fn open(row: f32, current: String) {
+        let mut files = dated_files(&report_file("times", &$.reports.get(row, "times")));
+        if !files.contains(&current) && std::path::Path::new(&current).is_file() {
+            files.insert(0, current);
+        }
+        $.page.files = files.join("\n");
+        $.page.title = tr("Graphique : {report}", report: $.reports.get(row, "name"));
+        let choices = |labels: [String; 4]| Box::new(Labels(labels.into_iter().filter(|l| !l.is_empty()).collect()));
+        engine.attach_table_model("chart_periods", choices([tr("Jour"), tr("Semaine"), tr("Mois"), String::new()]));
+        engine.attach_table_model("chart_groups", choices([tr("Par catégorie"), tr("Par activité"), tr("Total"), String::new()]));
+        engine.attach_table_model("chart_kinds", choices([tr("Barres empilées"), tr("Barres"), tr("Courbes"), tr("Aires")]));
+        $.page_period.selected = tr("Semaine");
+        $.page_period.selected_index = 1.0;
+        $.page_group.selected = tr("Par catégorie");
+        $.page_group.selected_index = 0.0;
+        $.page_kind.selected = tr("Barres empilées");
+        $.page_kind.selected_index = 0.0;
+        $.page.load();
+        $.page_graph.focus();
+    }
+
+    // The model of the chart, for the period and the groups chosen.
+    fn load() {
+        let files: Vec<String> = $.page.files.lines().map(String::from).collect();
+        let period = Period::from_index($.page_period.selected_index);
+        let group = Group::from_index($.page_group.selected_index);
+        let texts = SeriesTexts {
+            none: if group == Group::Activity { tr("(sans activité)") } else { tr("(sans catégorie)") },
+            others: tr("Autres"),
+            total: tr("Total"),
+            week: tr("S"),
+        };
+        // About a month, half a year, a year.
+        $.page_graph.visible_count = match period { Period::Day => 31.0, Period::Week => 26.0, Period::Month => 12.0 };
+        $.page_graph.selected = -1.0;
+        $.page_graph.hidden = "";
+        engine.attach_table_model("time_series", Box::new(TimesSeries::load(&files, period, group, &texts)));
+        $.page_graph.show_last();
+    }
+
+    fn close() {
+        engine.set_focused_node("");
+        emit(engine, $.page.id, "close");
+    }
+
+    // The point under the mouse, else the one selected: its label and its hours in all.
+    fn point_text() -> String {
+        let row = if $.page_graph.hovered >= 0.0 { $.page_graph.hovered } else { $.page_graph.selected };
+        if row < 0.0 {
+            return tr("Glisser : zoomer · clic droit : revenir · molette, Maj + glisser : défiler · flèches : choisir");
+        }
+        let hours: f32 = (0..engine.chart_series_count("time_series"))
+            .filter_map(|series| engine.chart_value("time_series", row, series))
+            .sum();
+        tr("{period} : {hours} en tout", period: engine.chart_label("time_series", row), hours: hours_text(hours as f64 * 60.0))
+    }
+
+    Column {
+        anchors: fill
+        margins: 20
+        top_margin: 12
+        bottom_margin: 12
+        spacing: 12
+
+        Row {
+            anchors: left | right
+            spacing: 12
+
+            Button { id: page_back_btn  width: 40  height: 32  icon: "go-previous"  on_click: $.page.close() }
+            Text { stretch: 1  elide: right  font_size: $.palette.font_size_lg  color: $.palette.text  text: $.page.title }
+        }
+
+        Row {
+            anchors: left | right
+            spacing: 8
+
+            ComboBox { id: page_period  width: 130  model_name: "chart_periods"  on_change: $.page.load() }
+            ComboBox { id: page_group  width: 160  model_name: "chart_groups"  on_change: $.page.load() }
+            ComboBox {
+                id: page_kind
+                width: 170
+                model_name: "chart_kinds"
+                on_change: $.page_graph.kind = ["stacked", "bar", "line", "area"][($.page_kind.selected_index.max(0.0) as usize).min(3)].to_string()
+            }
+            Node { stretch: 1  height: 32 }
+            Button { id: page_all_btn  height: 32  text: tr("Tout voir")  on_click: $.page_graph.visible_count = 0.0 }
+        }
+
+        Card {
+            anchors: left | right
+            stretch: 1
+
+            Graph {
+                id: page_graph
+                anchors: fill
+                margins: 14
+                model: "time_series"
+                kind: "stacked"
+                unit: "h"
+                show_end: true
+                font_size: $.palette.font_size_sm
+                empty_text: tr("Aucun temps dans les fichiers de ce rapport.")
+            }
+        }
+
+        Text {
+            anchors: left | right
+            elide: right
+            font_size: $.palette.font_size_sm
+            color: $.palette.text_muted
+            text: $.page.point_text()
+        }
+    }
+}

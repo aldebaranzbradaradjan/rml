@@ -4,7 +4,7 @@ Rectangle {
     height: $.root_checkbox.size
     color: Color::from_rgba(0, 0, 0, 0)
 
-    number size: 20
+    number size: $.palette_number("check_size", 20.0)
     bool checked: false
     bool hovered: false
     string font: ""
@@ -46,6 +46,7 @@ Rectangle {
             height: $.root_checkbox.size * 0.4
             radius: $.root_checkbox.size * 0.2
             color: $.root_checkbox.check_color
+            gradient_color: darker_color($.root_checkbox.check_color, $.palette_number("gradient", 0.08))
             opacity: if $.root_checkbox.checked { 1.0 } else { 0.0 }
             animate opacity: 100
         }

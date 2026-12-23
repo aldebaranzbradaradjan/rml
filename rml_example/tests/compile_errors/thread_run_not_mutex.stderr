@@ -1,0 +1,5 @@
+error: `$.root.state` in `run`: `state` of 'root' is not a `mutex` property: declare it `mutex <type> state` to share it with threads. The code of the ThreadRunner 'worker' runs in another thread: it reads and writes `mutex` properties, emits signals (`$.node.signal()`) and asks `$.worker.cancelled()`, `wait()`, `wait_timeout(ms)`
+  --> tests/compile_errors/thread_run_not_mutex.rs:13:21
+   |
+13 |                     $.root.state = "connected".to_string();
+   |                     ^

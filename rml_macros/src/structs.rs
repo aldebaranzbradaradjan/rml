@@ -87,6 +87,9 @@ pub enum PropertyKey {
     /// `animate width: 200 ease_in`: the property. The value is the code of the duration and
     /// the easing, `((200) as f32, Easing::EaseIn)`.
     Animate(Ident),
+    /// `mutex string name: …`: `name` is a `mutex` property (the property itself is a
+    /// typed one next to this marker), read and written by threads.
+    Mutex(Ident),
 }
 
 // struct to represent an import statement
@@ -114,6 +117,7 @@ impl std::fmt::Display for PropertyKey {
             PropertyKey::Composed { base, field } => write!(f, "{}_{}", base, field),
             PropertyKey::Signal(ident) => write!(f, "{}", ident),
             PropertyKey::Animate(ident) => write!(f, "animate {}", ident),
+            PropertyKey::Mutex(ident) => write!(f, "mutex {}", ident),
         }
     }
 }
@@ -121,7 +125,11 @@ impl std::fmt::Display for PropertyKey {
 impl PropertyKey {
     
     pub fn to_ident(&self) -> Ident {
-        format_ident!("{}", self.to_string())
+        match self {
+            PropertyKey::Mutex(name) => format_ident!("__mutex_{}", name),
+            PropertyKey::Animate(name) => format_ident!("__animate_{}", name),
+            _ => format_ident!("{}", self.to_string()),
+        }
     }
     
     pub fn is_signal(&self) -> bool {
@@ -131,7 +139,10 @@ impl PropertyKey {
     /// Source location of the key, for error messages.
     pub fn span(&self) -> proc_macro2::Span {
         match self {
-            PropertyKey::Simple(ident) | PropertyKey::Signal(ident) | PropertyKey::Animate(ident) => ident.span(),
+            PropertyKey::Simple(ident)
+            | PropertyKey::Signal(ident)
+            | PropertyKey::Animate(ident)
+            | PropertyKey::Mutex(ident) => ident.span(),
             PropertyKey::Composed { base, .. } => base.span(),
         }
     }
@@ -240,6 +251,9 @@ pub struct RmlFn {
     pub name: Ident,
     /// What follows the name: parameters, return type, body.
     pub rest: proc_macro2::TokenStream,
+    /// The id written on the node the fn is written in (`None`: no id, the root of the file):
+    /// `$.owner.name()` calls it.
+    pub owner: Option<String>,
 }
 
 impl RmlFn {

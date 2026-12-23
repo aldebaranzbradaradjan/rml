@@ -1,0 +1,14 @@
+// A component that watches its own property and handles its own signal, for the test of the
+// handlers joined with those of its instance (regression_tests.rs).
+Node {
+    id: watched
+    number value: 0
+    number seen: 0
+    number pings: 0
+    signal ping
+    on_value_changed: {
+        if $.watched.value < 0.0 { return; }
+        $.watched.seen += 1.0;
+    }
+    on_ping: $.watched.pings += 1.0
+}

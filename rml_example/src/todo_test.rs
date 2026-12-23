@@ -43,7 +43,7 @@ async fn main() {
                 top_margin: 65
                 spacing: 8
 
-                TextInput {
+                TextEdit {
                     id: todo_input
                     width: 300
                     height: 36

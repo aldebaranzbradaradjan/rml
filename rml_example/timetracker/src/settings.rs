@@ -10,11 +10,6 @@ pub const FONT_SIZES: [&str; 11] = ["6", "7", "8", "9", "10", "11", "12", "13", 
 /// The languages of the app: their code, and their own name.
 pub const LANGUAGES: [(&str, &str); 2] = [("fr", "Français"), ("en", "English")];
 
-pub const THEMES: [(&str, &str); 3] = [
-    ("dracula", "Dracula"),
-    ("alucard", "Alucard"),
-    ("warm", "Warm"),
-];
 
 /// The language `chosen` (its code), or else ("") the one of the system; English when the app
 /// doesn't have it.

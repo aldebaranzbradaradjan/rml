@@ -3,7 +3,7 @@ Rectangle {
     id: root_btn_template
     // As wide as its content, unless given a width.
     width: $.root_btn_template.content_width.max(40.0)
-    height: 40
+    height: $.palette_number("button_height", 40.0)
     number radius: $.palette_number("radius_md", 8.0)
     color: if !$.root_btn_template.enabled {
             $.palette_color("surface_hover", Color::from_rgba(230, 230, 232, 255))
@@ -11,6 +11,8 @@ Rectangle {
         else if $.root_btn_template.hovered { lighter_color($.root_btn_template.base_color, 0.1) }
         else { $.root_btn_template.base_color }
     animate color: 100
+    // Lit from above (see `gradient` in Palette).
+    gradient_color: darker_color($.root_btn_template.color, $.palette_number("gradient", 0.08))
     shadow_blur: 5
     shadow_spread: if $.root_btn_template.focused { 1.0 } else if $.root_btn_template.hovered { -1.0 } else { -2.0 }
     animate shadow_spread: 100
@@ -24,9 +26,9 @@ Rectangle {
     // size of the texts used.
     number content_width: {
         let icon = if $.root_btn_template.icon.is_empty() { 0.0 } else { $.root_btn_template.icon_size };
-        let text = engine.text_width(&$.root_btn_template.text, &$.root_btn_template.font, 15.0);
+        let text = engine.text_width(&$.root_btn_template.text, &$.root_btn_template.font, $.palette_number("font_size_md", 15.0));
         let gap = if icon > 0.0 && text > 0.0 { 6.0 } else { 0.0 };
-        (icon + gap + text + 28.0).ceil()
+        (icon + gap + text + 2.0 * $.palette_number("button_padding", 14.0)).ceil()
     }
     color content_color: if $.root_btn_template.enabled { WHITE }
         else { $.palette_color("text_disabled", Color::from_rgba(150, 150, 155, 255)) }
@@ -73,7 +75,7 @@ Rectangle {
             text: $.root_btn_template.text
             font: $.root_btn_template.font
             color: $.root_btn_template.content_color
-            font_size: 15
+            font_size: $.palette_number("font_size_md", 15.0)
         }
     }
 

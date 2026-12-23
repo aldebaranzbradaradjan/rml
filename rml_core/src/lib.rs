@@ -1,8 +1,11 @@
 mod animation;
 pub mod arena;
 mod binding;
+pub mod chart;
+pub mod look;
 pub mod color;
 pub mod draw;
+mod edit;
 pub mod drive;
 pub mod events;
 mod focus;
@@ -11,9 +14,12 @@ pub mod layout;
 pub mod model;
 pub mod names;
 mod paint_list;
+mod polyline;
 pub mod properties;
 #[cfg(feature = "system")]
 pub mod system;
+pub mod text_edit;
+pub mod thread;
 mod timing;
 pub mod window;
 
@@ -26,11 +32,15 @@ pub use color::{color_to_hex, parse_color, rgb, rgba, ColorChannel};
 pub use events::{EventManager, EventType, SystemEvent};
 pub use layout::Geometry;
 pub use macroquad::miniquad::KeyMods;
-pub use model::{GridColumns, RmlTableModel};
+pub use model::{GridColumns, LabelModel, ModelChange, RmlTableModel};
+
+/// Built with the feature `system` (by default): the icons and the fonts of the system.
+pub const SYSTEM: bool = cfg!(feature = "system");
 use model::{FixedCountModel, ModelView, StoredModel, VirtualView};
 use names::names;
 pub use names::{PropName, PropertyMap};
-pub use properties::{AbstractValue, Property};
+pub use properties::{AbstractValue, IntoNumber, IntoText, Property};
+pub use thread::{ModelGuard, SharedGuard, SharedModel, SharedProp, ThreadJob, ThreadResult};
 
 use macroquad::color::Color;
 use slotmap::{SecondaryMap, SlotMap};
@@ -49,7 +59,18 @@ slotmap::new_key_type! {
     pub struct PropertyId;
 }
 //pub type Closure = Box<dyn Fn(&mut RmlEngine) + Send + Sync>;
-type Callback = Arc<dyn Fn(&mut RmlEngine) + Send + Sync>;
+type Callback = Arc<dyn Run>;
+
+/// The code of a callback: see [`binding::Eval`], for the same reason.
+trait Run: Send + Sync {
+    fn run(&self, engine: &mut RmlEngine);
+}
+
+impl<F: Fn(&mut RmlEngine) + Send + Sync> Run for F {
+    fn run(&self, engine: &mut RmlEngine) {
+        self(engine)
+    }
+}
 
 #[macro_export]
 macro_rules! get_mouse_wheel_delta_x {
@@ -116,11 +137,56 @@ macro_rules! get_value {
     }};
 }
 
+/// The suffix of the items of the Repeaters down to depth `depth` (1: the outermost), from
+/// the suffix of an item further in: `item_suffix("0_2_5", 2)` is `"0_2"`. Item keys are
+/// numbers, joined by `_`. Used by the generated code of nested Repeaters.
+#[doc(hidden)]
+pub fn item_suffix(chain: &str, depth: usize) -> &str {
+    match chain.match_indices('_').nth(depth.saturating_sub(1)) {
+        Some((at, _)) => &chain[..at],
+        None => chain,
+    }
+}
+
+/// The suffix of item `index` of a Repeater whose items are in the item `prefix` of
+/// another ("" outside any). Used by the generated code.
+#[doc(hidden)]
+pub fn item_chain(prefix: &str, index: u32) -> String {
+    if prefix.is_empty() {
+        index.to_string()
+    } else {
+        format!("{prefix}_{index}")
+    }
+}
+
+/// The rows of height `item_height` above `offset`, in a virtual view: none for a height
+/// not known yet (0) or a negative offset.
+fn rows_before(offset: f32, item_height: f32) -> usize {
+    if item_height > 0.0 && offset > 0.0 {
+        (offset / item_height) as usize
+    } else {
+        0
+    }
+}
+
 pub fn emit(engine: &mut RmlEngine, node: &str, signal: &str) {
     // Emit a signal by setting the signal property to trigger callbacks
     // We use a toggle mechanism to ensure the signal always triggers
     let current_value = engine.get_bool_property_of_node(node, signal, false);
     engine.set_property_of_node(node, signal, AbstractValue::Bool(!current_value));
+}
+
+/// The local date of the day: (year, month 1 to 12, day 1 to 31), as numbers of RML.
+/// The preset of Palette that looks like the desktop: "kde_breeze", "gnome3", "windows10",
+/// "macos", or "" (see [`look::preset`]).
+pub fn system_preset() -> String {
+    look::preset(look::system_look().platform).to_string()
+}
+
+pub fn today() -> (f32, f32, f32) {
+    use chrono::Datelike;
+    let date = chrono::Local::now().date_naive();
+    (date.year() as f32, date.month() as f32, date.day() as f32)
 }
 
 pub fn lighter_color(color: Color, amount: f32) -> Color {
@@ -195,12 +261,41 @@ pub struct RmlEngine {
     tick_callbacks: Vec<(NodeId, CallbackId)>,
     timer_last_fired: HashMap<NodeId, f64>,
 
+    // ── Threads (see `thread`) ─────────────────────────────────────────────────
+    hub: Arc<thread::Hub>,
+    /// The shared values of the `mutex` properties.
+    shared: SecondaryMap<PropertyId, thread::SharedProp>,
+    /// Writes of the thread of the interface to `mutex` properties a thread held: retried
+    /// at each frame, after the writes of the threads.
+    pending_shared: Vec<(PropertyId, AbstractValue)>,
+    /// `mutex` properties to bring in line with their shared value, held by a thread when
+    /// last tried: retried at the next frame.
+    retry_sync: Vec<PropertyId>,
+    /// Copying a shared value into the engine: the write doesn't go back to it.
+    from_shared: bool,
+    threads: HashMap<NodeId, thread::ThreadState>,
+    /// The shared models, by name (see [`RmlEngine::attach_shared_model`]).
+    shared_models: HashMap<String, thread::SharedModel>,
+
     event_manager: EventManager,
     pub current_event: Option<SystemEvent>,
     pub current_event_consumed: bool,
 
     fonts: HashMap<String, macroquad::prelude::Font>,
     default_font: Option<String>,
+    /// The family of the fonts loaded from the system, by their names: where their bold and
+    /// italic faces are looked for.
+    font_families: HashMap<String, String>,
+    /// The faces looked for and not found ("name:bold"…).
+    faces_missing: std::collections::HashSet<String>,
+    /// The characters of the fonts read from their bytes, by their names: a character a font
+    /// lacks is drawn with a font of last resort.
+    #[cfg(feature = "system")]
+    font_chars: HashMap<String, std::sync::Arc<system::CharSet>>,
+    /// The fonts of last resort given by the application, then the one found on the system
+    /// for each character (None: none has it).
+    fallback_fonts: Vec<String>,
+    fallback_by_char: HashMap<char, Option<String>>,
     textures: HashMap<String, macroquad::prelude::Texture2D>,
     translations: i18n::Translations,
 
@@ -231,10 +326,20 @@ pub struct RmlEngine {
     /// exact comparison) and the `changes` they were found at.
     hovered_cache: Vec<NodeId>,
     hovered_cache_key: Option<((u32, u32), u64)>,
-    /// The MouseAreas and the TextInputs, in creation order: the click and the focus look at
+    /// The MouseAreas and the TextEdits, in creation order: the click and the focus look at
     /// them without going through the whole tree.
     mouse_areas: Vec<NodeId>,
-    text_inputs: Vec<NodeId>,
+    text_edits: Vec<NodeId>,
+    /// What the engine keeps of each TextEdit (see `edit`), created at its first use.
+    edits: HashMap<NodeId, edit::EditState>,
+    /// A TextEdit writes its `text`: not a text set by the application.
+    writing_edit_text: bool,
+    /// Ctrl+Enter submitted a TextEdit of several lines in this frame: the line break that
+    /// comes with it is not typed. A Submit sent to its handlers, not typed.
+    edit_skip_return: bool,
+    edit_submitting: bool,
+    /// The wheel scrolled a TextEdit: the nodes under it don't get it.
+    edit_wheel_used: bool,
     /// The drawing order, also used to find the nodes under the mouse.
     pub(crate) paint: paint_list::PaintList,
 
@@ -307,11 +412,24 @@ impl RmlEngine {
             binding_loop: None,
             tick_callbacks: Vec::new(),
             timer_last_fired: HashMap::new(),
+            hub: Arc::new(thread::Hub::default()),
+            shared: SecondaryMap::new(),
+            pending_shared: Vec::new(),
+            retry_sync: Vec::new(),
+            from_shared: false,
+            threads: HashMap::new(),
+            shared_models: HashMap::new(),
             event_manager: EventManager::new(),
             current_event: None,
             current_event_consumed: false,
             fonts: HashMap::new(),
             default_font: None,
+            font_families: HashMap::new(),
+            faces_missing: Default::default(),
+            #[cfg(feature = "system")]
+            font_chars: HashMap::new(),
+            fallback_fonts: Vec::new(),
+            fallback_by_char: HashMap::new(),
             textures: HashMap::new(),
             translations: Default::default(),
             models: HashMap::new(),
@@ -328,7 +446,12 @@ impl RmlEngine {
             hovered_cache: Vec::new(),
             hovered_cache_key: None,
             mouse_areas: Vec::new(),
-            text_inputs: Vec::new(),
+            text_edits: Vec::new(),
+            edits: HashMap::new(),
+            writing_edit_text: false,
+            edit_skip_return: false,
+            edit_submitting: false,
+            edit_wheel_used: false,
             paint: Default::default(),
             changes: 0,
             laying_out: false,
@@ -480,7 +603,7 @@ impl RmlEngine {
             self.changes += 1;
             match node_type {
                 ItemTypeEnum::MouseArea => self.mouse_areas.push(node),
-                ItemTypeEnum::TextInput => self.text_inputs.push(node),
+                ItemTypeEnum::TextEdit => self.text_edits.push(node),
                 _ => {}
             }
             if let Some(name) = name {
@@ -494,7 +617,12 @@ impl RmlEngine {
     /// `node_name` (the type's name), `node_id` (`id`), then those of every node
     /// ([`rml_types::COMMON_PROPS`]) and those of its type
     /// ([`ItemTypeEnum::default_props`]). The `rml!` macro creates its nodes this way.
-    pub fn create_node(&mut self, id: String, node_type: ItemTypeEnum) -> Option<NodeId> {
+    pub fn create_node(&mut self, id: impl AsRef<str>, node_type: ItemTypeEnum) -> Option<NodeId> {
+        self.create_node_str(id.as_ref(), node_type)
+    }
+
+    fn create_node_str(&mut self, id: &str, node_type: ItemTypeEnum) -> Option<NodeId> {
+        let id = id.to_string();
         let node = self.add_node(id.clone(), node_type, PropertyMap::default())?;
         self.create_property(
             node,
@@ -684,7 +812,13 @@ impl RmlEngine {
 
         // Free their properties with their bindings and watchers, their callbacks and their
         // render targets.
+        for &nid in &removed {
+            if let Some(state) = self.threads.remove(&nid) {
+                state.cancel(&self.hub);
+            }
+        }
         for pid in owned_props {
+            self.shared.remove(pid);
             self.properties.remove(pid);
             self.watchers.remove(pid);
             self.binds.forget_prop(pid);
@@ -725,7 +859,13 @@ impl RmlEngine {
         self.tick_callbacks.retain(|&(n, _)| arena.contains(n));
         self.timer_last_fired.retain(|&n, _| arena.contains(n));
         self.mouse_areas.retain(|&n| arena.contains(n));
-        self.text_inputs.retain(|&n| arena.contains(n));
+        self.text_edits.retain(|&n| arena.contains(n));
+        let gone: Vec<NodeId> = self.edits.keys().copied().filter(|&n| !self.arena.contains(n)).collect();
+        for nid in gone {
+            if let Some(st) = self.edits.remove(&nid) {
+                st.forget_model(&mut self.models);
+            }
+        }
     }
 
     fn collect_subtree_node_ids(&self, node_id: NodeId, ids: &mut Vec<NodeId>) {
@@ -739,6 +879,251 @@ impl RmlEngine {
     }
     pub fn get_node_id(&self, id: &str) -> Option<NodeId> {
         self.lookup(id)
+    }
+
+    // ── Threads: `mutex` properties and ThreadRunners (see `thread`) ────────────
+
+    /// Make property `prop` of `nid` a `mutex` property: threads can read and write it.
+    pub fn make_shared(&mut self, nid: NodeId, prop: &str) {
+        let Some(pid) = self.property_id(nid, prop) else { return };
+        let value = self.properties.get(pid).map(|p| p.value.clone()).unwrap_or(AbstractValue::Null);
+        let shared = thread::SharedProp::new(nid, pid, prop, value, self.hub.clone());
+        self.shared.insert(pid, shared);
+    }
+
+    /// The shared value of the `mutex` property `prop` of node `node`, for a thread. A
+    /// missing one (node not created) gives a value of its own, that nothing reads.
+    pub fn shared_prop(&self, node: &str, prop: &str) -> thread::SharedProp {
+        let found = self
+            .lookup(node)
+            .and_then(|nid| self.property_id(nid, prop))
+            .and_then(|pid| self.shared.get(pid))
+            .cloned();
+        found.unwrap_or_else(|| {
+            thread::SharedProp::new(NodeId::default(), PropertyId::default(), prop, AbstractValue::Null, self.hub.clone())
+        })
+    }
+
+    /// Register the handlers of ThreadRunner `node`: run when its `run` ends, on success or
+    /// failure (its `error` property then says why).
+    pub fn thread_handlers(&mut self, node: &str, on_done: Option<CallbackId>, on_error: Option<CallbackId>) {
+        let Some(nid) = self.lookup(node) else { return };
+        for cb in on_done.iter().chain(on_error.iter()) {
+            self.attach_callback(nid, *cb);
+        }
+        let state = self.threads.entry(nid).or_insert_with(|| thread::ThreadState {
+            generation: 0,
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            on_done: None,
+            on_error: None,
+        });
+        state.on_done = on_done;
+        state.on_error = on_error;
+    }
+
+    /// `start()` of ThreadRunner `node`: the run before, if any, is cancelled (its end will
+    /// be ignored); `running` becomes `true`. Returns the job of the new run, to give to
+    /// [`Self::thread_spawn`].
+    pub fn thread_start(&mut self, node: &str) -> Option<(NodeId, u64, thread::ThreadJob)> {
+        let nid = self.lookup(node)?;
+        let state = self.threads.entry(nid).or_insert_with(|| thread::ThreadState {
+            generation: 0,
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            on_done: None,
+            on_error: None,
+        });
+        state.cancel(&self.hub);
+        state.generation += 1;
+        state.cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (generation, cancel) = (state.generation, state.cancel.clone());
+        self.set_prop_nid(nid, "error", AbstractValue::String(String::new()));
+        self.set_prop_nid(nid, "running", AbstractValue::Bool(true));
+        Some((nid, generation, thread::ThreadJob::new(self.hub.clone(), cancel)))
+    }
+
+    /// Run `work` in a thread of its own, for the run [`Self::thread_start`] began. Its end
+    /// is posted: `running` goes back to `false` at the next frame, then `on_done` or
+    /// `on_error` runs (also after a panic).
+    pub fn thread_spawn<F>(&mut self, started: (NodeId, u64, thread::ThreadJob), work: F)
+    where
+        F: FnOnce(&thread::ThreadJob) -> thread::ThreadResult + Send + 'static,
+    {
+        let (node, generation, job) = started;
+        let hub = self.hub.clone();
+        let name = self.arena.get_node(node).map(|n| format!("rml:{}", n.id)).unwrap_or_default();
+        let spawned = std::thread::Builder::new().name(name).spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&job)));
+            let error = match result {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(e.to_string()),
+                Err(payload) => Some(thread::panic_message(payload.as_ref())),
+            };
+            hub.post(thread::Post::Done { node, generation, error });
+        });
+        if let Err(e) = spawned {
+            self.hub.post(thread::Post::Done { node, generation, error: Some(format!("thread not started: {e}")) });
+        }
+    }
+
+    /// `cancel()` of ThreadRunner `node`: its `run` sees `cancelled()` (and `wait()` returns
+    /// `false`). `running` stays `true` until `run` returns.
+    pub fn thread_cancel(&mut self, node: &str) {
+        if let Some(state) = self.lookup(node).and_then(|nid| self.threads.get(&nid)) {
+            state.cancel(&self.hub);
+        }
+    }
+
+    /// Handle what the threads posted, in order: copy each value they wrote to `mutex`
+    /// properties into the engine, emit their signals, end their runs; then retry the writes
+    /// of the interface to `mutex` properties a thread held, and bring the properties written
+    /// in line with their shared value. Called by `process_events`.
+    pub fn poll_threads(&mut self) {
+        // The properties written, to bring in line with their shared value at the end.
+        let mut touched = std::mem::take(&mut self.retry_sync);
+        let mut posts = self.hub.take_posts().into_iter().peekable();
+        while let Some(post) = posts.next() {
+            match post {
+                thread::Post::ModelChanged(name) => self.model_posted(&name, ModelChange::Reset, posts.peek()),
+                thread::Post::ModelRows(name, change) => self.model_posted(&name, change, posts.peek()),
+                thread::Post::Changed(pid, value) => {
+                    let Some(shared) = self.shared.get(pid).cloned() else { continue };
+                    // Every value written, in order: the watchers and the bindings see each
+                    // one, before the next post.
+                    self.write_from_shared(&shared, value);
+                    if !touched.contains(&pid) {
+                        touched.push(pid);
+                    }
+                    self.run_callbacks();
+                }
+                thread::Post::Signal(node, signal) => {
+                    // Its handlers see the properties as the thread left them when it emitted it.
+                    if self.lookup(&node).is_some() {
+                        emit(self, &node, &signal);
+                        self.run_callbacks();
+                    }
+                }
+                thread::Post::Done { node, generation, error } => {
+                    let Some(state) = self.threads.get(&node) else { continue };
+                    if state.generation != generation {
+                        continue;
+                    }
+                    let callback = if error.is_some() { state.on_error } else { state.on_done };
+                    if let Some(error) = &error {
+                        self.set_prop_nid(node, "error", AbstractValue::String(error.clone()));
+                    }
+                    self.set_prop_nid(node, "running", AbstractValue::Bool(false));
+                    if let Some(cb) = callback {
+                        self.jobs.push(Job::Callback(cb));
+                    } else if let Some(error) = error {
+                        let id = self.arena.get_node(node).map(|n| n.id.clone()).unwrap_or_default();
+                        eprintln!("rml: the run of ThreadRunner `{id}` failed: {error}");
+                    }
+                }
+            }
+        }
+        let pending = std::mem::take(&mut self.pending_shared);
+        for (pid, value) in pending {
+            let Some(shared) = self.shared.get(pid).cloned() else { continue };
+            if shared.try_set_from_ui(value.clone()) {
+                // A write of a thread copied above may have hidden it.
+                self.write_from_shared(&shared, value);
+            } else {
+                self.pending_shared.push((pid, value));
+            }
+        }
+        // A write of the interface between two writes of a thread made the shared value
+        // newer than the last one replayed: the engine ends with the shared value.
+        for pid in touched {
+            if self.pending_shared.iter().any(|(p, _)| *p == pid) {
+                continue;
+            }
+            let Some(shared) = self.shared.get(pid).cloned() else { continue };
+            match shared.try_get() {
+                Some(value) => self.write_from_shared(&shared, value),
+                None => self.retry_sync.push(pid),
+            }
+        }
+    }
+
+    /// The shared model `name`, for a thread or the interface: created empty if it isn't
+    /// attached yet (attached later, it gets the data).
+    pub fn shared_model(&mut self, name: &str) -> thread::SharedModel {
+        let attached = matches!(self.models.get(name), Some(StoredModel { kind: Some(_), .. }));
+        if attached && !self.shared_models.contains_key(name) {
+            eprintln!(
+                "rml: model `{name}` is used as a shared model, but it was attached with `attach_table_model`: \
+                 attach it with `attach_shared_model` to share it with threads"
+            );
+        }
+        let hub = self.hub.clone();
+        self.shared_models.entry(name.to_string()).or_insert_with(|| thread::SharedModel::new(name, hub)).clone()
+    }
+
+    /// Attach `model` as model `name`, shared: threads read and write it too (`$.name.add(…)`
+    /// in a `run`), with one copy of the data behind a lock. The interface takes the lock for
+    /// each read and write, and waits for it while a thread holds it.
+    pub fn attach_shared_model<M: RmlTableModel + Send>(&mut self, name: &str, model: M) {
+        let shared = self.shared_model(name);
+        shared.put(Box::new(model));
+        self.attach_table_model(name, Box::new(thread::SharedModelAdapter(shared)));
+    }
+
+    /// Make the views of model `name` show its data again, without moving them: as many
+    /// items as rows (added or removed at the end), every item notified. After a change of a
+    /// shared model by a thread.
+    /// A thread changed shared model `name` (`change`): noted; its views follow, once for
+    /// several changes in a row (`next`, the post after it).
+    fn model_posted(&mut self, name: &str, change: ModelChange, next: Option<&thread::Post>) {
+        if let Some(entry) = self.models.get_mut(name) {
+            entry.record(change);
+        }
+        let same = matches!(next, Some(thread::Post::ModelChanged(n) | thread::Post::ModelRows(n, _)) if n == name);
+        if !same {
+            self.model_resync(name);
+            self.run_callbacks();
+        }
+    }
+
+    fn model_resync(&mut self, name: &str) {
+        let Some(entry) = self.models.get(name) else { return };
+        if entry.kind.is_none() {
+            return;
+        }
+        self.model_views_follow(name);
+    }
+
+    /// Bring the Repeaters of model `name` in line with its rows (as many nodes as items,
+    /// their data pushed again) and its virtual views, where they are.
+    fn model_views_follow(&mut self, name: &str) {
+        let rows = self.model_item_count(name);
+        let views = self.models[name].views.clone();
+        while self.models[name].keys.len() > rows {
+            let key = self.models.get_mut(name).unwrap().keys.pop().unwrap_or_default();
+            for view in &views {
+                (view.delete_fn)(self, &view.prefix, key);
+            }
+        }
+        while self.models[name].keys.len() < rows {
+            let entry = self.models.get_mut(name).unwrap();
+            let key = entry.next_key;
+            entry.next_key += 1;
+            entry.keys.push(key);
+            for view in &views {
+                (view.create_fn)(self, &view.prefix, key);
+            }
+        }
+        // No view of its own (a TextEdit's, a ListView's): nothing to push to each row.
+        if !views.is_empty() {
+            self.model_reset(name);
+        }
+        self.refresh_views_of(name, false);
+    }
+
+    /// Copy the value of a `mutex` property into the engine, without writing it back.
+    fn write_from_shared(&mut self, shared: &thread::SharedProp, value: AbstractValue) {
+        self.from_shared = true;
+        self.set_prop_nid(shared.node(), shared.name(), value);
+        self.from_shared = false;
     }
 
     /// The node with string id `name`. Inside a binding, a miss is recorded: the binding is
@@ -792,14 +1177,17 @@ impl RmlEngine {
     /// Wire a Repeater view to a named model. `roles` are the `model.X` fields
     /// declared in the Repeater; they are used by `model_notify_*` to push data.
     /// Register a Repeater view for a model (called by the macro). A model attached before
-    /// (the Repeater is in a Loader) is shown at once.
+    /// (the Repeater is in a Loader) is shown at once. `prefix`: the suffix of the items
+    /// around the Repeater, "" outside any (see [`model::ModelView`]).
+    #[allow(clippy::too_many_arguments)]
     pub fn model_attach(
         &mut self,
         model_name: &str,
         repeater: &str,
         template_id: &str,
-        create_fn: fn(&mut RmlEngine, u32) -> u32,
-        delete_fn: fn(&mut RmlEngine, u32),
+        prefix: &str,
+        create_fn: model::RepeaterItemFn,
+        delete_fn: fn(&mut RmlEngine, &str, u32),
         roles: &[&str],
     ) {
         let repeater = self.arena.id_to_node_id.get(repeater).copied();
@@ -810,13 +1198,14 @@ impl RmlEngine {
         m.views.push(ModelView {
             repeater,
             template_id: template_id.to_string(),
+            prefix: prefix.to_string(),
             create_fn,
             delete_fn,
             roles: roles.iter().map(|s| s.to_string()).collect(),
         });
         if m.kind.is_some() {
             for key in m.keys.clone() {
-                create_fn(self, key);
+                create_fn(self, prefix, key);
                 self.model_notify(model_name, key);
             }
         }
@@ -872,7 +1261,7 @@ impl RmlEngine {
             // Last row first: removing a node shifts the siblings that follow it.
             for key in old_keys.iter().rev() {
                 for view in &views {
-                    (view.delete_fn)(self, *key);
+                    (view.delete_fn)(self, &view.prefix, *key);
                 }
             }
         }
@@ -883,6 +1272,7 @@ impl RmlEngine {
         entry.kind = Some(model);
         entry.keys.clear();
         entry.next_key = 0;
+        entry.record(ModelChange::Reset);
 
         let total = match &self.models[name].kind {
             Some(m) => m.row_count() * m.col_count(),
@@ -901,7 +1291,7 @@ impl RmlEngine {
                 self.models.get_mut(name).unwrap().keys.push(key);
                 self.models.get_mut(name).unwrap().next_key = key + 1;
                 for view in &views {
-                    (view.create_fn)(self, key);
+                    (view.create_fn)(self, &view.prefix, key);
                 }
                 self.model_notify(name, key);
             }
@@ -939,26 +1329,31 @@ impl RmlEngine {
     }
 
     /// Append a new row to a 1-D model (col_count must be 1).
-    /// Calls `model.insert_row`, creates the new UI node and notifies it.
+    /// Calls `model.insert_row`, creates the new UI node and notifies it. A row the model
+    /// refuses (`insert_row` returns false) changes nothing.
     pub fn model_insert_row(&mut self, name: &str, roles: &[(&str, AbstractValue)]) {
         {
             let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) else {
                 return;
             };
             let at = m.row_count();
-            m.insert_row(at, roles);
+            if !m.insert_row(at, roles) {
+                return;
+            }
         }
         let (new_key, views) = {
             let Some(entry) = self.models.get_mut(name) else {
                 return;
             };
+            let at = entry.kind.as_ref().map_or(0, |m| m.row_count()).saturating_sub(1);
+            entry.record(ModelChange::Inserted { at, count: 1 });
             let key = entry.next_key;
             entry.next_key += 1;
             entry.keys.push(key);
             (key, entry.views.clone())
         };
         for view in &views {
-            (view.create_fn)(self, new_key);
+            (view.create_fn)(self, &view.prefix, new_key);
         }
         self.model_notify(name, new_key);
 
@@ -968,16 +1363,19 @@ impl RmlEngine {
 
     /// Remove the row at `row` (position in the keys array) from a 1-D model.
     /// Calls `model.remove_row`, deletes the UI node, and re-notifies shifted rows.
-    /// A row outside the model is left alone.
+    /// A row outside the model, or one the model refuses to remove (`remove_row` returns
+    /// false), is left alone.
     pub fn model_remove_row(&mut self, name: &str, row: usize) {
         {
             let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) else {
                 return;
             };
-            if row >= m.row_count() {
+            if row >= m.row_count() || !m.remove_row(row) {
                 return;
             }
-            m.remove_row(row);
+        }
+        if let Some(entry) = self.models.get_mut(name) {
+            entry.record(ModelChange::Removed { at: row, count: 1 });
         }
         let (removed_key, views) = {
             let Some(entry) = self.models.get_mut(name) else {
@@ -990,18 +1388,10 @@ impl RmlEngine {
             (key, entry.views.clone())
         };
         for view in &views {
-            (view.delete_fn)(self, removed_key);
+            (view.delete_fn)(self, &view.prefix, removed_key);
         }
-        // Re-notify rows that shifted (Vec indices changed after removal).
-        let shifted: Vec<u32> = {
-            let Some(entry) = self.models.get(name) else {
-                return;
-            };
-            entry.keys[row..].to_vec()
-        };
-        for key in shifted {
-            self.model_notify(name, key);
-        }
+        // The rows after it moved up: their items keep their data, not their number.
+        self.model_renumber(name, row);
 
         // Refresh virtual lists tracking this model
         self.refresh_views_of(name, false);
@@ -1019,7 +1409,7 @@ impl RmlEngine {
         // Last row first: removing a node shifts the siblings that follow it.
         for key in old_keys.iter().rev() {
             for view in &views {
-                (view.delete_fn)(self, *key);
+                (view.delete_fn)(self, &view.prefix, *key);
             }
         }
         {
@@ -1028,6 +1418,7 @@ impl RmlEngine {
             };
             entry.keys.clear();
             entry.next_key = 0;
+            entry.record(ModelChange::Reset);
         }
         let total = match self.models.get(name) {
             Some(StoredModel { kind: Some(m), .. }) => m.row_count() * m.col_count(),
@@ -1038,7 +1429,7 @@ impl RmlEngine {
             self.models.get_mut(name).unwrap().keys.push(key);
             self.models.get_mut(name).unwrap().next_key = key + 1;
             for view in &views {
-                (view.create_fn)(self, key);
+                (view.create_fn)(self, &view.prefix, key);
             }
             self.model_notify(name, key);
         }
@@ -1069,7 +1460,7 @@ impl RmlEngine {
         let Some(mdl) = &m.kind else {
             return;
         };
-        let cols = mdl.col_count();
+        let cols = mdl.col_count().max(1);
         let (row, col) = (pos / cols, pos % cols);
 
         let updates: Vec<(String, String, AbstractValue)> = m
@@ -1133,6 +1524,9 @@ impl RmlEngine {
             self.model_notify(name, key);
         }
 
+        if let Some(entry) = self.models.get_mut(name) {
+            entry.record(ModelChange::Changed { at: row, count: 1 });
+        }
         // Refresh the virtual views of this model
         self.refresh_views_of(name, false);
     }
@@ -1170,11 +1564,157 @@ impl RmlEngine {
         }
     }
 
+    /// Insert a row before row `at` (at the end past it) in a 1-D model, through
+    /// [`RmlTableModel::insert_row`]: false when the model refuses it. Its views follow.
+    pub fn model_insert_row_at(&mut self, name: &str, at: usize, roles: &[(&str, AbstractValue)]) -> bool {
+        let rows = self.model_row_count(name);
+        if at >= rows {
+            self.model_insert_row(name, roles);
+            return self.model_row_count(name) > rows;
+        }
+        let done = match self.models.get_mut(name) {
+            Some(StoredModel { kind: Some(m), .. }) => m.insert_row(at, roles),
+            _ => false,
+        };
+        if done {
+            self.model_rows_inserted(name, at, 1);
+        }
+        done
+    }
+
+    /// The application inserted `count` rows before row `at` in model `name` itself: its
+    /// views follow (see [`Self::model_changes_since`]).
+    pub fn model_rows_inserted(&mut self, name: &str, at: usize, count: usize) {
+        self.model_rows(name, ModelChange::Inserted { at, count });
+    }
+
+    /// The application removed `count` rows from row `at` in model `name` itself.
+    pub fn model_rows_removed(&mut self, name: &str, at: usize, count: usize) {
+        self.model_rows(name, ModelChange::Removed { at, count });
+    }
+
+    /// The application changed `count` rows from row `at` in model `name` itself.
+    pub fn model_rows_changed(&mut self, name: &str, at: usize, count: usize) {
+        self.model_rows(name, ModelChange::Changed { at, count });
+    }
+
+    fn model_rows(&mut self, name: &str, change: ModelChange) {
+        let Some(entry) = self.models.get_mut(name) else {
+            return;
+        };
+        entry.record(change);
+        if entry.kind.is_some() {
+            self.model_views_follow_change(name, change);
+        }
+    }
+
+    /// The Repeaters of model `name` follow one change of its rows, reading again only the
+    /// rows it touches: those changed; for rows inserted, those from the first one on (the
+    /// items are in the order of the rows: the new ones are added at the end, and the items
+    /// from the insertion on show the rows that moved down); for rows removed, their items
+    /// go and those after them are renumbered. Anything else: all of them
+    /// ([`Self::model_views_follow`]).
+    fn model_views_follow_change(&mut self, name: &str, change: ModelChange) {
+        let rows = self.model_item_count(name);
+        let cols = self.model_col_count(name).max(1);
+        let Some(entry) = self.models.get(name) else { return };
+        let (len, views) = (entry.keys.len(), entry.views.clone());
+        if views.is_empty() {
+            return self.model_views_follow(name);
+        }
+        match change {
+            ModelChange::Changed { at, count } if len == rows => {
+                let keys = entry.keys[(at * cols).min(len)..((at + count) * cols).min(len)].to_vec();
+                for key in keys {
+                    self.model_notify(name, key);
+                }
+            }
+            ModelChange::Removed { at, count } if len.saturating_sub(count * cols) == rows && at * cols <= rows => {
+                let range = at * cols..(at + count) * cols;
+                let removed: Vec<u32> = self.models.get_mut(name).map(|m| m.keys.drain(range).collect()).unwrap_or_default();
+                for key in removed.into_iter().rev() {
+                    for view in &views {
+                        (view.delete_fn)(self, &view.prefix, key);
+                    }
+                }
+                self.model_renumber(name, at * cols);
+            }
+            ModelChange::Inserted { at, count } if len + count * cols == rows && at * cols <= len => {
+                for _ in 0..count * cols {
+                    let Some(entry) = self.models.get_mut(name) else { return };
+                    let key = entry.next_key;
+                    entry.next_key += 1;
+                    entry.keys.push(key);
+                    for view in &views {
+                        (view.create_fn)(self, &view.prefix, key);
+                    }
+                }
+                let keys = self.models[name].keys[at * cols..].to_vec();
+                for key in keys {
+                    self.model_notify(name, key);
+                }
+            }
+            _ => return self.model_views_follow(name),
+        }
+        self.refresh_views_of(name, false);
+    }
+
+    /// Give the items of model `name` from position `from` on their `row` and `col` again:
+    /// they moved, their data did not change.
+    fn model_renumber(&mut self, name: &str, from: usize) {
+        let Some(m) = self.models.get(name) else { return };
+        let cols = m.kind.as_ref().map_or(1, |k| k.col_count()).max(1);
+        let templates: Vec<String> = m.views.iter().map(|v| v.template_id.clone()).collect();
+        let keys: Vec<u32> = m.keys.get(from..).unwrap_or_default().to_vec();
+        for (i, key) in keys.into_iter().enumerate() {
+            let pos = from + i;
+            for template in &templates {
+                let node = format!("{template}_{key}");
+                self.set_property_of_node(&node, "row", AbstractValue::Number((pos / cols) as f32));
+                self.set_property_of_node(&node, "col", AbstractValue::Number((pos % cols) as f32));
+            }
+        }
+    }
+
+    /// The number of the last change of model `name` (0 before any).
+    pub fn model_generation(&self, name: &str) -> u64 {
+        self.models.get(name).map_or(0, |m| m.generation)
+    }
+
+    /// The changes of model `name` after number `since` ([`Self::model_generation`]), for a
+    /// view that keeps something of each row; None when they are no longer all known: the
+    /// whole model is to be read again.
+    pub fn model_changes_since(&self, name: &str, since: u64) -> Option<Vec<ModelChange>> {
+        self.models.get(name)?.changes_since(since)
+    }
+
     pub fn model_row_count(&self, name: &str) -> usize {
         match self.models.get(name) {
             Some(StoredModel { kind: Some(m), .. }) => m.row_count(),
             _ => 0,
         }
+    }
+
+    pub fn model_col_count(&self, name: &str) -> usize {
+        match self.models.get(name) {
+            Some(StoredModel { kind: Some(m), .. }) => m.col_count(),
+            _ => 0,
+        }
+    }
+
+    /// The header of a model ([`RmlTableModel::header_data`]): `Null` without the model.
+    pub fn model_header(&self, name: &str, section: usize, horizontal: bool, role: &str) -> AbstractValue {
+        match self.models.get(name) {
+            Some(StoredModel { kind: Some(m), .. }) => m.header_data(section, horizontal, role),
+            _ => AbstractValue::Null,
+        }
+    }
+
+    /// Make the binding being evaluated follow model `name`, as if it read it with
+    /// [`Self::model_text_width`]: evaluated again when its rows are added, removed or
+    /// notified, or another model is attached with this name.
+    pub fn model_track(&self, name: &str) {
+        self.binds.track_name(name);
     }
 
     /// The width of the widest text of role `role` in column `col` of a model, all its rows
@@ -1261,6 +1801,51 @@ impl RmlEngine {
         self.attach_table_model(pool_name, Box::new(FixedCountModel(pool_size)));
     }
 
+    /// Give `count` items to the views of model `model` (a Repeater with `item_count` and no
+    /// model of its own): the items past `count` are deleted, the missing ones created, those
+    /// kept stay as they are.
+    pub fn repeater_set_count(&mut self, model: &str, count: usize) {
+        let entry = self.models.entry(model.to_string()).or_insert_with(StoredModel::new_pending);
+        entry.kind = Some(Box::new(FixedCountModel(count)));
+        let views = entry.views.clone();
+        // The last ones first: removing a node shifts the siblings after it.
+        while let Some(&key) = self.models[model].keys.last().filter(|_| self.models[model].keys.len() > count) {
+            let entry = self.models.get_mut(model).unwrap();
+            entry.keys.pop();
+            entry.next_key = entry.keys.len() as u32;
+            for view in &views {
+                (view.delete_fn)(self, &view.prefix, key);
+            }
+        }
+        while self.models[model].keys.len() < count {
+            let entry = self.models.get_mut(model).unwrap();
+            let key = entry.keys.len() as u32;
+            entry.keys.push(key);
+            entry.next_key = key + 1;
+            for view in &views {
+                (view.create_fn)(self, &view.prefix, key);
+            }
+            self.model_notify(model, key);
+        }
+        self.model_changed(model);
+    }
+
+    /// Make the items of Repeater `repeater` follow its `item_count`, through its model
+    /// `model` (see [`Self::repeater_set_count`]). Called by the macro.
+    pub fn repeater_follow_count(&mut self, repeater: &str, model: &str) {
+        let count = |engine: &RmlEngine, repeater: &str| {
+            let count = engine.get_number_property_of_node(repeater, "item_count", 0.0);
+            if count.is_finite() { count.max(0.0) as usize } else { 0 }
+        };
+        self.repeater_set_count(model, count(self, repeater));
+        let (r, m) = (repeater.to_string(), model.to_string());
+        let callback = self.add_callback(move |engine| {
+            let n = count(engine, &r);
+            engine.repeater_set_count(&m, n);
+        });
+        self.bind_node_property_to_callback(repeater, "item_count", callback);
+    }
+
     /// Push updated positions and model data to all visible pool slots.
     /// Called on every scroll event from the ListView's MouseArea callback.
     pub fn virtual_list_scroll(&mut self, view_name: &str, offset: f32) {
@@ -1273,7 +1858,7 @@ impl RmlEngine {
                 pool_size: v.pool_size,
                 item_height: v.item_height,
                 roles: v.roles.clone(),
-                first_row: (offset / v.item_height) as usize,
+                first_row: rows_before(offset, v.item_height),
                 item_width: v.item_width,
                 pool_cols: v.pool_cols,
                 last_x: v.last_x,
@@ -1302,10 +1887,10 @@ impl RmlEngine {
         // frac_offset keeps y values small (< pool_size * item_height) regardless of scroll depth,
         // avoiding the f32 precision loss that occurs when computing eff_row * item_height - offset
         // with large row indices (e.g. 1M rows × 36px = 36M px exceeds f32's ~7 significant digits).
-        let frac_offset = offset % vv.item_height;
+        let frac_offset = if vv.item_height > 0.0 { offset % vv.item_height } else { 0.0 };
         let slot_updates: Vec<(usize, bool, f32, Vec<AbstractValue>)> = (0..vv.pool_size)
             .map(|slot| {
-                let eff_row = vv.first_row + slot;
+                let eff_row = vv.first_row.saturating_add(slot);
                 let visible = eff_row < total_rows;
                 let y = slot as f32 * vv.item_height - frac_offset;
                 let role_values = if visible {
@@ -1397,7 +1982,7 @@ impl RmlEngine {
                 pool_size: v.pool_size,
                 item_height: v.item_height,
                 roles: v.roles.clone(),
-                first_row: (y_offset / v.item_height) as usize,
+                first_row: rows_before(y_offset, v.item_height),
                 item_width: v.item_width,
                 pool_cols: v.pool_cols,
                 last_x: x_offset,
@@ -1417,7 +2002,7 @@ impl RmlEngine {
         };
         let columns = self.virtual_grid_columns(view_name);
         let first_col = columns.at(x_offset);
-        let y_frac = y_offset % vv.item_height;
+        let y_frac = if vv.item_height > 0.0 { y_offset % vv.item_height } else { 0.0 };
         // Where the first column shown starts, left of the view.
         let first_x = columns.x(first_col) - x_offset;
 
@@ -1468,7 +2053,7 @@ impl RmlEngine {
             let mut updates = Vec::with_capacity(vv.pool_size);
             for row_slot in 0..pool_rows {
                 for (col_slot, &x) in column_x.iter().enumerate() {
-                    let data_row = vv.first_row + row_slot;
+                    let data_row = vv.first_row.saturating_add(row_slot);
                     let data_col = first_col + col_slot;
                     let visible = data_row < total_rows && data_col < total_cols;
                     let y = row_slot as f32 * vv.item_height - y_frac;
@@ -1549,7 +2134,7 @@ impl RmlEngine {
                     entry.next_key = (key + 1).max(entry.next_key);
                 }
                 for view in &views {
-                    (view.create_fn)(self, key);
+                    (view.create_fn)(self, &view.prefix, key);
                 }
             }
         } else if new_size < old_size {
@@ -1565,7 +2150,7 @@ impl RmlEngine {
                         .map(|m| m.views.clone())
                         .unwrap_or_default();
                     for view in &views {
-                        (view.delete_fn)(self, key);
+                        (view.delete_fn)(self, &view.prefix, key);
                     }
                     if let Some(entry) = self.models.get_mut(&pool_model) {
                         entry.keys.remove(slot);
@@ -1607,7 +2192,7 @@ impl RmlEngine {
                     entry.next_key = (key + 1).max(entry.next_key);
                 }
                 for view in &views {
-                    (view.create_fn)(self, key);
+                    (view.create_fn)(self, &view.prefix, key);
                 }
             }
         } else {
@@ -1624,7 +2209,7 @@ impl RmlEngine {
                         .map(|m| m.views.clone())
                         .unwrap_or_default();
                     for view in &views {
-                        (view.delete_fn)(self, key);
+                        (view.delete_fn)(self, &view.prefix, key);
                     }
                     if let Some(entry) = self.models.get_mut(&pool_model) {
                         entry.keys.remove(slot);
@@ -1789,6 +2374,14 @@ impl RmlEngine {
         if property.value == value {
             return false;
         }
+        if !self.from_shared {
+            if let Some(shared) = self.shared.get(property_id) {
+                if !shared.try_set_from_ui(value.clone()) {
+                    self.pending_shared.retain(|(p, _)| *p != property_id);
+                    self.pending_shared.push((property_id, value.clone()));
+                }
+            }
+        }
         property.value = value;
         self.changes += 1;
         // Watchers first, then the bindings that read it (the order callbacks had when the
@@ -1808,6 +2401,11 @@ impl RmlEngine {
     /// the mouse.
     fn sync_derived(&mut self, nid: NodeId, name: PropName, property_id: PropertyId) {
         let n = names();
+        if name == n.text && !self.writing_edit_text {
+            if let Some(st) = self.edits.get_mut(&nid) {
+                st.text_set = true;
+            }
+        }
         if !self.laying_out {
             self.mark_layout_input(nid, name);
         }
@@ -1934,8 +2532,112 @@ impl RmlEngine {
         self.get_color_property_of_node("palette", name, fallback)
     }
 
+    /// Puts the look of the desktop in the palette: its colors (its scheme on KDE, its accent,
+    /// the colors of a dark mode), the size of its text, and its font as the default font
+    /// ([`Self::load_system_ui_font`]). What isn't found is left as it is (see
+    /// [`look::palette_colors`]). Returns whether something was found.
+    pub fn apply_system_look(&mut self) -> bool {
+        self.apply_look(look::system_look())
+    }
+
+    /// Puts a theme of the system in the palette, as [`Self::apply_system_look`]: "system" its
+    /// look, "system:light" and "system:dark" its look light or dark (its accent and its font
+    /// kept, the colors of its scheme left out), "system:kde:<id>" a color scheme of KDE
+    /// installed ([`look::kde_color_schemes`]). False for another code, or a scheme not found.
+    /// Palette's preset of the desktop goes first (`Palette.preset(code)` does both).
+    pub fn apply_system_theme(&mut self, code: &str) -> bool {
+        let base = look::system_look();
+        let look = match code {
+            "system" => base.clone(),
+            "system:light" | "system:dark" => {
+                look::Look { scheme: None, title_bar: None, dark: Some(code == "system:dark"), ..base.clone() }
+            }
+            _ => match code.strip_prefix("system:kde:").and_then(|id| look::with_kde_scheme(base, id)) {
+                Some(look) => look,
+                None => return false,
+            },
+        };
+        self.apply_look(&look);
+        true
+    }
+
+    /// The themes of the system besides its look ([`Self::apply_system_theme`]): their code
+    /// and their name, the color schemes of KDE on KDE and LXQt (light and dark are always
+    /// there, and not listed).
+    pub fn system_themes(&self) -> Vec<(String, String)> {
+        match look::system_look().platform {
+            look::Platform::Kde | look::Platform::Lxqt => look::kde_color_schemes()
+                .into_iter()
+                .map(|(id, name)| (format!("system:kde:{id}"), name))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn apply_look(&mut self, look: &look::Look) -> bool {
+        let colors = look::palette_colors(look);
+        for (name, color) in &colors {
+            self.set_property_of_node("palette", name, AbstractValue::Color(*color));
+        }
+        if let Some(buttons) = &look.buttons {
+            self.set_property_of_node("palette", "window_buttons", AbstractValue::String(buttons.clone()));
+        }
+        if let Some(bar) = &look.title_bar {
+            for (name, c) in [
+                ("title_bar", bar.active),
+                ("title_bar_text", bar.active_text),
+                ("title_bar_inactive", bar.inactive),
+                ("title_bar_inactive_text", bar.inactive_text),
+            ] {
+                self.set_property_of_node("palette", name, AbstractValue::Color(look::color(c)));
+            }
+            self.set_property_of_node("palette", "window_close_circle", AbstractValue::Bool(bar.close_circle));
+        }
+        if let Some(font) = &look.title_font {
+            self.set_property_of_node("palette", "window_title_size", AbstractValue::Number(font.pixels().round()));
+            self.set_property_of_node("palette", "window_title_bold", AbstractValue::Bool(font.bold));
+        }
+        if let Some(align) = &look.title_align {
+            self.set_property_of_node("palette", "window_title_align", AbstractValue::String(align.clone()));
+        }
+        let font = look.font.as_ref().map(|f| f.pixels().round());
+        if let Some(size) = font {
+            self.set_property_of_node("palette", "font_size_md", AbstractValue::Number(size));
+            self.set_property_of_node("palette", "font_size_sm", AbstractValue::Number(size - 2.0));
+        }
+        let loaded = self.fonts.contains_key("system") || self.load_system_ui_font("system");
+        if loaded {
+            self.set_default_font("system");
+        }
+        !colors.is_empty() || font.is_some() || loaded
+    }
+
+    /// Loads the font of the desktop (see the crate `system_look`), named `name`: false when
+    /// it isn't found or can't be read (a collection, .ttc, isn't).
+    pub fn load_system_ui_font(&mut self, name: &str) -> bool {
+        let file = look::system_look().font.as_ref().and_then(|f| f.file.as_ref());
+        let bytes = file
+            .filter(|f| !f.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttc")))
+            .and_then(|f| std::fs::read(f).ok());
+        match bytes.and_then(|b| Some((macroquad::text::load_ttf_font_from_bytes(&b).ok()?, b))) {
+            Some((font, bytes)) => {
+                self.add_font(name.to_string(), font);
+                self.remember_chars(name, &bytes);
+                if let Some(family) = look::system_look().font.as_ref() {
+                    self.font_families.insert(name.to_string(), family.family.clone());
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn palette_number(&self, name: &str, fallback: f32) -> f32 {
         self.get_number_property_of_node("palette", name, fallback)
+    }
+
+    pub fn palette_bool(&self, name: &str, fallback: bool) -> bool {
+        self.get_bool_property_of_node("palette", name, fallback)
     }
 
     pub fn palette_string(&self, name: &str, fallback: String) -> String {
@@ -1955,6 +2657,30 @@ impl RmlEngine {
                 self.warn_not_loaded(node_name, property_name);
                 false
             }
+        }
+    }
+
+    /// Give `node` the properties of `props`, with these values: what `rml!` writes for the
+    /// constant properties of a node, a table in the binary rather than code for each.
+    /// Give `node` a string property: what `rml!` writes for the `id` of a node.
+    #[doc(hidden)]
+    pub fn add_string_prop(&mut self, node: NodeId, name: &str, value: &str) {
+        let id = self.add_property(Property::new(AbstractValue::String(value.to_string())));
+        self.add_property_to_node(node, name, id);
+    }
+
+    #[doc(hidden)]
+    pub fn add_literal_props(&mut self, node: NodeId, props: &[(&str, PropLiteral)]) {
+        for &(name, value) in props {
+            let value = match value {
+                PropLiteral::Null => AbstractValue::Null,
+                PropLiteral::Number(n) => AbstractValue::Number(n),
+                PropLiteral::Bool(b) => AbstractValue::Bool(b),
+                PropLiteral::Str(s) => AbstractValue::String(s.to_string()),
+                PropLiteral::Color([r, g, b, a]) => AbstractValue::Color(Color::new(r, g, b, a)),
+            };
+            let id = self.add_property(Property::new(value));
+            self.add_property_to_node(node, name, id);
         }
     }
 
@@ -2026,9 +2752,14 @@ impl RmlEngine {
     where
         F: Fn(&mut RmlEngine) + Send + Sync + 'static,
     {
+        // Generic only to box: see `bind_property`.
+        self.add_callback_dyn(Box::new(callback))
+    }
+
+    fn add_callback_dyn(&mut self, callback: Box<dyn Run>) -> CallbackId {
         let id = self.next_callback_id;
         self.next_callback_id += 1;
-        self.callbacks.insert(id, Arc::new(callback));
+        self.callbacks.insert(id, Arc::from(callback));
         id
     }
 
@@ -2087,7 +2818,7 @@ impl RmlEngine {
                 match job {
                     Job::Callback(id) => {
                         if let Some(callback) = self.callbacks.get(&id).cloned() {
-                            callback(self);
+                            callback.run(self);
                         }
                     }
                     Job::Binding(id) => self.evaluate_binding(id),
@@ -2177,10 +2908,10 @@ impl RmlEngine {
         }
     }
 
-    /// Set `focused` false on the focused TextInputs that `which` selects.
-    fn unfocus_text_inputs(&mut self, which: impl Fn(NodeId) -> bool) {
+    /// Set `focused` false on the focused TextEdits that `which` selects.
+    fn unfocus_text_edits(&mut self, which: impl Fn(NodeId) -> bool) {
         let focused = names().focused;
-        let inputs: Vec<NodeId> = (self.text_inputs.iter().copied())
+        let inputs: Vec<NodeId> = (self.text_edits.iter().copied())
             .filter(|&input| which(input) && self.bool_of(input, focused, false))
             .collect();
         for input in inputs {
@@ -2300,15 +3031,15 @@ impl RmlEngine {
                     }
                 }
 
-                // Text typed: the TextInput focused when it comes (a click of the same
+                // Text typed: the TextEdit focused when it comes (a click of the same
                 // frame may have moved the focus).
                 SystemEvent::CharInput { node_id: _, ch } => {
-                    if let Some(node_id) = self.focused_text_input() {
+                    if let Some(node_id) = self.focused_text_edit() {
                         self.handle_system_event(&SystemEvent::CharInput { node_id, ch: *ch });
                     }
                 }
                 SystemEvent::Submit { node_id: _ } => {
-                    if let Some(node_id) = self.focused_text_input() {
+                    if let Some(node_id) = self.focused_text_edit() {
                         self.handle_system_event(&SystemEvent::Submit { node_id });
                     }
                 }
@@ -2320,18 +3051,20 @@ impl RmlEngine {
                     y,
                     button,
                 } => {
-                    // Unfocus the TextInputs before the click handlers. When a MouseArea is
+                    // Unfocus the TextEdits before the click handlers. When a MouseArea is
                     // still dragging (`is_dragging`: the mouse was released outside of it), the
-                    // focused TextInput keeps the focus, and its selection.
+                    // focused TextEdit keeps the focus, and its selection.
                     // set_focused_node() unfocuses it if another one takes the focus.
                     let any_dragging = self
                         .mouse_areas
                         .iter()
                         .any(|&area| self.bool_of(area, n.is_dragging, false));
-                    self.unfocus_text_inputs(|input| {
-                        !(any_dragging && Some(input) == focused_node)
+                    // A TextEdit pressed keeps the focus too (its selection may end outside).
+                    let edit_held = self.edit_pressed();
+                    self.unfocus_text_edits(|input| {
+                        !(any_dragging && Some(input) == focused_node) && Some(input) != edit_held
                     });
-                    if !any_dragging {
+                    if !any_dragging && edit_held.is_none() {
                         self.focus_node(None);
                     }
 
@@ -2366,6 +3099,7 @@ impl RmlEngine {
                     for area in dragging {
                         self.set_prop_interned(area, n.is_dragging, AbstractValue::Bool(false));
                     }
+                    self.edit_presses_done();
                 }
                 SystemEvent::MouseDown {
                     node_id: _,
@@ -2476,7 +3210,8 @@ impl RmlEngine {
                             delta_x: *delta_x,
                             delta_y: *delta_y,
                         });
-                        if self.consumes(*node, n.consume_mouse_wheel) {
+                        // A TextEdit that scrolled keeps the wheel.
+                        if self.take_edit_wheel() || self.consumes(*node, n.consume_mouse_wheel) {
                             break;
                         }
                     }
@@ -2485,6 +3220,7 @@ impl RmlEngine {
             }
         }
 
+        self.edit_skip_return = false;
         dispatch.add_to(&mut self.t_ev_events);
 
         // Check for nodes that are no longer hovered
@@ -2532,6 +3268,9 @@ impl RmlEngine {
 
         let callbacks = timing::Stopwatch::start();
 
+        // What the threads wrote, emitted and finished.
+        self.poll_threads();
+
         // Run any property change callbacks that might have been triggered by a property set
         self.run_callbacks();
 
@@ -2574,7 +3313,7 @@ impl RmlEngine {
                     prop.set(AbstractValue::Number(dt));
                 }
                 if let Some(cb) = self.callbacks.get(&cb_id).cloned() {
-                    cb(self);
+                    cb.run(self);
                 }
                 self.run_callbacks();
             }
@@ -2584,12 +3323,12 @@ impl RmlEngine {
         events
     }
 
-    /// The focused node when it is an enabled TextInput: the one that gets the text typed
-    /// (CharInput, Submit). The text typed while no TextInput has the focus is dropped.
-    fn focused_text_input(&self) -> Option<NodeId> {
+    /// The focused node when it is an enabled TextEdit: the one that gets the text typed
+    /// (CharInput, Submit). The text typed while no TextEdit has the focus is dropped.
+    fn focused_text_edit(&self) -> Option<NodeId> {
         self.event_manager.get_focused_node().filter(|&id| {
             self.get_node(id)
-                .is_some_and(|n| n.node_type == ItemTypeEnum::TextInput)
+                .is_some_and(|n| n.node_type == ItemTypeEnum::TextEdit)
                 && self.is_node_enabled(id)
         })
     }
@@ -2626,7 +3365,7 @@ impl RmlEngine {
     /// it accepts: the nodes below don't get them. It lets them through with
     /// `consume_mouse_down: false` (the release and the click too, unless `consume_mouse_up`
     /// or `consume_mouse_click` say otherwise). An area for the wheel or the hovering only
-    /// declares `accepted_buttons: none`. Other events, and other nodes (TextInput), go
+    /// declares `accepted_buttons: none`. Other events, and other nodes (TextEdit), go
     /// through.
     fn consumed_by_default(&self, node: NodeId, flag: PropName) -> bool {
         let n = names();
@@ -2677,6 +3416,10 @@ impl RmlEngine {
             | SystemEvent::KeyPressed { node_id, .. }
             | SystemEvent::Submit { node_id }
             | SystemEvent::CharInput { node_id, .. } => {
+                // A TextEdit edits its text first.
+                if !self.edit_event(*node_id, event) {
+                    return;
+                }
                 let handlers = self
                     .event_manager
                     .get_handlers_for_node(*node_id, &event_type);
@@ -2700,7 +3443,7 @@ impl RmlEngine {
             if let Some(callback) = self.callbacks.get(&callback_id).cloned() {
                 // Set the specific event for this callback
                 self.current_event = Some(event);
-                callback(self);
+                callback.run(self);
                 // Clear immediately after callback execution
                 self.current_event = None;
             }
@@ -2711,9 +3454,148 @@ impl RmlEngine {
         self.event_manager.get_mouse_position()
     }
 
+    /// The font `name`, for the `font` of the texts. Its bold and italic faces are those
+    /// given by [`Self::add_font_face`], else those of its family on the system
+    /// ([`Self::set_font_family`]), else a bold drawn thicker and no italic.
     pub fn add_font(&mut self, name: String, font: macroquad::text::Font) {
+        // Another font: not the faces of the one before.
+        let faces = format!("{name}:");
+        self.fonts.retain(|key, _| !key.starts_with(&faces));
+        self.faces_missing.retain(|key| !key.starts_with(&faces));
+        self.font_families.remove(&name);
+        #[cfg(feature = "system")]
+        self.font_chars.retain(|key, _| *key != name && !key.starts_with(&faces));
         self.fonts.insert(name, font);
         self.fonts_changed();
+    }
+
+    /// The font `name` from the bytes of its file (TrueType, OpenType), as [`Self::add_font`];
+    /// with the feature `system`, the characters it lacks are drawn with a font of last
+    /// resort. False when the bytes are not a font.
+    pub fn add_font_bytes(&mut self, name: &str, bytes: &[u8]) -> bool {
+        let Ok(font) = macroquad::text::load_ttf_font_from_bytes(bytes) else {
+            return false;
+        };
+        self.add_font(name.to_string(), font);
+        self.remember_chars(name, bytes);
+        true
+    }
+
+    /// The fonts (loaded, by their names) that draw what the font of a text lacks, before
+    /// those found on the system (feature `system`).
+    pub fn set_fallback_fonts(&mut self, names: &[&str]) {
+        self.fallback_fonts = names.iter().map(|n| n.to_string()).collect();
+        self.fallback_by_char.clear();
+        self.fonts_changed();
+    }
+
+    /// Keep the characters of the font `name`, from its `bytes` (feature `system`).
+    fn remember_chars(&mut self, name: &str, bytes: &[u8]) {
+        #[cfg(feature = "system")]
+        if let Some(chars) = system::CharSet::of(bytes) {
+            self.font_chars.insert(name.to_string(), std::sync::Arc::new(chars));
+        }
+        let _ = (name, bytes);
+    }
+
+    /// The font that draws `ch` for a text of the font `face` ("": the default one), when
+    /// `face` lacks it: one of the application's fonts of last resort that has it, else one
+    /// of the system (loaded the first time). None: `face` has it, or its characters are not
+    /// known (a font given without its bytes), or none has it (feature `system`).
+    pub(crate) fn fallback_face(&mut self, face: &str, ch: char) -> Option<String> {
+        #[cfg(feature = "system")]
+        {
+            if ch.is_whitespace() || ch.is_control() {
+                return None;
+            }
+            let face = if face.is_empty() { self.default_font.as_deref().unwrap_or_default() } else { face };
+            if self.font_chars.get(face).is_none_or(|chars| chars.contains(ch)) {
+                return None;
+            }
+            if let Some(found) = self.fallback_by_char.get(&ch) {
+                return found.clone();
+            }
+            let given = self.fallback_fonts.iter().find(|name| self.font_chars.get(*name).is_some_and(|c| c.contains(ch))).cloned();
+            let found = given.or_else(|| {
+                let file = system::fallback_file(ch)?;
+                let key = format!("fallback:{}", file.display());
+                if !self.fonts.contains_key(&key) {
+                    let bytes = std::fs::read(&file).ok()?;
+                    let font = macroquad::text::load_ttf_font_from_bytes(&bytes).ok()?;
+                    // Not `fonts_changed`: only the texts that lack it are measured with it.
+                    self.fonts.insert(key.clone(), font);
+                    self.remember_chars(&key, &bytes);
+                }
+                Some(key)
+            });
+            self.fallback_by_char.insert(ch, found.clone());
+            found
+        }
+        #[cfg(not(feature = "system"))]
+        {
+            let _ = (face, ch);
+            None
+        }
+    }
+
+    /// The `bold` and/or `italic` face of the font `name` (see [`Self::add_font`]).
+    pub fn add_font_face(&mut self, name: &str, bold: bool, italic: bool, font: macroquad::text::Font) {
+        self.fonts.insert(face_key(name, bold, italic), font);
+        self.fonts_changed();
+    }
+
+    /// The font `name` is of `family` (a family of the system, `sans-serif`…): its bold and
+    /// italic faces are looked for there when a text wants them (feature `system`).
+    pub fn set_font_family(&mut self, name: &str, family: &str) {
+        self.font_families.insert(name.to_string(), family.to_string());
+        let faces = format!("{name}:");
+        self.faces_missing.retain(|key| !key.starts_with(&faces));
+        self.fonts_changed();
+    }
+
+    /// The font a text of `font` ("": the default one) draws with in `bold`, in `italic`: the
+    /// name of its face, loaded from the system the first time; and whether the bold is to be
+    /// drawn, the font having no bold face (its regular one then).
+    pub(crate) fn font_face(&mut self, font: &str, bold: bool, italic: bool) -> (String, bool) {
+        if !bold && !italic {
+            return (font.to_string(), false);
+        }
+        let base = if font.is_empty() { self.default_font.clone().unwrap_or_default() } else { font.to_string() };
+        // Bold and italic, else italic drawn bold.
+        let wanted = if bold && italic { vec![(true, true), (false, true)] } else { vec![(bold, italic)] };
+        for (b, i) in wanted {
+            let key = face_key(&base, b, i);
+            if self.fonts.contains_key(&key) || self.load_face(&base, &key, b, i) {
+                return (key, bold && !b);
+            }
+        }
+        (font.to_string(), bold)
+    }
+
+    /// Load the face `key` of the font `base` from its family on the system, once.
+    fn load_face(&mut self, base: &str, key: &str, bold: bool, italic: bool) -> bool {
+        if self.faces_missing.contains(key) {
+            return false;
+        }
+        #[cfg(feature = "system")]
+        if let Some(family) = self.font_families.get(base) {
+            // The file of the regular face again: a variable font, of which macroquad draws
+            // only the default instance (the regular one): not a face.
+            let regular = system::font_file(family);
+            let bytes = system::font_file_styled(family, bold, italic)
+                .filter(|f| Some(f) != regular.as_ref())
+                .filter(|f| !f.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttc")))
+                .and_then(|f| std::fs::read(f).ok());
+            if let Some((font, bytes)) = bytes.and_then(|b| Some((macroquad::text::load_ttf_font_from_bytes(&b).ok()?, b))) {
+                // Not `fonts_changed`: only the texts of this face are measured with it.
+                self.fonts.insert(key.to_string(), font);
+                self.remember_chars(key, &bytes);
+                return true;
+            }
+        }
+        let _ = (base, bold, italic);
+        self.faces_missing.insert(key.to_string());
+        false
     }
 
     pub fn add_font_nearest(&mut self, name: String, mut font: macroquad::text::Font) {
@@ -2764,6 +3646,11 @@ impl RmlEngine {
     }
 
     /// Set the global fallback font used when a node has no explicit `font` property.
+    /// Whether a font named `name` was added ([`Self::add_font`]).
+    pub fn has_font(&self, name: &str) -> bool {
+        self.fonts.contains_key(name)
+    }
+
     pub fn set_default_font(&mut self, name: &str) {
         self.default_font = Some(name.to_string());
         self.fonts_changed();
@@ -2839,9 +3726,11 @@ impl RmlEngine {
     pub fn load_system_font(&mut self, name: &str, family: &str) -> bool {
         #[cfg(feature = "system")]
         {
-            let font = system::font_bytes(family).and_then(|bytes| macroquad::text::load_ttf_font_from_bytes(&bytes).ok());
-            if let Some(font) = font {
-                self.add_font(name.to_string(), font);
+            if let Some(bytes) = system::font_bytes(family) {
+                if !self.add_font_bytes(name, &bytes) {
+                    return false;
+                }
+                self.font_families.insert(name.to_string(), family.to_string());
                 return true;
             }
         }
@@ -2850,11 +3739,42 @@ impl RmlEngine {
     }
 }
 
+/// The name of the `bold`, `italic` face of the font `name`.
+fn face_key(name: &str, bold: bool, italic: bool) -> String {
+    let style = match (bold, italic) {
+        (true, true) => "bold-italic",
+        (true, false) => "bold",
+        _ => "italic",
+    };
+    format!("{name}:{style}")
+}
+
+impl Drop for RmlEngine {
+    /// The threads of the ThreadRunners are cancelled: none keeps running for nothing.
+    fn drop(&mut self) {
+        for state in self.threads.values() {
+            state.cancel(&self.hub);
+        }
+    }
+}
+
+/// The value of a constant property written in RML ([`RmlEngine::add_literal_props`]).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub enum PropLiteral {
+    Null,
+    Number(f32),
+    Bool(bool),
+    Str(&'static str),
+    Color([f32; 4]),
+}
+
 pub mod prelude {
     pub use macroquad::prelude::*;
     pub use std::collections::HashMap;
 
     pub use super::{
+        chart,
         darker_color,
         decompose_color_string,
         emit,
@@ -2869,6 +3789,8 @@ pub mod prelude {
         parse_color,
         rgb,
         rgba,
+        today,
+        system_preset,
         AbstractValue,
         Easing,
         EventType,
@@ -2879,6 +3801,10 @@ pub mod prelude {
         RmlEngine,
         RmlTableModel,
         SystemEvent,
+        ThreadJob,
+        SharedProp,
+        SharedModel,
+        ThreadResult,
     };
 }
 
@@ -2886,6 +3812,16 @@ pub mod prelude {
 mod tests {
     use super::*;
     use macroquad::color::{BLACK, WHITE};
+
+    #[test]
+    fn a_bold_without_its_face_is_drawn() {
+        let mut engine = RmlEngine::new();
+        // No font: no face found, the bold drawn, no italic.
+        assert_eq!(engine.font_face("", false, false), (String::new(), false));
+        assert_eq!(engine.font_face("ui", true, false), ("ui".to_string(), true));
+        assert_eq!(engine.font_face("ui", false, true), ("ui".to_string(), false));
+        assert!(engine.faces_missing.contains("ui:bold"));
+    }
 
     #[test]
     fn declared_properties_leave_out_those_of_the_type() {
@@ -2932,6 +3868,89 @@ mod tests {
             -1.0
         );
     }
+    /// A list of lines, which can be changed.
+    struct Lines(Vec<String>);
+
+    impl RmlTableModel for Lines {
+        fn row_count(&self) -> usize {
+            self.0.len()
+        }
+        fn col_count(&self) -> usize {
+            1
+        }
+        fn data(&self, row: usize, _: usize, _: &str) -> AbstractValue {
+            AbstractValue::String(self.0[row].clone())
+        }
+        fn set_data(&mut self, row: usize, _: usize, _: &str, value: AbstractValue) -> bool {
+            self.0[row] = value.to_string();
+            true
+        }
+        fn insert_row(&mut self, at: usize, roles: &[(&str, AbstractValue)]) -> bool {
+            self.0.insert(at, roles.first().map(|(_, v)| v.to_string()).unwrap_or_default());
+            true
+        }
+        fn remove_row(&mut self, row: usize) -> bool {
+            self.0.remove(row);
+            true
+        }
+    }
+
+    #[test]
+    fn the_changes_of_a_model_are_known() {
+        let mut engine = RmlEngine::new();
+        engine.attach_table_model("m", Box::new(Lines(vec!["a".into(), "b".into()])));
+        let start = engine.model_generation("m");
+        let text = |s: &str| [("text", AbstractValue::String(s.into()))];
+        engine.model_insert_row("m", &text("c"));
+        assert!(engine.model_insert_row_at("m", 1, &text("x")));
+        engine.model_remove_row("m", 0);
+        engine.model_rows_changed("m", 1, 2);
+        assert_eq!(
+            engine.model_changes_since("m", start),
+            Some(vec![
+                ModelChange::Inserted { at: 2, count: 1 },
+                ModelChange::Inserted { at: 1, count: 1 },
+                ModelChange::Removed { at: 0, count: 1 },
+                ModelChange::Changed { at: 1, count: 2 },
+            ])
+        );
+        let rows: Vec<String> = (0..engine.model_row_count("m")).map(|r| engine.model_get_cell("m", r, 0, "text").to_string()).collect();
+        assert_eq!(rows, ["x", "b", "c"]);
+        // Attached again: everything to read again.
+        let now = engine.model_generation("m");
+        engine.attach_table_model("m", Box::new(Lines(vec![])));
+        assert_eq!(engine.model_changes_since("m", now), Some(vec![ModelChange::Reset]));
+        assert_eq!(engine.model_changes_since("m", start), None);
+    }
+
+    #[test]
+    fn the_changes_of_a_shared_model_are_known() {
+        let mut engine = RmlEngine::new();
+        engine.attach_shared_model("s", Lines(vec!["a".into()]));
+        let start = engine.model_generation("s");
+        let shared = engine.shared_model("s");
+        let text = |s: &str| [("text", AbstractValue::String(s.into()))];
+        std::thread::spawn(move || {
+            shared.add(&text("b"));
+            shared.insert(0, &text("z"));
+            shared.remove(1);
+            shared.set(0, "text", AbstractValue::String("y".into()));
+        })
+        .join()
+        .unwrap();
+        engine.poll_threads();
+        assert_eq!(
+            engine.model_changes_since("s", start),
+            Some(vec![
+                ModelChange::Inserted { at: 1, count: 1 },
+                ModelChange::Inserted { at: 0, count: 1 },
+                ModelChange::Removed { at: 1, count: 1 },
+                ModelChange::Changed { at: 0, count: 1 },
+            ])
+        );
+        assert_eq!(engine.model_row_count("s"), 2);
+    }
+
     /// A model of `rows` rows and 7 columns.
     struct Grid(usize);
 

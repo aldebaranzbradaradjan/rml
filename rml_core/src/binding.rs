@@ -19,7 +19,20 @@ slotmap::new_key_type! {
     pub struct BindingId;
 }
 
-type BindingFn = Arc<dyn Fn(&mut RmlEngine) -> AbstractValue + Send + Sync>;
+type BindingFn = Arc<dyn Eval>;
+
+/// The code of a binding. A trait of its own rather than `dyn Fn`: the table of a `dyn Fn`
+/// also holds `call_mut` and `call_once`, a copy of each closure that is never called, and
+/// `rml!` makes a closure per binding.
+pub(crate) trait Eval: Send + Sync {
+    fn eval(&self, engine: &mut RmlEngine) -> AbstractValue;
+}
+
+impl<F: Fn(&mut RmlEngine) -> AbstractValue + Send + Sync> Eval for F {
+    fn eval(&self, engine: &mut RmlEngine) -> AbstractValue {
+        self(engine)
+    }
+}
 
 /// Something a binding read during its last evaluation.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -261,6 +274,18 @@ impl RmlEngine {
     where
         F: Fn(&mut RmlEngine) -> AbstractValue + Send + Sync + 'static,
     {
+        // Generic only to box `f`: the work is done once in the binary, not once per
+        // binding of the application (the macro emits a closure per binding). A `Box` of a
+        // closure that captures nothing doesn't allocate: the `Arc` is made in shared code.
+        self.bind_property_dyn(node, name, Box::new(f))
+    }
+
+    fn bind_property_dyn(
+        &mut self,
+        node: NodeId,
+        name: &str,
+        eval: Box<dyn Eval>,
+    ) -> Option<BindingId> {
         let target = match self.arena.get_node(node)?.get_property(name) {
             Some(target) => target,
             None => {
@@ -276,7 +301,7 @@ impl RmlEngine {
             node,
             name: PropName::intern(name),
             target,
-            eval: Arc::new(f),
+            eval: Arc::from(eval),
             deps: Vec::new(),
             epoch: 0,
             resubscribe: true,
@@ -362,7 +387,7 @@ impl RmlEngine {
             (binding.eval.clone(), binding.node, binding.name, binding.target);
 
         self.binds.begin();
-        let value = eval(self);
+        let value = eval.eval(self);
         let mut deps = self.binds.end();
 
         deps.sort_unstable();

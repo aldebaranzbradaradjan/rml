@@ -1,0 +1,25 @@
+error[E0277]: a `string` property takes text, not `{float}`
+  --> tests/compile_errors/number_to_string.rs:10:38
+   |
+ 6 |       let _engine = rml!(
+   |  ___________________-
+ 7 | |         Node {
+ 8 | |             id: root
+ 9 | |             string label: ""
+10 | |             on_ready: $.root.label = 4.5
+   | |                                      ^^^ not text
+11 | |         }
+12 | |     );
+   | |_____- required by a bound introduced by this call
+   |
+   = help: the trait `rml_core::IntoText` is not implemented for `{float}`
+   = note: write it as text: `x.to_string()`, `format!(…)`
+   = help: the following other types implement trait `rml_core::IntoText`:
+             &&str
+             &std::string::String
+             &str
+             Arc<str>
+             Box<str>
+             Cow<'_, str>
+             char
+             std::string::String

@@ -14,6 +14,41 @@ use crate::structs::*;
 /// (e.g. inside a Repeater whose item ids are only known at runtime). We skip
 /// syntax validation in that case to avoid false-positive "expected an expression"
 /// errors — rustc will catch the real issue with its own message.
+/// The color of a block `Color::new(r, g, b, a)` of four number literals (a color string
+/// given at compile time, see `parse::color_value`): a constant, not a binding.
+fn constant_color(ts: &TokenStream) -> Option<[f32; 4]> {
+    let syn::Expr::Call(call) = syn::parse2::<syn::Expr>(ts.clone()).ok()? else {
+        return None;
+    };
+    let syn::Expr::Path(path) = &*call.func else {
+        return None;
+    };
+    let names: Vec<String> = path.path.segments.iter().map(|s| s.ident.to_string()).collect();
+    if names != ["Color", "new"] || call.args.len() != 4 {
+        return None;
+    }
+    let mut rgba = [0.0; 4];
+    for (c, arg) in rgba.iter_mut().zip(&call.args) {
+        *c = match arg {
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Float(f), .. }) => f.base10_parse().ok()?,
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(i), .. }) => i.base10_parse().ok()?,
+            _ => return None,
+        };
+    }
+    Some(rgba)
+}
+
+/// A property value known at compile time, as a `PropLiteral` (`add_literal_props`).
+fn literal_tokens(value: &AbstractValue) -> TokenStream {
+    match value {
+        AbstractValue::Null => quote! { ::rml_core::PropLiteral::Null },
+        AbstractValue::Number(n) => quote! { ::rml_core::PropLiteral::Number(#n) },
+        AbstractValue::Bool(b) => quote! { ::rml_core::PropLiteral::Bool(#b) },
+        AbstractValue::String(s) => quote! { ::rml_core::PropLiteral::Str(#s) },
+        AbstractValue::Color([r, g, b, a]) => quote! { ::rml_core::PropLiteral::Color([#r, #g, #b, #a]) },
+    }
+}
+
 fn contains_dollar(ts: &proc_macro2::TokenStream) -> bool {
     for tt in ts.clone().into_iter() {
         match tt {
@@ -96,6 +131,7 @@ fn gen_callback_binding(
 
 fn gen_repeater_functions(
     id: &str,
+    depth: usize,
     child: &NodeCode,
     properties: &[(PropertyType, PropertyKey, Value)],
     properties_mapping: &HashMap<String, AbstractValue>,
@@ -115,12 +151,15 @@ fn gen_repeater_functions(
     // Each item gets its own ids: those of the delegate's nodes, suffixed by the item's.
     let mut per_item = Vec::new();
     collect_children(node_hierarchy, id, &mut per_item);
-    let r_child_code = diversify_ids(r_child_code, &per_item);
-    let r_child_initializer = diversify_ids(r_child_initializer, &per_item);
+    let r_child_code = diversify_ids(r_child_code, &per_item, depth);
+    let r_child_initializer = diversify_ids(r_child_initializer, &per_item, depth);
+    // The functions of the delegate: those of a Repeater nested in it use its ids too.
+    let r_child_functions = diversify_ids(r_child_functions, &per_item, depth);
 
     let create_fn_name     = format_ident!("{}_create_item", id);
     let delete_fn_name     = format_ident!("{}_delete_item", id);
     let delete_all_fn_name = format_ident!("{}_delete_all",  id);
+    let (create_in, delete_in) = repeater_item_fns(id);
 
     let model_field_props_code: proc_macro2::TokenStream = {
         let r_child_node_var = format_ident!("temp_node_{}", r_child_node_id);
@@ -145,12 +184,15 @@ fn gen_repeater_functions(
         quote! { #(#creators)* }
     };
 
+    // `prefix`: the suffix of the item of the Repeater around this one ("" without any). The
+    // Repeater is then `{id}_{prefix}`, its items `{child}_{prefix}_{index}`.
     let create_fn = quote! {
-        fn #create_fn_name(engine: &mut RmlEngine, index: u32) -> u32 {
-            let s = format!("{}", index);
-            let new_id: ::std::sync::Arc<str> = ::std::sync::Arc::from(s);
-
-            let repeater_node = engine.get_node_id(#id).unwrap();
+        fn #create_in(engine: &mut RmlEngine, prefix: &str, index: u32) -> u32 {
+            let new_id: ::std::sync::Arc<str> = ::std::sync::Arc::from(::rml_core::item_chain(prefix, index));
+            let repeater_id = if prefix.is_empty() { #id.to_string() } else { format!("{}_{}", #id, prefix) };
+            let Some(repeater_node) = engine.get_node_id(&repeater_id) else {
+                return 0;
+            };
 
             #r_child_functions
             #r_child_code;
@@ -168,14 +210,24 @@ fn gen_repeater_functions(
 
             0
         }
+        /// Create item `index` of the Repeater (one in no other Repeater).
+        #[allow(dead_code)]
+        fn #create_fn_name(engine: &mut RmlEngine, index: u32) -> u32 {
+            #create_in(engine, "", index)
+        }
     };
 
     let delete_fn = quote! {
-        fn #delete_fn_name(engine: &mut RmlEngine, index: u32) {
-            let item_id = format!("{}_{}", #r_child_node_id, index);
+        fn #delete_in(engine: &mut RmlEngine, prefix: &str, index: u32) {
+            let item_id = format!("{}_{}", #r_child_node_id, ::rml_core::item_chain(prefix, index));
             if let Some(node_id) = engine.get_node_id(&item_id) {
                 engine.remove_node(node_id);
             }
+        }
+        /// Remove item `index` of the Repeater (one in no other Repeater).
+        #[allow(dead_code)]
+        fn #delete_fn_name(engine: &mut RmlEngine, index: u32) {
+            #delete_in(engine, "", index)
         }
     };
 
@@ -192,6 +244,12 @@ fn gen_repeater_functions(
     };
 
     (r_child_node_id, vec![create_fn, delete_fn, delete_all_fn])
+}
+
+/// The functions creating and removing an item of Repeater `id`, given the suffix of the
+/// item around it (see `RmlEngine::model_attach`).
+fn repeater_item_fns(id: &str) -> (proc_macro2::Ident, proc_macro2::Ident) {
+    (format_ident!("__rml_{}_create", id), format_ident!("__rml_{}_delete", id))
 }
 
 /// A Loader's functions and its initialization: `__rml_load_{id}` creates its child with its
@@ -254,6 +312,89 @@ fn gen_loader(
     (fns, init)
 }
 
+/// A ThreadRunner's functions and its initialization: `{id}_start` runs `run` in a thread
+/// (its `$` expressions resolved for a thread: see `format::transform_thread_tokens`),
+/// `{id}_cancel` cancels it; `on_done` and `on_error` are given to the engine.
+fn gen_thread_runner(
+    node: &ENode,
+    parent_id: &str,
+    properties_mapping: &HashMap<String, AbstractValue>,
+    node_hierarchy: &[(String, Vec<String>)],
+) -> (TokenStream, TokenStream) {
+    let id = &node.id;
+    let start = format_ident!("{}_start", id);
+    let cancel = format_ident!("{}_cancel", id);
+    let run = node.properties.iter().find(|(_, k, _)| k.to_string() == "run").map(|(_, _, v)| v);
+    let body = match run {
+        Some(Value::Block(block)) => block.clone(),
+        Some(_) => {
+            let msg = format!("`run` of the ThreadRunner '{id}' is a block: `run: {{ … Ok(()) }}`");
+            return (syn::Error::new(node.span, msg).to_compile_error(), quote! {});
+        }
+        None => quote! { Ok(()) },
+    };
+    let thread = match transform_thread_tokens(body, id, parent_id, properties_mapping, node_hierarchy) {
+        Ok(resolved) => resolved,
+        Err(e) => return (e.to_compile_error(), quote! {}),
+    };
+    let body = thread.code;
+    let mut shared: Vec<TokenStream> = thread
+        .props
+        .iter()
+        .map(|(node_id, prop)| {
+            let var = shared_var(node_id, prop);
+            let node_tok = NodeId(node_id);
+            quote! { let #var = engine.shared_prop(#node_tok, #prop); }
+        })
+        .collect();
+    shared.extend(thread.models.iter().map(|model| {
+        let var = shared_model_var(model);
+        quote! { let #var = engine.shared_model(#model); }
+    }));
+    let fns = quote! {
+        fn #start(engine: &mut RmlEngine) {
+            let Some(__rml_started) = engine.thread_start(#id) else { return };
+            #(#shared)*
+            engine.thread_spawn(__rml_started, move |__rml_job: &ThreadJob| -> ThreadResult { #body });
+        }
+        fn #cancel(engine: &mut RmlEngine) {
+            engine.thread_cancel(#id);
+        }
+    };
+    let handler = |name: &str| -> TokenStream {
+        let block = node.properties.iter().find(|(_, k, _)| k.to_string() == name).and_then(|(_, _, v)| match v {
+            Value::Block(b) => Some(b.clone()),
+            _ => None,
+        });
+        match block {
+            Some(block) => {
+                let block = transform_dollar_tokens(block, id, parent_id, properties_mapping, node_hierarchy);
+                let context = format!("{name} in node '{id}'");
+                if let Some(err) = check_block_syntax(&block, &context) {
+                    return err;
+                }
+                quote! {
+                    Some(engine.add_callback(move |engine| {
+                        #[allow(unused_variables)]
+                        let error = engine.get_string_property_of_node(#id, "error", String::new());
+                        { #block }
+                    }))
+                }
+            }
+            None => quote! { None },
+        }
+    };
+    let (on_done, on_error) = (handler("on_done"), handler("on_error"));
+    let init = quote! {
+        {
+            let __rml_done = #on_done;
+            let __rml_error = #on_error;
+            engine.thread_handlers(#id, __rml_done, __rml_error);
+        }
+    };
+    (fns, init)
+}
+
 /// The code of `node` and its subtree: node creation (`node`), functions (`fns`), and
 /// bindings and `on_ready` blocks (`init`).
 pub fn generate(
@@ -264,6 +405,7 @@ pub fn generate(
     parent_id: &str,
     parent_is_repeater: bool,
     ancestor_is_repeater: bool,
+    repeater_depth: usize,
 ) -> NodeCode {
     let node_type_str = node.type_name.as_str();
     let node_type = node.kind;
@@ -281,6 +423,7 @@ pub fn generate(
             &id,
             node_type == ItemTypeEnum::Repeater,
             ancestor_is_repeater || parent_is_repeater || node_type == ItemTypeEnum::Repeater,
+            repeater_depth + usize::from(node_type == ItemTypeEnum::Repeater),
         ))
         .collect();
 
@@ -330,6 +473,7 @@ pub fn generate(
         };
         let (template_root_id, fns) = gen_repeater_functions(
             &id,
+            repeater_depth + 1,
             delegate,
             &node.properties,
             properties_mapping,
@@ -357,9 +501,13 @@ pub fn generate(
                 });
             }
             let k_ident = k.to_ident();
+            if node_type == ItemTypeEnum::ThreadRunner && k_string == "run" || matches!(k, PropertyKey::Mutex(_)) {
+                return quote! {};
+            }
 
             if !k_string.starts_with("on_") && !k_string.ends_with("_changed") {
                 let value = match v {
+                    Value::Block(oblock) if constant_color(oblock).is_some() => quote! {},
                     Value::Block(oblock) => {
                         let block_ts = resolve_block(oblock.clone(), parent_is_repeater, &id, parent_id, properties_mapping, node_hierarchy);
 
@@ -442,8 +590,9 @@ pub fn generate(
             } else { None }
         }).unwrap_or_else(|| id.clone());
 
-        let repeater_create_fn = format_ident!("{}_create_item", id);
-        let repeater_delete_fn = format_ident!("{}_delete_item", id);
+        let (repeater_create_fn, repeater_delete_fn) = repeater_item_fns(&id);
+        // The suffix of the item around the Repeater, in a delegate.
+        let prefix = if repeater_depth > 0 { quote! { &*new_id } } else { quote! { "" } };
         let tmpl_root = repeater_template_root_id.as_str();
 
         // Collect model.X role names declared in this Repeater.
@@ -461,6 +610,9 @@ pub fn generate(
         let tmpl_root_tok = NodeId(tmpl_root);
         // The model is named after the Repeater by default: per item, in a delegate.
         let model_name_tok = if model_name == id { quote! { #id_tok } } else { quote! { #model_name } };
+        // Only a Repeater given an `item_count` follows it: one without fills its model
+        // (named after it) with `engine.model_push`, `attach_table_model`…
+        let has_count = node.properties.iter().any(|(_, k, _)| k.to_string() == "item_count");
         quote! {
             // If the Repeater has an explicit `model_name` prop set at init time, use it.
             // This lets a component forward a caller-supplied model name via a reactive binding.
@@ -469,17 +621,34 @@ pub fn generate(
                 let _mn = if _mn.is_empty() { #model_name_tok.to_string() } else { _mn };
                 // Collect declared model.X role names for notify support.
                 let _roles: &[&str] = &[ #(#role_names),* ];
-                engine.model_attach(&_mn, #id_tok, #tmpl_root_tok, #repeater_create_fn, #repeater_delete_fn, _roles);
-            }
-            {
-                let _r_count = engine.get_number_property_of_node(#id_tok, "item_count", 0.0) as u32;
-                for _r_i in 0 .. _r_count {
-                    #repeater_create_fn(engine, _r_i);
+                engine.model_attach(&_mn, #id_tok, #tmpl_root_tok, #prefix, #repeater_create_fn, #repeater_delete_fn, _roles);
+                // Without a model of its own, the items follow `item_count` (a model of so
+                // many rows, named after the Repeater); with one, `item_count` items are
+                // added once.
+                let _rid = (#id_tok).to_string();
+                if #has_count && _mn == _rid {
+                    engine.repeater_follow_count(&_rid, &_mn);
+                } else {
+                    let _r_count = engine.get_number_property_of_node(#id_tok, "item_count", 0.0) as u32;
+                    for _r_i in 0 .. _r_count {
+                        #repeater_create_fn(engine, #prefix, _r_i);
+                    }
                 }
             }
         }
     } else {
         quote! {}
+    };
+
+    let (thread_fns, thread_init) = if node_type == ItemTypeEnum::ThreadRunner {
+        if ancestor_is_repeater || parent_is_repeater {
+            let msg = format!("the ThreadRunner '{id}' is in the delegate of a Repeater (or of a ListView, a TableView): not supported");
+            (syn::Error::new(node.span, msg).to_compile_error(), quote! {})
+        } else {
+            gen_thread_runner(node, parent_id, properties_mapping, node_hierarchy)
+        }
+    } else {
+        (quote! {}, quote! {})
     };
 
     // Order: property bindings → children → Repeater item creation → on_ready.
@@ -489,6 +658,7 @@ pub fn generate(
         #(#initializer_of_childs)*
         #auto_repeater_init
         #loader_init
+        #thread_init
         #(#initializer_ready)*
     };
 
@@ -499,6 +669,7 @@ pub fn generate(
         .collect();
 
     let functions_code = quote! {
+        #thread_fns
         #(#functions)*
         #(#child_functions)*
         #(#repeater_child_functions)*
@@ -506,10 +677,17 @@ pub fn generate(
 
     // Generate the properties code
     // We need to check if the property is a block with initializer, a callback or a value
+    // The properties known at compile time, created by one call from a table.
+    let mut literals: Vec<TokenStream> = Vec::new();
     let properties: Vec<proc_macro2::TokenStream> = node
         .properties
         .iter()
-        .filter(|(_, k, _)| !matches!(k, PropertyKey::Animate(_)))
+        .filter(|(_, k, _)| !matches!(k, PropertyKey::Animate(_) | PropertyKey::Mutex(_)))
+        .filter(|(_, k, _)| {
+            // Generated by `gen_thread_runner`.
+            let name = k.to_string();
+            node_type != ItemTypeEnum::ThreadRunner || !matches!(name.as_str(), "run" | "on_done" | "on_error")
+        })
         .map(|(_t, k, v)| {
             let k_string = k.to_string();
             let k_ident = k.to_ident();
@@ -522,7 +700,7 @@ pub fn generate(
             let is_model_decl = match k {
                 PropertyKey::Simple(ident) => ident == "model",
                 PropertyKey::Composed { base, .. } => base == "model",
-                PropertyKey::Signal(_) | PropertyKey::Animate(_) => false,
+                PropertyKey::Signal(_) | PropertyKey::Animate(_) | PropertyKey::Mutex(_) => false,
             };
             if is_model_decl && matches!(_t, PropertyType::Unknown) {
                 return quote! {};
@@ -530,11 +708,18 @@ pub fn generate(
 
             // Handle signal declarations
             if k.is_signal() {
-                // Signal declaration - create a signal property
-                quote! {
-                    let prop_id = engine.add_property(Property::new(AbstractValue::Null));
-                    engine.add_property_to_node(#temp_node, stringify!(#k_ident), prop_id);
+                // A signal is a property: one of the type's own would change what it does
+                // (`signal cut` on a Rectangle made it erase what is under it).
+                if node_type.knows(&k_string) {
+                    let msg = format!(
+                        "signal `{}` of node '{}': a {} already has a property `{}`; give the signal another name",
+                        k_string, id, node_type_str, k_string
+                    );
+                    return syn::Error::new(k.span(), msg).to_compile_error();
                 }
+                // Signal declaration - create a signal property
+                literals.push(quote! { (stringify!(#k_ident), ::rml_core::PropLiteral::Null) });
+                quote! {}
             } else if k_string.starts_with("on_") && k_string.ends_with("_changed") {
                 let observed = k_string.trim_start_matches("on_").trim_end_matches("_changed");
                 if let Value::Block(oblock) = v {
@@ -594,8 +779,8 @@ pub fn generate(
                         return syn::Error::new(k.span(), msg).to_compile_error();
                     }
                     let is_submit_event = event_name == "submit";
-                    if is_submit_event && node_type != ItemTypeEnum::TextInput {
-                        let msg = format!("on_submit can only be used in TextInput nodes (node '{}' is a {})", id, node_type_str);
+                    if is_submit_event && node_type != ItemTypeEnum::TextEdit {
+                        let msg = format!("on_submit can only be used in TextEdit nodes (node '{}' is a {})", id, node_type_str);
                         return syn::Error::new(k.span(), msg).to_compile_error();
                     }
 
@@ -617,6 +802,8 @@ pub fn generate(
                         "char_input" => quote! { EventType::CharInput },
                         // Generated by initializer_ready.
                         "ready" => return quote! {},
+                        // The `on_ready` of a component whose instance has its own (expand).
+                        name if name.starts_with("ready__") => return quote! {},
                         // Generated by `gen_loader`.
                         "loaded" if node_type == ItemTypeEnum::Loader => return quote! {},
                         _ => {
@@ -659,40 +846,53 @@ pub fn generate(
             } else {
                 
                 match v {
-                    Value::Block(_block) => {
-                        quote! {
-                            let prop_id = engine.add_property(Property::new( AbstractValue::Null ));
-                            engine.add_property_to_node(#temp_node, stringify!(#k_ident), prop_id);
-                            // we set the property to null for now, we will set it later in the initializer
-                        }
+                    Value::Block(block) => {
+                        // A constant color; otherwise null for now, the initializer binds it.
+                        let value = match constant_color(block) {
+                            Some(rgba) => literal_tokens(&AbstractValue::Color(rgba)),
+                            None => literal_tokens(&AbstractValue::Null),
+                        };
+                        literals.push(quote! { (stringify!(#k_ident), #value) });
+                        quote! {}
+                    }
+                    _ if k_string != "id" => {
+                        let value = literal_tokens(&value_to_abstract_value(v));
+                        literals.push(quote! { (stringify!(#k_ident), #value) });
+                        quote! {}
                     }
                     _ => {
                         // The `id` property holds the node's id (per item, in a delegate).
-                        let value = if k_string == "id" {
-                            let id_tok = NodeId(&id);
-                            quote! { AbstractValue::String(#id_tok.to_string()) }
-                        } else {
-                            let value = value_to_abstract_value(v);
-                            quote! { #value }
-                        };
-                        quote! {
-                            let prop_id = engine.add_property(Property::new( #value ));
-                            engine.add_property_to_node(#temp_node, stringify!(#k_ident), prop_id);
-                        }   
+                        let id_tok = NodeId(&id);
+                        quote! { engine.add_string_prop(#temp_node, "id", &*#id_tok); }
                     }
                 }
             }
         }).collect();
 
+    // The `mutex` properties: shared with the threads once created.
+    let mutexes: Vec<TokenStream> = node
+        .properties
+        .iter()
+        .filter_map(|(_, k, _)| match k {
+            PropertyKey::Mutex(name) => {
+                let name = name.to_string();
+                Some(quote! { engine.make_shared(#temp_node, #name); })
+            }
+            _ => None,
+        })
+        .collect();
+
     let id_tok = NodeId(&id);
     let item_type = item_type_tokens(node_type);
     let node_code = quote! {
         // With its properties at their default values.
-        let #temp_node = engine.create_node(#id_tok.to_string(), #item_type).unwrap();
+        let #temp_node = engine.create_node(&*#id_tok, #item_type).unwrap();
 
         // A block each: rustc gives every `let` a scope nested in the one before it, and
         // too deep a nesting overflows its stack (debug info) in a large `rml!`.
+        engine.add_literal_props(#temp_node, &[#(#literals),*]);
         #({ #properties })*
+        #(#mutexes)*
 
         #(
             #child_code;

@@ -38,6 +38,66 @@ Node {
     // Shape
     number radius_sm:      4
     number radius_md:      8
+    // Sizes of the controls: the height of the buttons and of the fields (TextField,
+    // ComboBox), of the rows of the menus and the lists that drop down, the side of the boxes
+    // of CheckBox, the thumb and the track of Slider, the space each side of the text of a
+    // button. The presets of the desktops set them as theirs.
+    number button_height:  40
+    number field_height:   36
+    number item_height:    30
+    number check_size:     20
+    number slider_thumb:   18
+    number slider_track:   6
+    number button_padding: 14
+
+    // The frame of the window (BorderlessWindow): its style, "default", "windows", "kde",
+    // "gnome" or "macos" (the shape and the place of the buttons of the title bar, its height,
+    // the corners, the title), and its buttons as GNOME writes them: those on the left, a
+    // colon, those on the right (`close`, `minimize`, `maximize`, `icon`: that of the
+    // application, BorderlessWindow's `icon`). The presets of the desktops
+    // set them as theirs; preset_system reads the buttons of the desktop.
+    string window_style:   "default"
+    string window_buttons: ":minimize,maximize,close"
+    // The colors of its title bar, on the active window and on the others, and the close
+    // button in a circle even without the mouse over it (red on the active window), as the
+    // system has them (KDE): transparent, false: as the style has them.
+    color title_bar:               rgba(0, 0, 0, 0)
+    color title_bar_text:          rgba(0, 0, 0, 0)
+    color title_bar_inactive:      rgba(0, 0, 0, 0)
+    color title_bar_inactive_text: rgba(0, 0, 0, 0)
+    bool window_close_circle:      false
+    // The size of its title and where it is ("left", "center", "right"): 0, "": as the style
+    // has them.
+    number window_title_size:      0
+    string window_title_align:     ""
+    bool window_title_bold:        false
+
+    // The light from above on the filled shapes (buttons, the checks, the slider, the bars of
+    // charts, the headers of sheets): how much darker their bottom is. 0: flat.
+    number gradient:       0.08
+
+    // The look of the desktop, from the start (see preset_system).
+    on_ready: $.palette.preset_system()
+
+    // The colors of RML, as Palette starts: for a desktop without a preset of its own, under
+    // its look.
+    fn preset_default() {
+        $.palette.accent         = Color::from_rgba( 74, 144, 217, 255);
+        $.palette.accent_hover   = Color::from_rgba(106, 171, 235, 255);
+        $.palette.accent_pressed = Color::from_rgba( 46, 114, 181, 255);
+        $.palette.border_active  = Color::from_rgba( 74, 144, 217, 255);
+        $.palette.danger         = Color::from_rgba(217,  68,  68, 255);
+        $.palette.success        = Color::from_rgba( 61, 173, 104, 255);
+        $.palette.surface        = Color::from_rgba(255, 255, 255, 255);
+        $.palette.surface_hover  = Color::from_rgba(244, 245, 249, 255);
+        $.palette.background     = Color::from_rgba(239, 241, 245, 255);
+        $.palette.border         = Color::from_rgba(209, 211, 220, 255);
+        $.palette.text           = Color::from_rgba( 28,  28,  34, 255);
+        $.palette.text_muted     = Color::from_rgba(128, 128, 144, 255);
+        $.palette.text_disabled  = Color::from_rgba(184, 184, 196, 255);
+        $.palette.overlay        = Color::from_rgba(  0,   0,   0,  90);
+        $.palette.defaults();
+    }
 
     fn preset_dracula() {
         $.palette.accent         = Color::from_rgba(189, 147, 249, 255);
@@ -54,6 +114,7 @@ Node {
         $.palette.text_muted     = Color::from_rgba(160, 170, 210, 255);
         $.palette.text_disabled  = Color::from_rgba(100, 105, 135, 255);
         $.palette.overlay        = Color::from_rgba(  0,   0,   0, 180);
+        $.palette.defaults();
     }
 
     fn preset_alucard() {
@@ -71,6 +132,7 @@ Node {
         $.palette.text_muted     = Color::from_rgba(108, 102,  75, 255);
         $.palette.text_disabled  = Color::from_rgba(188, 186, 179, 255);
         $.palette.overlay        = Color::from_rgba( 31,  31,  31, 150);
+        $.palette.defaults();
     }
 
     fn preset_warm() {
@@ -79,6 +141,7 @@ Node {
         $.palette.accent_pressed = Color::from_rgba(160,  77,  34, 255);
         $.palette.border_active  = Color::from_rgba(192, 105,  58, 255);
         $.palette.danger         = Color::from_rgba(190,  60,  60, 255);
+        $.palette.success        = Color::from_rgba( 96, 140,  70, 255);
         $.palette.surface        = Color::from_rgba(255, 253, 248, 255);
         $.palette.surface_hover  = Color::from_rgba(248, 244, 237, 255);
         $.palette.background     = Color::from_rgba(239, 234, 224, 255);
@@ -87,5 +150,232 @@ Node {
         $.palette.text_muted     = Color::from_rgba(125, 115,  98, 255);
         $.palette.text_disabled  = Color::from_rgba(178, 168, 150, 255);
         $.palette.overlay        = Color::from_rgba(  0,   0,   0,  80);
+        $.palette.defaults();
+    }
+
+    // Windows 10, light: square and flat. Confirmed by the resources of WinUI 2.8: buttons of
+    // 11 px of padding on the sides and 5 above and below a line of 20 (32 high), check boxes
+    // of 20, text of 14. The accent #0078D7, the corners 0 (WinUI 2.8 gives 4, the look of
+    // Windows 11) and the slider are Windows 10 as remembered, not confirmed.
+    fn preset_windows10() {
+        $.palette.accent         = Color::from_rgba(  0, 120, 215, 255);
+        $.palette.accent_hover   = Color::from_rgba( 66, 156, 227, 255);
+        $.palette.accent_pressed = Color::from_rgba(  0,  90, 158, 255);
+        $.palette.border_active  = Color::from_rgba(  0, 120, 215, 255);
+        $.palette.danger         = Color::from_rgba(232,  17,  35, 255);
+        $.palette.success        = Color::from_rgba( 16, 124,  16, 255);
+        $.palette.surface        = Color::from_rgba(255, 255, 255, 255);
+        $.palette.surface_hover  = Color::from_rgba(229, 229, 229, 255);
+        $.palette.background     = Color::from_rgba(240, 240, 240, 255);
+        $.palette.border         = Color::from_rgba(204, 204, 204, 255);
+        $.palette.text           = Color::from_rgba(  0,   0,   0, 255);
+        $.palette.text_muted     = Color::from_rgba(109, 109, 109, 255);
+        $.palette.text_disabled  = Color::from_rgba(160, 160, 160, 255);
+        $.palette.overlay        = Color::from_rgba(  0,   0,   0, 100);
+        $.palette.defaults();
+        $.palette.font_size_sm   = 12.0;
+        $.palette.font_size_md   = 14.0;
+        $.palette.button_height  = 32.0;
+        $.palette.field_height   = 32.0;
+        $.palette.item_height    = 32.0;
+        $.palette.check_size     = 20.0;
+        $.palette.slider_thumb   = 20.0;
+        $.palette.slider_track   = 2.0;
+        $.palette.button_padding = 11.0;
+        $.palette.radius_sm      = 0.0;
+        $.palette.radius_md      = 0.0;
+        $.palette.gradient       = 0.0;
+        $.palette.window_style   = "windows".to_string();
+        $.palette.window_buttons = "icon:minimize,maximize,close".to_string();
+    }
+
+    // KDE Plasma, Breeze light. Colors from BreezeLight.colors (Window, View, Selection),
+    // sizes from kstyle/breezemetrics.h: frames of radius 5, check boxes of 20, slider groove
+    // 6 and handle 20, menu items 4 px above and below their text. The height of a button,
+    // which breezemetrics.h doesn't give, and the border color are estimated.
+    fn preset_kde_breeze() {
+        $.palette.accent         = Color::from_rgba( 61, 174, 233, 255);
+        $.palette.accent_hover   = Color::from_rgba(110, 194, 240, 255);
+        $.palette.accent_pressed = Color::from_rgba( 41, 128, 185, 255);
+        $.palette.border_active  = Color::from_rgba( 61, 174, 233, 255);
+        $.palette.danger         = Color::from_rgba(218,  68,  83, 255);
+        $.palette.success        = Color::from_rgba( 39, 174,  96, 255);
+        $.palette.surface        = Color::from_rgba(255, 255, 255, 255);
+        $.palette.surface_hover  = Color::from_rgba(227, 229, 231, 255);
+        $.palette.background     = Color::from_rgba(239, 240, 241, 255);
+        $.palette.border         = Color::from_rgba(188, 190, 191, 255);
+        $.palette.text           = Color::from_rgba( 35,  38,  41, 255);
+        $.palette.text_muted     = Color::from_rgba(112, 125, 138, 255);
+        $.palette.text_disabled  = Color::from_rgba(189, 195, 199, 255);
+        $.palette.overlay        = Color::from_rgba( 35,  38,  39, 110);
+        $.palette.defaults();
+        $.palette.font_size_sm   = 12.0;
+        $.palette.font_size_md   = 13.0;
+        $.palette.button_height  = 30.0;
+        $.palette.field_height   = 30.0;
+        $.palette.item_height    = 26.0;
+        $.palette.check_size     = 20.0;
+        $.palette.slider_thumb   = 20.0;
+        $.palette.slider_track   = 6.0;
+        $.palette.button_padding = 12.0;
+        $.palette.radius_sm      = 4.0;
+        $.palette.radius_md      = 5.0;
+        $.palette.gradient       = 0.03;
+        $.palette.window_style   = "kde".to_string();
+        $.palette.window_buttons = "icon:minimize,maximize,close".to_string();
+    }
+
+    // GNOME 3, Adwaita light (GTK 3.24). Colors from _colors.scss: borders darken($bg, 18%),
+    // insensitive text mix($fg, $bg, 50%); sizes from _common.scss: buttons 24 px high with
+    // 4 px of padding and a border (34), entries 32 and a border, radius 5, menu items 16 high
+    // with 4 px of padding. The check box, the slider and the font (Cantarell 11 pt) are not
+    // confirmed by these files; the muted text is estimated.
+    fn preset_gnome3() {
+        $.palette.accent         = Color::from_rgba( 53, 132, 228, 255);
+        $.palette.accent_hover   = Color::from_rgba( 74, 148, 232, 255);
+        $.palette.accent_pressed = Color::from_rgba( 27, 106, 203, 255);
+        $.palette.border_active  = Color::from_rgba( 53, 132, 228, 255);
+        $.palette.danger         = Color::from_rgba(204,   0,   0, 255);
+        $.palette.success        = Color::from_rgba( 51, 209, 122, 255);
+        $.palette.surface        = Color::from_rgba(255, 255, 255, 255);
+        $.palette.surface_hover  = Color::from_rgba(237, 236, 235, 255);
+        $.palette.background     = Color::from_rgba(246, 245, 244, 255);
+        $.palette.border         = Color::from_rgba(205, 199, 194, 255);
+        $.palette.text           = Color::from_rgba( 46,  52,  54, 255);
+        $.palette.text_muted     = Color::from_rgba(119, 118, 123, 255);
+        $.palette.text_disabled  = Color::from_rgba(146, 148, 149, 255);
+        $.palette.overlay        = Color::from_rgba(  0,   0,   0, 110);
+        $.palette.defaults();
+        $.palette.font_size_sm   = 13.0;
+        $.palette.font_size_md   = 15.0;
+        $.palette.button_height  = 34.0;
+        $.palette.field_height   = 34.0;
+        $.palette.item_height    = 24.0;
+        $.palette.check_size     = 16.0;
+        $.palette.slider_thumb   = 20.0;
+        $.palette.slider_track   = 6.0;
+        $.palette.button_padding = 10.0;
+        $.palette.radius_sm      = 5.0;
+        $.palette.radius_md      = 5.0;
+        $.palette.gradient       = 0.04;
+        $.palette.window_style   = "gnome".to_string();
+        $.palette.window_title_bold = true;
+        $.palette.window_buttons = ":close".to_string();
+    }
+
+    // macOS, light. Colors from Apple's Human Interface Guidelines (blue 0,136,255, red
+    // 255,56,60, green 52,199,89), text of 13 pt. The sizes of the controls, which the
+    // guidelines don't give, and the gray surfaces are estimated.
+    fn preset_macos() {
+        $.palette.accent         = Color::from_rgba(  0, 136, 255, 255);
+        $.palette.accent_hover   = Color::from_rgba( 51, 160, 255, 255);
+        $.palette.accent_pressed = Color::from_rgba(  0, 109, 204, 255);
+        $.palette.border_active  = Color::from_rgba(  0, 136, 255, 255);
+        $.palette.danger         = Color::from_rgba(255,  56,  60, 255);
+        $.palette.success        = Color::from_rgba( 52, 199,  89, 255);
+        $.palette.surface        = Color::from_rgba(255, 255, 255, 255);
+        $.palette.surface_hover  = Color::from_rgba(229, 229, 229, 255);
+        $.palette.background     = Color::from_rgba(236, 236, 236, 255);
+        $.palette.border         = Color::from_rgba(210, 210, 210, 255);
+        $.palette.text           = Color::from_rgba( 38,  38,  38, 255);
+        $.palette.text_muted     = Color::from_rgba(128, 128, 128, 255);
+        $.palette.text_disabled  = Color::from_rgba(191, 191, 191, 255);
+        $.palette.overlay        = Color::from_rgba(  0,   0,   0,  90);
+        $.palette.defaults();
+        $.palette.font_size_sm   = 11.0;
+        $.palette.font_size_md   = 13.0;
+        $.palette.button_height  = 24.0;
+        $.palette.field_height   = 24.0;
+        $.palette.item_height    = 22.0;
+        $.palette.check_size     = 14.0;
+        $.palette.slider_thumb   = 20.0;
+        $.palette.slider_track   = 4.0;
+        $.palette.button_padding = 12.0;
+        $.palette.radius_sm      = 5.0;
+        $.palette.radius_md      = 7.0;
+        $.palette.gradient       = 0.06;
+        $.palette.window_style   = "macos".to_string();
+        $.palette.window_title_bold = true;
+        $.palette.window_buttons = "close,minimize,maximize:".to_string();
+    }
+
+    // The look of the desktop the application runs on: the preset of its system (KDE, GNOME,
+    // Windows, macOS; another desktop, the colors of RML), then its own colors, read from
+    // it (the color scheme of KDE whole, the accent, dark mode), the size of its text and its
+    // font, which becomes the default font. Palette starts with it: an application chooses
+    // another preset in its own `on_ready`. `SYSTEM_LOOK=off`: nothing is read.
+    fn preset_system() {
+        $.palette.preset_desktop();
+        engine.apply_system_look();
+    }
+
+    // The shape and the sizes of the controls as they are by default, before a preset sets
+    // its own (the colors: each preset sets them all).
+    fn defaults() {
+        $.palette.radius_sm      = 4.0;
+        $.palette.radius_md      = 8.0;
+        $.palette.gradient       = 0.08;
+        $.palette.font_size_xs   = 11.0;
+        $.palette.font_size_sm   = 13.0;
+        $.palette.font_size_md   = 15.0;
+        $.palette.font_size_lg   = 20.0;
+        $.palette.font_size_xl   = 28.0;
+        $.palette.button_height  = 40.0;
+        $.palette.field_height   = 36.0;
+        $.palette.item_height    = 30.0;
+        $.palette.check_size     = 20.0;
+        $.palette.slider_thumb   = 18.0;
+        $.palette.slider_track   = 6.0;
+        $.palette.button_padding = 14.0;
+        $.palette.window_style   = "default".to_string();
+        $.palette.window_buttons = ":minimize,maximize,close".to_string();
+        $.palette.title_bar               = Color::from_rgba(0, 0, 0, 0);
+        $.palette.title_bar_text          = Color::from_rgba(0, 0, 0, 0);
+        $.palette.title_bar_inactive      = Color::from_rgba(0, 0, 0, 0);
+        $.palette.title_bar_inactive_text = Color::from_rgba(0, 0, 0, 0);
+        $.palette.window_close_circle     = false;
+        $.palette.window_title_size       = 0.0;
+        $.palette.window_title_align      = String::new();
+        $.palette.window_title_bold       = false;
+    }
+
+    // A theme of the system other than its look: "system:light", "system:dark" (its accent,
+    // its font), "system:kde:<id>" a color scheme of KDE installed (`engine.system_themes()`),
+    // over the preset of the desktop. False when it isn't found.
+    fn preset_system_theme(code: String) -> bool {
+        $.palette.preset_desktop();
+        engine.apply_system_theme(&code)
+    }
+
+    // The preset of the desktop (KDE, GNOME, Windows, macOS), else the colors of RML.
+    fn preset_desktop() {
+        let name = system_preset();
+        if name.is_empty() {
+            $.palette.preset_default();
+        } else {
+            $.palette.preset(name);
+        }
+    }
+
+    // The preset named `name` (dracula, alucard, warm, windows10, kde_breeze, gnome3, macos,
+    // system, or a theme of the system "system:…"): false for another name, nothing changed
+    // (but for a theme of the system not found).
+    fn preset(name: String) -> bool {
+        if name.starts_with("system:") {
+            return $.palette.preset_system_theme(name);
+        }
+        match name.as_str() {
+            "dracula" => $.palette.preset_dracula(),
+            "alucard" => $.palette.preset_alucard(),
+            "warm" => $.palette.preset_warm(),
+            "windows10" => $.palette.preset_windows10(),
+            "kde_breeze" => $.palette.preset_kde_breeze(),
+            "gnome3" => $.palette.preset_gnome3(),
+            "macos" => $.palette.preset_macos(),
+            "default" => $.palette.preset_default(),
+            "system" => $.palette.preset_system(),
+            _ => return false,
+        }
+        true
     }
 }

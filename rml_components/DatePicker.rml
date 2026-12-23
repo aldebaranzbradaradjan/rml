@@ -21,8 +21,9 @@ Rectangle {
 
     string text: ""
     bool enabled: true
-    number _year: 2026
-    number _month: 11
+    // The month shown: at first, that of the day.
+    number _year: today().0
+    number _month: today().1
     number _day: 0
     number _sel_month: 0
     number _sel_year: 0
@@ -30,7 +31,7 @@ Rectangle {
     // With the keyboard: Tab, then the arrows move `_cursor`, a day of the month shown, into
     // the other months too; Page Up / Down change the month (the year with Shift), Home and
     // End go to the first and the last day, Enter or Space chooses.
-    number _cursor: 1
+    number _cursor: today().2
     tab_stop: true
     bool focused: false
 
@@ -342,6 +343,8 @@ Rectangle {
                     } else {
                         Color::from_rgba(0, 0, 0, 0)
                     }
+                // The day chosen, lit from above.
+                gradient_color: if $.dp_root_cell._sel { darker_color($.dp_root_cell.color, $.palette_number("gradient", 0.08)) } else { $.dp_root_cell.color }
 
                 Text {
                     id: dp_root_cell_lbl

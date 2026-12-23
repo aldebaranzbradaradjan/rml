@@ -1,8 +1,25 @@
 [workspace]
-members = ["rml_types", "rml_core", "rml_macros", "rml_example", "rml_drive", "rml_example/timetracker", "rml_tr"]
+members = ["system_look", "rml_types", "rml_core", "rml_macros", "rml_example", "rml_drive", "rml_example/timetracker", "rml_tr"]
 resolver = "2"
 
 # The fork of miniquad which can remove the frame of the system, for the feature `borderless`
 # of rml_core (the timetracker).
 [patch.crates-io]
 miniquad = { path = "../miniquad" }
+
+# Release: small binaries (link-time optimization over all the crates, one code unit,
+# without the symbols), slower to build. Not `panic = "abort"`: a ThreadRunner turns the
+# panic of its `run` into `on_error`, which needs unwinding.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# Release without these, quick to build while developing: `cargo run --profile release-dev`
+# (in target/release-dev).
+[profile.release-dev]
+inherits = "release"
+lto = false
+codegen-units = 16
+# Cargo's default: the symbols kept, for the backtraces.
+strip = "debuginfo"

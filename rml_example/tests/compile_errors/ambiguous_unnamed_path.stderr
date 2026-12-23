@@ -1,0 +1,5 @@
+error: `a.b` names several nodes `b`, which no path tells apart: give an id to a node between each one and the start of the path (the Column, Row… around it), then write `$.that_id.b`
+  --> tests/compile_errors/ambiguous_unnamed_path.rs:11:23
+   |
+11 |             number v: $.a.b.value
+   |                       ^

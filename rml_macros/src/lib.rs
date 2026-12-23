@@ -35,14 +35,24 @@ pub fn rml(input: TokenStream) -> TokenStream {
 fn expand_rml(input: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {
     parse::reset_tracked_files();
     let parsed: RmlParser = syn::parse2(i18n::translate_calls(input)?)?;
-    let mut tree = expand::Expander::default().expand_root(parsed)?;
+    let mut expander = expand::Expander::default();
+    let mut tree = expander.expand_root(parsed)?;
     expand::check_loaders(&mut tree)?;
     expand::check_unique_ids(&tree)?;
     expand::check_props(&tree)?;
     let impure = expand::impure_fns(&tree);
-    let (properties_mapping, node_hierarchy) = expand::type_map(&tree, &impure);
+    let (mut properties_mapping, node_hierarchy) = expand::type_map(&tree, &impure);
+    // The id written for the nodes that got another (`p_status` → `status`), for `$.p.status`.
+    for (id, local) in expander.locals {
+        properties_mapping.insert(format!("__local.{id}"), AbstractValue::String(local));
+    }
+    // The nodes of the component instances by their name in the component (`b1_icon` →
+    // `icon`), for the paths through an instance (`$.b1.icon`).
+    for (id, local) in expander.component_locals {
+        properties_mapping.insert(format!("__clocal.{id}"), AbstractValue::String(local));
+    }
 
-    let generated = codegen::generate(&tree, &properties_mapping, &node_hierarchy, &impure, "", false, false);
+    let generated = codegen::generate(&tree, &properties_mapping, &node_hierarchy, &impure, "", false, false, 0);
     let generated = NodeCode {
         node: format::strip_id_markers(generated.node),
         fns: format::strip_id_markers(generated.fns),

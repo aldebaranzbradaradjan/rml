@@ -30,6 +30,12 @@ pub struct Expander {
     /// For the ids of the nodes that have none: `generated_id_N`, in tree order.
     counter: u32,
     templates: HashMap<String, Rc<Template>>,
+    /// The ids given to the nodes whose id is written more than once in the `rml!` input
+    /// (in different branches), with the id written: `p_status` → `status`.
+    pub locals: HashMap<String, String>,
+    /// The nodes of the component instances, with their id in the instance without its
+    /// prefix: `b1_icon` → `icon` (the component's `root_icon`), for `$.b1.icon`.
+    pub component_locals: HashMap<String, String>,
 }
 
 impl Expander {
@@ -40,7 +46,8 @@ impl Expander {
     }
 
     /// Expand the `rml!` input.
-    pub fn expand_root(&mut self, parsed: RmlParser) -> syn::Result<ENode> {
+    pub fn expand_root(&mut self, mut parsed: RmlParser) -> syn::Result<ENode> {
+        qualify_ids(&mut parsed.root_node, &mut self.locals)?;
         self.expand(parsed.root_node, &Rc::new(parsed.components), "")
     }
 
@@ -140,6 +147,16 @@ impl Expander {
         };
         let parsed = parse_component(mark_keep_binding(tokens), def, span)?;
         let mut root = parsed.root_node;
+        // Its own nodes (not its user's children, not yet in it): `{n_id}_{name}` → `name`.
+        fn own_ids(node: &RmlNode, prefix: &str, out: &mut HashMap<String, String>) {
+            if let Some(rest) = node.explicit_id().as_deref().and_then(|id| id.strip_prefix(prefix)) {
+                out.insert(format!("{prefix}{rest}"), rest.to_string());
+            }
+            node.children.iter().for_each(|child| own_ids(child, prefix, out));
+        }
+        if !template.root_id.is_empty() {
+            own_ids(&root, &format!("{n_id}_"), &mut self.component_locals);
+        }
         let slot = take_children_slot(&mut root);
 
         // Functions are prefixed with the instance id so that instances don't collide:
@@ -152,8 +169,19 @@ impl Expander {
             }
         }
 
-        // The instance's properties override the component's.
+        // The instance's properties override the component's; but both `on_ready` run, the
+        // component's first (it becomes `on_ready__<n>`), and so do both handlers of the same
+        // event, signal or change (`on_click`, `on_theme_changed`…), joined (see
+        // `chained_handlers`).
         for (prop_type, prop_key, prop_value) in &props {
+            if prop_key.to_string() == "on_ready" {
+                let count = root.properties.iter().filter(|(_, k, _)| k.to_string().starts_with("on_ready")).count();
+                if let Some(existing) = root.properties.iter_mut().find(|(_, k, _)| k.to_string() == "on_ready") {
+                    existing.1 = PropertyKey::Simple(Ident::new(&format!("on_ready__{count}"), prop_key.span()));
+                }
+                root.properties.push((prop_type.clone(), prop_key.clone(), prop_value.clone()));
+                continue;
+            }
             match root.properties.iter_mut().find(|(_, k, _)| k.to_string() == prop_key.to_string()) {
                 Some(existing) => {
                     if let (Some(given), Some(declared)) = (prop_type.keyword(), existing.0.keyword()) {
@@ -165,7 +193,12 @@ impl Expander {
                             return Err(syn::Error::new(prop_key.span(), msg));
                         }
                     }
-                    existing.2 = prop_value.clone();
+                    existing.2 = match (&existing.2, prop_value) {
+                        (Value::Block(own), Value::Block(given)) if prop_key.to_string().starts_with("on_") => {
+                            Value::Block(chained_handlers(own, given))
+                        }
+                        _ => prop_value.clone(),
+                    };
                 }
                 None => root.properties.push((prop_type.clone(), prop_key.clone(), prop_value.clone())),
             }
@@ -237,6 +270,69 @@ impl Expander {
         self.templates.insert(def.path.clone(), t.clone());
         Ok(t)
     }
+}
+
+/// An id may be written in several branches of the `rml!` input (`p { status }` and
+/// `q { status }`), not twice among siblings. The engine names each node by one id: those
+/// written more than once get the id of their nearest ancestor with an id before theirs
+/// (`p_status`, `q_status`; `_2`… if that is taken), before the components are expanded, so
+/// that an instance's nodes and functions follow. `locals` gets each new id with the id
+/// written, for the `$` syntax, which finds the nodes by their path (`$.p.status`).
+fn qualify_ids(root: &mut RmlNode, locals: &mut HashMap<String, String>) -> syn::Result<()> {
+    fn count(node: &RmlNode, counts: &mut HashMap<String, usize>) -> syn::Result<()> {
+        let mut seen = HashSet::new();
+        for child in &node.children {
+            if let Some(id) = child.explicit_id() {
+                if !seen.insert(id.clone()) {
+                    let msg = format!(
+                        "the id `{id}` is used by two siblings: nodes in different branches may have the same id \
+                         (`$.parent.{id}` tells them apart), siblings may not"
+                    );
+                    return Err(syn::Error::new(child._span, msg));
+                }
+            }
+        }
+        if let Some(id) = node.explicit_id() {
+            *counts.entry(id).or_default() += 1;
+        }
+        node.children.iter().try_for_each(|child| count(child, counts))
+    }
+    fn rename(node: &mut RmlNode, ancestor: &str, counts: &HashMap<String, usize>, taken: &mut HashSet<String>, locals: &mut HashMap<String, String>) {
+        let mut here = ancestor.to_string();
+        if let Some(id) = node.explicit_id() {
+            here = id.clone();
+            if counts.get(&id).copied().unwrap_or(0) > 1 {
+                let base = if ancestor.is_empty() { id.clone() } else { format!("{ancestor}_{id}") };
+                let (mut new, mut n) = (base.clone(), 2);
+                while taken.contains(&new) || counts.contains_key(&new) {
+                    new = format!("{base}_{n}");
+                    n += 1;
+                }
+                taken.insert(new.clone());
+                for (_, k, v) in &mut node.properties {
+                    if k.to_string() == "id" {
+                        let span = match v {
+                            Value::Ident(i) => i.span(),
+                            Value::Lit(l) => l.span(),
+                            Value::Block(_) => Span::call_site(),
+                        };
+                        *v = Value::Ident(Ident::new(&new, span));
+                    }
+                }
+                locals.insert(new.clone(), id);
+                here = new;
+            }
+        }
+        for child in &mut node.children {
+            rename(child, &here, counts, taken, locals);
+        }
+    }
+    let mut counts = HashMap::new();
+    count(root, &mut counts)?;
+    if counts.values().any(|&n| n > 1) {
+        rename(root, "", &counts, &mut HashSet::new(), locals);
+    }
+    Ok(())
 }
 
 fn parse_component(tokens: TokenStream, def: &ComponentDefinition, use_span: Span) -> syn::Result<RmlParser> {
@@ -508,6 +604,18 @@ pub fn type_map(node: &ENode, impure: &HashSet<String>) -> PreGenerated {
     if node.generated_id {
         types.insert(format!("{}.id", id), AbstractValue::String(String::new()));
     }
+    // The `mutex` properties (read by threads) and the signals (emitted by `$.node.signal()`).
+    for (_, k, _) in &node.properties {
+        match k {
+            PropertyKey::Mutex(name) => {
+                types.insert(format!("__mutex.{id}.{name}"), AbstractValue::Bool(true));
+            }
+            PropertyKey::Signal(name) => {
+                types.insert(format!("__signal.{id}.{name}"), AbstractValue::Bool(true));
+            }
+            _ => {}
+        }
+    }
 
     // `$.any_node.fn_name()` calls a function of the `rml!` input by its name.
     // Bool(true) = impure (uses engine/$.), Bool(false) = pure utility
@@ -515,6 +623,10 @@ pub fn type_map(node: &ENode, impure: &HashSet<String>) -> PreGenerated {
         let name = sf.f.name.to_string();
         let is_impure = impure.contains(&name);
         types.insert(format!("__fn.{}", name), AbstractValue::Bool(is_impure));
+        // The node it is written in (else the root of the input) calls it: `$.form.send()`;
+        // `$.other.send()` is an error.
+        let owner = sf.f.owner.clone().unwrap_or_else(|| id.to_string());
+        types.insert(format!("__fn_node.{}", name), AbstractValue::String(owner));
     }
     // `$.instance.fn_name()` calls the instance's own function before one of the input.
     for sf in node.functions.iter().filter(|f| !f.global) {
@@ -650,6 +762,38 @@ pub fn check_unique_ids(root: &ENode) -> syn::Result<()> {
     }
     let mut errors = None;
     visit(root, &mut HashSet::new(), &mut errors);
+    // The items of a Repeater are `{id}_0`, `{id}_1`… (`{id}_0_2` in a nested one): no other
+    // node may have such an id.
+    fn per_item<'a>(node: &'a ENode, in_repeater: bool, out: &mut Vec<&'a str>) {
+        if in_repeater {
+            out.push(&node.id);
+        }
+        let in_repeater = in_repeater || node.kind == ItemTypeEnum::Repeater;
+        node.children.iter().for_each(|child| per_item(child, in_repeater, out));
+    }
+    fn all<'a>(node: &'a ENode, out: &mut Vec<&'a ENode>) {
+        out.push(node);
+        node.children.iter().for_each(|child| all(child, out));
+    }
+    let (mut items, mut nodes) = (Vec::new(), Vec::new());
+    per_item(root, false, &mut items);
+    all(root, &mut nodes);
+    for node in nodes {
+        for item in &items {
+            let suffix = node.id.strip_prefix(item).and_then(|rest| rest.strip_prefix('_'));
+            if suffix.is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '_')) {
+                let msg = format!(
+                    "the id `{}` is also the id of an item of the Repeater around `{item}` (`{item}_0`, `{item}_1`…): give it another id",
+                    node.id
+                );
+                let error = syn::Error::new(node.span, msg);
+                match &mut errors {
+                    Some(e) => e.combine(error),
+                    None => errors = Some(error),
+                }
+            }
+        }
+    }
     errors.map_or(Ok(()), Err)
 }
 
@@ -1008,5 +1152,14 @@ mod tests {
             panic!("a retyped property is an error");
         };
         assert!(err.to_string().contains("`size` is declared `number` by the component `Comp`"), "{err}");
+    }
+}
+
+/// The code of two handlers of the same event, the component's then its instance's: each in
+/// a closure called at once, so that a `return` in the first one doesn't skip the second.
+fn chained_handlers(own: &TokenStream, given: &TokenStream) -> TokenStream {
+    quote::quote! {
+        (|| { #own })();
+        (|| { #given })();
     }
 }

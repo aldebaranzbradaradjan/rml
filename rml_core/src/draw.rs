@@ -6,7 +6,7 @@ use crate::layout::{Geometry, TextLines};
 use crate::names::names;
 use crate::paint_list::PaintOp;
 use crate::timing::Stopwatch;
-use crate::{ItemTypeEnum, RmlEngine};
+use crate::{AbstractValue, ItemTypeEnum, RmlEngine};
 use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation};
 use macroquad::prelude::*;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -101,7 +101,12 @@ enum InUse {
     /// ([`TEXTURE_SHAPES`]).
     TextureShapes,
     RoundedRect,
+    /// The same, for a box with a gradient, cut in pieces ([`GRADIENT_RECT_VERTEX`]).
+    GradientRect,
     Shadow,
+    InnerShadow,
+    /// The `cut` Rectangles, which erase what is under them in a texture.
+    Erase,
 }
 
 impl Painter {
@@ -151,13 +156,24 @@ struct RoundedClip {
     clips: Vec<(i32, i32, i32, i32)>,
 }
 
+/// The shadow of a layer: that of the shape its texture shows, blurred over `blur` (twice the
+/// standard deviation) and moved by (`x`, `y`).
+struct LayerShadow {
+    blur: f32,
+    x: f32,
+    y: f32,
+    color: Color,
+}
+
 /// Do a step of the paint list.
 fn paint_op(engine: &mut RmlEngine, op: PaintOp, painter: &mut Painter) {
     match op {
         PaintOp::Node(nid, opacity) => {
             if let Some(node) = engine.arena.get_node(nid) {
                 let (kind, g) = (node.node_type, node.draw_box);
-                if opacity > 0.0 {
+                if opacity > 0.0 && kind == ItemTypeEnum::TextEdit {
+                    paint_text_edit(engine, nid, g, opacity, painter);
+                } else if opacity > 0.0 {
                     paint_node(engine, nid, kind, g, opacity, painter);
                 }
             }
@@ -186,6 +202,20 @@ fn paint_op(engine: &mut RmlEngine, op: PaintOp, painter: &mut Painter) {
                 painter.material = InUse::Macroquad;
             }
         }
+        PaintOp::Layer(nid, opacity) => {
+            painter.use_shapes_material();
+            let region = layer_region(draw_box(engine, nid), layer_shadow_of(engine, nid, opacity).as_ref());
+            let key = format!("{}\u{0}layer", engine.arena.get_node(nid).map_or("", |n| n.id.as_str()));
+            let layer = begin_target(engine, &key, region);
+            painter.rounded_clips.push(layer);
+        }
+        PaintOp::EndLayer(nid, opacity) => {
+            painter.use_shapes_material();
+            if let Some(layer) = painter.rounded_clips.pop() {
+                end_layer(engine, nid, opacity, layer, painter);
+                painter.material = InUse::Macroquad;
+            }
+        }
     }
 }
 
@@ -208,7 +238,15 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
     match kind {
         ItemTypeEnum::Rectangle => {
             let color = color_of(n.color, WHITE);
+
             let radius = engine.number_of(nid, n.radius, 0.0);
+            if engine.bool_of(nid, n.cut, false) {
+                // Only in a texture: in the window, nothing would show through.
+                if !painter.rounded_clips.is_empty() {
+                    erase_rounded_rect(g, radius, color.a, painter);
+                }
+                return;
+            }
             let border_width = engine.number_of(nid, n.border_width, 0.0);
             let border = (border_width > 0.0).then(|| {
                 (border_width, color_of(n.border_color, Color::from_rgba(0, 0, 0, 255)))
@@ -218,14 +256,26 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
                 let see_through = color.a < 1.0 || border.is_some_and(|(_, color)| color.a < 1.0);
                 draw_shadow(g, radius, &shadow, see_through, painter);
             }
-            if radius > 0.0 {
-                draw_rounded_rect(g, radius, border, color, painter);
+            let gradient = (engine.value_of(nid, n.gradient_color).and_then(AbstractValue::to_color))
+                .map(|to| {
+                    let length = engine.number_of(nid, n.gradient_length, 0.0);
+                    (faded(to, opacity), engine.number_of(nid, n.gradient_angle, 180.0), (length > 0.0).then_some(length))
+                });
+            if radius > 0.0 || gradient.is_some() {
+                let fill = match gradient {
+                    Some((to, angle, length)) => Fill::Gradient { from: color, to, angle, length },
+                    None => Fill::Plain(color),
+                };
+                draw_rounded_rect(g, radius, border, fill, painter);
             } else {
                 painter.use_shapes_material();
                 draw_rectangle(x, y, width, height, color);
                 if let Some((border_width, border_color)) = border {
                     draw_rectangle_lines(x, y, width, height, border_width, border_color);
                 }
+            }
+            if let Some(shadow) = inner_shadow_of(engine, nid, opacity) {
+                draw_inner_shadow(g, radius, &shadow, painter);
             }
         }
         ItemTypeEnum::Text => {
@@ -236,19 +286,26 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
             let Some(lines) = cache.lines.as_ref() else {
                 return;
             };
-            let params = TextParams {
-                font: engine.get_effective_font(&cache.font),
-                font_size: lines.draw_size,
-                font_scale: lines.scale,
-                color: color_of(n.color, WHITE),
-                ..Default::default()
-            };
+            // One for each font of its characters: its own, those of last resort.
+            let params: Vec<TextParams> = (lines.face_names.iter())
+                .map(|name| TextParams {
+                    font: engine.get_effective_font(name),
+                    font_size: lines.draw_size,
+                    font_scale: lines.scale,
+                    color: color_of(n.color, WHITE),
+                    ..Default::default()
+                })
+                .collect();
             painter.use_shapes_material();
             paint_text(lines, x, y, &params);
+            let underline = engine.bool_of(nid, n.underline, false);
+            let strikeout = engine.bool_of(nid, n.strikeout, false);
+            if underline || strikeout {
+                paint_text_lines(lines, x, y, underline, strikeout, params[0].color);
+            }
         }
-        ItemTypeEnum::TextInput => {
-            // Pure functional node — no rendering. All visuals live in the wrapping component.
-        }
+        // Drawn by paint_text_edit, which clips it to its box.
+        ItemTypeEnum::TextEdit => {}
         ItemTypeEnum::MouseArea => {
             if engine.bool_of(nid, n.debug, false) {
                 let debug_color = color_of(n.debug_color, Color::from_rgba(255, 0, 0, 50));
@@ -269,7 +326,49 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
                 draw_texture_ex(texture, tx, ty, faded(WHITE, opacity), DrawTextureParams { dest_size: Some(Vec2::new(tw, th)), ..Default::default() });
             }
         }
+        ItemTypeEnum::Polyline => paint_polyline(engine, nid, g, opacity, painter),
         _ => {}
+    }
+}
+
+/// Draw a Polyline in its box `g`: what its `fill_color` fills under the line, then the line.
+fn paint_polyline(engine: &RmlEngine, nid: NodeId, g: Geometry, opacity: f32, painter: &mut Painter) {
+    use crate::polyline::{fill_under, parse_runs, stroke, Triangles};
+    let n = names();
+    let Some(points) = engine.str_of(nid, n.points) else {
+        return;
+    };
+    let runs = parse_runs(&points);
+    if runs.is_empty() {
+        return;
+    }
+    painter.use_shapes_material();
+    let draw = |pieces: Vec<Triangles>, color: Color| {
+        for piece in pieces {
+            let vertices = (piece.vertices.iter())
+                .map(|v| Vertex::new(g.x + v.x, g.y + v.y, 0.0, 0.0, 0.0, Color { a: color.a * v.alpha, ..color }))
+                .collect();
+            draw_mesh(&Mesh { vertices, indices: piece.indices, texture: None });
+        }
+    };
+    let fill = faded(engine.color_of(nid, n.fill_color, Color::from_rgba(0, 0, 0, 0)), opacity);
+    if fill.a > 0.0 {
+        for run in &runs {
+            draw(fill_under(run, g.height), fill);
+        }
+    }
+    // A line thinner than a pixel is a pixel wide, as faint as it is thin.
+    let pixel = 1.0 / screen_dpi_scale();
+    let width = engine.number_of(nid, n.line_width, 1.0);
+    let mut color = faded(engine.color_of(nid, n.color, WHITE), opacity);
+    if width <= 0.0 || color.a <= 0.0 {
+        return;
+    }
+    color.a *= (width / pixel).min(1.0);
+    // The fringe is half a pixel on each side of the edge, which is half a pixel in.
+    let half = (width.max(pixel) - pixel) / 2.0;
+    for run in &runs {
+        draw(stroke(run, half, pixel), color);
     }
 }
 
@@ -278,18 +377,110 @@ fn paint_node(engine: &RmlEngine, nid: NodeId, kind: ItemTypeEnum, g: Geometry, 
 /// its glyph would be interpolated, and blurred. Not in super mode, where the glyph is drawn
 /// at twice the size and half the scale: interpolated anyway, for an even spacing. (Without
 /// kerning, which macroquad draws but doesn't measure: the caret of a TextField would be off.)
-fn paint_text(lines: &TextLines, x: f32, y: f32, params: &TextParams) {
+fn paint_text(lines: &TextLines, x: f32, y: f32, params: &[TextParams]) {
     let dpi = screen_dpi_scale();
     let snap = |v: f32| (v * dpi).round() / dpi;
-    let sx = snap(x);
     let mut buf = [0u8; 4];
     for (i, line) in lines.lines.iter().enumerate() {
         let ly = snap(y + lines.baseline + (i as f32 * lines.step));
-        let mut cx = sx;
-        for (ch, advance) in line.text.chars().zip(&line.advances) {
+        let mut cx = snap(x + line.x);
+        for ((ch, advance), face) in line.text.chars().zip(&line.advances).zip(&line.faces) {
+            let params = &params[(*face as usize).min(params.len() - 1)];
             let at = if lines.super_mode() { cx } else { snap(cx) };
-            draw_text_ex(&*ch.encode_utf8(&mut buf), at, ly, params.clone());
+            let ch: &str = ch.encode_utf8(&mut buf);
+            draw_text_ex(ch, at, ly, params.clone());
+            // A bold without its face: drawn again, a little to the right.
+            if lines.embolden > 0.0 {
+                draw_text_ex(ch, at + lines.embolden, ly, params.clone());
+            }
             cx += advance;
+        }
+    }
+}
+
+/// Draw TextEdit `nid` in its box `g`, clipped to it: the selection, the rows shown, the
+/// placeholder of an empty text, the cursor.
+fn paint_text_edit(engine: &mut RmlEngine, nid: NodeId, g: Geometry, opacity: f32, painter: &mut Painter) {
+    let Some(paint) = engine.edit_paint(nid, g.x, g.y, g.width, g.height) else {
+        return;
+    };
+    let n = names();
+    let color_of = |name, default| faded(engine.color_of(nid, name, default), opacity);
+    let text_color = color_of(n.color, WHITE);
+    let selection_color = color_of(n.selection_color, Color::from_rgba(74, 144, 217, 90));
+    let placeholder_color = color_of(n.placeholder_color, Color::from_rgba(128, 128, 144, 255));
+    let dpi = screen_dpi_scale();
+    let snap = |v: f32| (v * dpi).round() / dpi;
+    let pixels = |v: f32| (v * dpi).round() as i32;
+    let clip = g.on_pixels(dpi);
+    push_scissor(engine, (pixels(clip.x), pixels(clip.y), pixels(clip.width).max(0), pixels(clip.height).max(0)));
+    painter.apply_scissor(engine);
+    let params: Vec<TextParams> = (paint.faces.iter())
+        .map(|name| TextParams {
+            font: engine.get_effective_font(name),
+            font_size: paint.size,
+            font_scale: 1.0,
+            color: text_color,
+            ..Default::default()
+        })
+        .collect();
+    painter.use_shapes_material();
+    for &(x, y, w, h) in &paint.selection {
+        draw_rectangle(x, y, w, h, selection_color);
+    }
+    let mut buf = [0u8; 4];
+    for row in &paint.rows {
+        let (chars, advances, faces) = (&row.chars, &row.advances, &row.faces);
+        let ly = snap(row.baseline);
+        let mut cx = row.x;
+        for ((ch, advance), face) in chars.iter().zip(advances).zip(faces) {
+            // Beyond the box: not drawn.
+            if cx > g.x + g.width {
+                break;
+            }
+            if cx + advance >= g.x && !ch.is_control() && *ch != ' ' {
+                let params = &params[(*face as usize).min(params.len() - 1)];
+                let s: &str = ch.encode_utf8(&mut buf);
+                draw_text_ex(s, snap(cx), ly, params.clone());
+                if paint.embolden > 0.0 {
+                    draw_text_ex(s, snap(cx) + paint.embolden, ly, params.clone());
+                }
+            }
+            cx += advance;
+        }
+    }
+    if let Some((text, x, baseline)) = &paint.placeholder {
+        let params = TextParams { color: placeholder_color, ..params[0].clone() };
+        draw_text_ex(text, snap(*x), snap(*baseline), params);
+    }
+    if let Some((x, y, w, h)) = paint.cursor {
+        draw_rectangle(x, snap(y), w, h, text_color);
+    }
+    drop(params);
+    engine.clip_stack.pop();
+    painter.apply_scissor(engine);
+}
+
+/// The lines under (`underline`) and through (`strikeout`) the lines of a Text at (`x`, `y`),
+/// as wide as each line without its spaces at the end. macroquad doesn't give where the font
+/// puts them: under the baseline by a tenth of the size, through at a third of it above, a
+/// fifteenth of the size thick, at least a pixel, on whole pixels.
+fn paint_text_lines(lines: &TextLines, x: f32, y: f32, underline: bool, strikeout: bool, color: Color) {
+    let dpi = screen_dpi_scale();
+    let snap = |v: f32| (v * dpi).round() / dpi;
+    let size = lines.draw_size as f32 * lines.scale;
+    let thickness = snap((size / 15.0).max(1.0 / dpi)).max(1.0 / dpi);
+    for (i, line) in lines.lines.iter().enumerate() {
+        if line.width <= 0.0 {
+            continue;
+        }
+        let baseline = y + lines.baseline + i as f32 * lines.step;
+        let (left, right) = (snap(x + line.x), snap(x + line.x + line.width));
+        if underline {
+            draw_rectangle(left, snap(baseline + size / 10.0), right - left, thickness, color);
+        }
+        if strikeout {
+            draw_rectangle(left, snap(baseline - size / 3.0), right - left, thickness, color);
         }
     }
 }
@@ -297,13 +488,20 @@ fn paint_text(lines: &TextLines, x: f32, y: f32, params: &TextParams) {
 /// Start drawing the children of a node with `clip` and a `radius` into a texture
 /// ([`PaintOp::RoundedClip`]).
 fn begin_rounded_clip(engine: &mut RmlEngine, nid: NodeId) -> RoundedClip {
-    // The pixels of the node's box, as its rounded rectangle covers them: a texel per pixel.
+    let str_id = engine.arena.get_node(nid).map(|n| n.id.clone()).unwrap_or_default();
+    let g = draw_box(engine, nid);
+    begin_target(engine, &str_id, g)
+}
+
+/// Start drawing into the texture `key` of the engine what is drawn in `region` of the window
+/// (a rounded clip, a layer).
+fn begin_target(engine: &mut RmlEngine, key: &str, region: Geometry) -> RoundedClip {
+    // The pixels of the region, as a rectangle covers them: a texel per pixel.
     let dpi = screen_dpi_scale();
-    let Geometry { x, y, width, height } = draw_box(engine, nid).on_pixels(dpi);
+    let Geometry { x, y, width, height } = region.on_pixels(dpi);
     let rt_w = ((width * dpi).round() as u32).max(1);
     let rt_h = ((height * dpi).round() as u32).max(1);
-    let str_id = engine.arena.get_node(nid).map(|n| n.id.clone()).unwrap_or_default();
-    let target = engine.get_or_create_clip_render_target(&str_id, rt_w, rt_h);
+    let target = engine.get_or_create_clip_render_target(key, rt_w, rt_h);
     // The size of the texture: the box's, or a pixel when the box covers none.
     let (width, height) = (rt_w as f32 / dpi, rt_h as f32 / dpi);
     push_camera_state();
@@ -345,34 +543,231 @@ fn end_rounded_clip(engine: &mut RmlEngine, nid: NodeId, clip: RoundedClip, pain
     gl_use_default_material();
 }
 
+/// The shadow of the layer `nid`, `None` when it has none to show.
+fn layer_shadow_of(engine: &RmlEngine, nid: NodeId, opacity: f32) -> Option<LayerShadow> {
+    let n = names();
+    let number = |name| engine.number_of(nid, name, 0.0);
+    let (blur, x, y) = (number(n.layer_shadow_blur).max(0.0), number(n.layer_shadow_x), number(n.layer_shadow_y));
+    if blur == 0.0 && x == 0.0 && y == 0.0 {
+        return None;
+    }
+    let color = faded(engine.color_of(nid, n.layer_shadow_color, Color::from_rgba(0, 0, 0, 80)), opacity);
+    (color.a > 0.0).then_some(LayerShadow { blur, x, y, color })
+}
+
+/// What a layer of box `g` draws into its texture: the box, and around it as far as its
+/// shadow goes (three deviations, and its offset).
+fn layer_region(g: Geometry, shadow: Option<&LayerShadow>) -> Geometry {
+    let pad = shadow.map_or(0.0, |s| (1.5 * s.blur + s.x.abs().max(s.y.abs())).ceil() + 1.0);
+    Geometry { x: g.x - pad, y: g.y - pad, width: g.width + 2.0 * pad, height: g.height + 2.0 * pad }
+}
+
+/// Draw the texture of a layer in the window ([`PaintOp::EndLayer`]): first the shadow of
+/// what it shows, its alpha blurred along x, then along y, and tinted.
+fn end_layer(engine: &mut RmlEngine, nid: NodeId, opacity: f32, layer: RoundedClip, painter: &Painter) {
+    let dpi = screen_dpi_scale();
+    let shadow = layer_shadow_of(engine, nid, opacity);
+    let region = layer_region(draw_box(engine, nid), shadow.as_ref()).on_pixels(dpi);
+    pop_camera_state();
+    engine.clip_stack = layer.clips;
+    let material = PREMULTIPLIED.get_or_init(|| load_premultiplied_material(TEXTURED_VERTEX, TEXTURED_FRAGMENT, Vec::new()));
+    let draw = |texture: &Texture2D, x: f32, y: f32| {
+        gl_use_material(material);
+        draw_texture_ex(texture, x, y, WHITE,
+            DrawTextureParams { dest_size: Some(vec2(region.width, region.height)), flip_y: true, ..Default::default() });
+    };
+    if let Some(shadow) = shadow {
+        let key = engine.arena.get_node(nid).map(|n| n.id.clone()).unwrap_or_default();
+        let (w, h) = (layer.target.texture.width(), layer.target.texture.height());
+        let across = engine.get_or_create_clip_render_target(&format!("{key}\u{0}across"), w as u32, h as u32);
+        let blurred = engine.get_or_create_clip_render_target(&format!("{key}\u{0}shadow"), w as u32, h as u32);
+        let deviation = (shadow.blur / 2.0 * dpi).max(0.01);
+        blur_pass(&layer.target.texture, &across, vec2(1.0 / w, 0.0), deviation, None);
+        blur_pass(&across.texture, &blurred, vec2(0.0, 1.0 / h), deviation, Some(shadow.color));
+        painter.apply_scissor(engine);
+        draw(&blurred.texture, region.x + shadow.x, region.y + shadow.y);
+    }
+    painter.apply_scissor(engine);
+    draw(&layer.target.texture, region.x, region.y);
+    gl_use_default_material();
+}
+
+/// The taps of a pass of blur on each side of a texel: more deviations take a texel in more.
+const BLUR_TAPS: f32 = 24.0;
+
+/// Draw the alpha of `source` blurred along `step` (a texel along x or y) into `into`, of the
+/// same size: as a gray of that alpha, or tinted by `tint`.
+fn blur_pass(source: &Texture2D, into: &RenderTarget, step: Vec2, deviation: f32, tint: Option<Color>) {
+    let (w, h) = (into.texture.width(), into.texture.height());
+    push_camera_state();
+    set_camera(&Camera2D {
+        render_target: Some(into.clone()),
+        zoom: vec2(2.0 / w, -2.0 / h),
+        target: vec2(w / 2.0, h / 2.0),
+        ..Default::default()
+    });
+    set_scissor(None);
+    clear_background(Color::from_rgba(0, 0, 0, 0));
+    // Three deviations on each side, a texel in `stride`.
+    let stride = (3.0 * deviation / BLUR_TAPS).ceil().max(1.0);
+    let material = BLUR.get_or_init(|| {
+        let uniforms = vec![
+            UniformDesc::new("u_step", UniformType::Float2),
+            UniformDesc::new("u_deviation", UniformType::Float1),
+            UniformDesc::new("u_color", UniformType::Float4),
+            UniformDesc::new("u_tint", UniformType::Float1),
+        ];
+        load_premultiplied_material(TEXTURED_VERTEX, BLUR_FRAGMENT, uniforms)
+    });
+    let color = tint.map_or((0.0, 0.0, 0.0, 0.0), |c| (c.r * c.a, c.g * c.a, c.b * c.a, c.a));
+    material.set_uniform("u_step", step * stride);
+    material.set_uniform("u_deviation", deviation / stride);
+    material.set_uniform("u_color", color);
+    material.set_uniform("u_tint", if tint.is_some() { 1.0f32 } else { 0.0 });
+    gl_use_material(material);
+    draw_texture_ex(source, 0.0, 0.0, WHITE,
+        DrawTextureParams { dest_size: Some(vec2(w, h)), flip_y: true, ..Default::default() });
+    gl_use_default_material();
+    pop_camera_state();
+}
+
+/// Erase a box with rounded corners from the texture being drawn, by `amount` (0 to 1).
+fn erase_rounded_rect(g: Geometry, radius: f32, amount: f32, painter: &mut Painter) {
+    let dpi = screen_dpi_scale();
+    let Some(vertices) = rounded_rect_quad(g, dpi, radius, None, Fill::Plain(Color::new(0.0, 0.0, 0.0, amount))) else {
+        return;
+    };
+    let material = ERASE.get_or_init(|| {
+        let uniforms = vec![UniformDesc::new("u_dpi", UniformType::Float1)];
+        let erase = BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::OneMinusValue(BlendValue::SourceAlpha));
+        load_material_blending(ROUNDED_RECT_VERTEX, ROUNDED_RECT_FRAGMENT, uniforms, erase, erase)
+    });
+    if painter.material != InUse::Erase {
+        material.set_uniform("u_dpi", dpi);
+        gl_use_material(material);
+        painter.material = InUse::Erase;
+    }
+    draw_quad(&vertices);
+}
+
 /// Draw a box with rounded corners and its border, if any, as one quad of the rounded-rect
 /// material: its shader computes how much of each pixel is inside the box and inside the
 /// border (antialiased corners). A translucent color is blended once everywhere, and the
 /// border doesn't show through the fill.
-fn draw_rounded_rect(g: Geometry, radius: f32, border: Option<(f32, Color)>, fill: Color, painter: &mut Painter) {
+fn draw_rounded_rect(g: Geometry, radius: f32, border: Option<(f32, Color)>, fill: Fill, painter: &mut Painter) {
     let dpi = screen_dpi_scale();
-    let Some(vertices) = rounded_rect_quad(g, dpi, radius, border, fill) else {
+    let Some(quad) = rounded_rect_quad(g, dpi, radius, border, fill) else {
         return;
     };
-    let material = ROUNDED_RECT.get_or_init(|| {
-        let uniforms = vec![UniformDesc::new("u_dpi", UniformType::Float1)];
-        load_blended_material(ROUNDED_RECT_VERTEX, ROUNDED_RECT_FRAGMENT, uniforms)
-    });
-    // Given again only when it changes: a uniform changed between two draws ends a draw call.
-    if ROUNDED_RECT_DPI.swap(dpi.to_bits(), Ordering::Relaxed) != dpi.to_bits() {
+    let (vertices, indices) = gradient_pieces(quad, fill);
+    if vertices.len() != 4 || indices.len() != 6 {
+        // Its pieces have corners that are not those of the box: the size of the box is given
+        // apart (once per box, which ends a draw call).
+        let material = GRADIENT_RECT.get_or_init(|| {
+            let uniforms =
+                vec![UniformDesc::new("u_dpi", UniformType::Float1), UniformDesc::new("u_half", UniformType::Float2)];
+            load_blended_material(GRADIENT_RECT_VERTEX, ROUNDED_RECT_FRAGMENT, uniforms)
+        });
         material.set_uniform("u_dpi", dpi);
+        material.set_uniform("u_half", quad[2].uv);
+        if painter.material != InUse::GradientRect {
+            gl_use_material(material);
+            painter.material = InUse::GradientRect;
+        }
+    } else {
+        let material = ROUNDED_RECT.get_or_init(|| {
+            let uniforms = vec![UniformDesc::new("u_dpi", UniformType::Float1)];
+            load_blended_material(ROUNDED_RECT_VERTEX, ROUNDED_RECT_FRAGMENT, uniforms)
+        });
+        // Given again only when it changes: a uniform changed between two draws ends a draw call.
+        if ROUNDED_RECT_DPI.swap(dpi.to_bits(), Ordering::Relaxed) != dpi.to_bits() {
+            material.set_uniform("u_dpi", dpi);
+        }
+        if painter.material != InUse::RoundedRect {
+            gl_use_material(material);
+            painter.material = InUse::RoundedRect;
+        }
     }
-    if painter.material != InUse::RoundedRect {
-        gl_use_material(material);
-        painter.material = InUse::RoundedRect;
+    // SAFETY: no other reference to macroquad's context is held here.
+    let gl = unsafe { get_internal_gl() }.quad_gl;
+    gl.texture(None);
+    gl.draw_mode(DrawMode::Triangles);
+    gl.geometry(&vertices, &indices);
+}
+
+/// The quad of a box cut where its gradient starts and ends: before, the first color, after,
+/// the last, and between, the colors of the corners of the piece. The colors of the corners
+/// of a piece give a gradient exactly only where it is linear: not across these lines (a
+/// `gradient_length` shorter than the box). As triangles, with their indices.
+fn gradient_pieces(quad: [Vertex; 4], fill: Fill) -> (Vec<Vertex>, Vec<u16>) {
+    let whole = (quad.to_vec(), vec![0, 1, 2, 0, 2, 3]);
+    let Fill::Gradient { from, to, .. } = fill else {
+        return whole;
+    };
+    let size = (quad[2].uv - quad[0].uv).abs();
+    let t = |p: Vec2| fill.t(p, size);
+    // The whole box in the gradient (from corner to corner, the usual case): its quad, whose
+    // corners have their colors, drawn with the other boxes.
+    if quad.iter().all(|v| (-1e-3..=1.0 + 1e-3).contains(&t(v.uv))) {
+        return whole;
     }
-    draw_quad(&vertices);
+    let corners: Vec<Vec2> = quad.iter().map(|v| v.uv).collect();
+    let center = quad[0].position.truncate() - quad[0].uv;
+    let pieces = [
+        clip(&corners, |p| -t(p)),
+        clip(&clip(&corners, t), |p| 1.0 - t(p)),
+        clip(&corners, |p| t(p) - 1.0),
+    ];
+    let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+    // (A corner just where the gradient starts leaves a piece of no area.)
+    for piece in pieces.iter().filter(|piece| area(piece) > 1e-3) {
+        let first = vertices.len() as u16;
+        for &p in piece {
+            vertices.push(Vertex {
+                position: (center + p).extend(0.0),
+                uv: p,
+                color: mix(from, to, t(p).clamp(0.0, 1.0)).into(),
+                normal: quad[0].normal,
+            });
+        }
+        for i in 1..piece.len() as u16 - 1 {
+            indices.extend([first, first + i, first + i + 1]);
+        }
+    }
+    (vertices, indices)
+}
+
+/// The part of the convex polygon `points` where `side` is 0 or more (Sutherland–Hodgman).
+fn clip(points: &[Vec2], side: impl Fn(Vec2) -> f32) -> Vec<Vec2> {
+    let mut kept = Vec::new();
+    for (i, &a) in points.iter().enumerate() {
+        let b = points[(i + 1) % points.len()];
+        let (sa, sb) = (side(a), side(b));
+        if sa >= 0.0 {
+            kept.push(a);
+        }
+        if (sa >= 0.0) != (sb >= 0.0) {
+            kept.push(a + (b - a) * (sa / (sa - sb)));
+        }
+    }
+    kept
+}
+
+/// The area of a polygon.
+fn area(points: &[Vec2]) -> f32 {
+    let n = points.len();
+    (0..n).map(|i| points[i].perp_dot(points[(i + 1) % n])).sum::<f32>().abs() / 2.0
+}
+
+fn mix(from: Color, to: Color, t: f32) -> Color {
+    let mix = |a: f32, b: f32| a + (b - a) * t;
+    Color::new(mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b), mix(from.a, to.a))
 }
 
 /// The quad of a box with rounded corners (see [`ROUNDED_RECT_VERTEX`]), `None` if it covers
 /// no pixel. Its sides are on the pixel edges where a rectangle drawn without antialiasing
 /// stops ([`Geometry::on_pixels`]): they stay sharp, and where they were.
-fn rounded_rect_quad(g: Geometry, dpi: f32, radius: f32, border: Option<(f32, Color)>, fill: Color) -> Option<[Vertex; 4]> {
+fn rounded_rect_quad(g: Geometry, dpi: f32, radius: f32, border: Option<(f32, Color)>, fill: Fill) -> Option<[Vertex; 4]> {
     let Geometry { x: x0, y: y0, width, height } = g.on_pixels(dpi);
     if width <= 0.0 || height <= 0.0 {
         return None;
@@ -392,7 +787,108 @@ fn rounded_rect_quad(g: Geometry, dpi: f32, radius: f32, border: Option<(f32, Co
     let corner = |x: f32, y: f32| Vertex {
         position: vec3(x, y, 0.0),
         uv: vec2(x - cx, y - cy),
-        color: fill.into(),
+        color: fill.at(vec2(x - cx, y - cy), vec2(width, height)).into(),
+        normal: shape,
+    };
+    Some([corner(x0, y0), corner(x1, y0), corner(x1, y1), corner(x0, y1)])
+}
+
+/// How a box is filled.
+#[derive(Clone, Copy)]
+enum Fill {
+    Plain(Color),
+    /// From `from` to `to`, along `angle` (degrees, as in CSS: 0 to the top, 90 to the right),
+    /// over `length` pixels around the center, or else from corner to corner.
+    Gradient { from: Color, to: Color, angle: f32, length: Option<f32> },
+}
+
+impl Fill {
+    /// Where `p`, from the center of a box of `size`, is on the gradient: 0 at its start, 1 at
+    /// its end, beyond them out of it (0 for a plain fill).
+    fn t(self, p: Vec2, size: Vec2) -> f32 {
+        let Fill::Gradient { angle, length, .. } = self else {
+            return 0.0;
+        };
+        let angle = angle.to_radians();
+        let direction = vec2(angle.sin(), -angle.cos());
+        // Else as in CSS: the line through the center whose ends see the corners at 0 and 1.
+        // Its length changes with the angle; a given one doesn't (a gradient that turns).
+        let length = length.unwrap_or((size.x * direction.x).abs() + (size.y * direction.y).abs());
+        if length > 0.0 { 0.5 + p.dot(direction) / length } else { 0.0 }
+    }
+
+    /// The color at `p`, from the center of a box of `size`.
+    fn at(self, p: Vec2, size: Vec2) -> Color {
+        match self {
+            Fill::Plain(color) => color,
+            Fill::Gradient { from, to, .. } => mix(from, to, self.t(p, size).clamp(0.0, 1.0)),
+        }
+    }
+}
+
+/// A shadow inside a Rectangle, as `box-shadow: inset` in CSS: what is left of the box once
+/// a copy of it, moved by (`x`, `y`), shrunk by `spread` and blurred over `blur`, is taken away.
+struct InnerShadow {
+    blur: f32,
+    spread: f32,
+    x: f32,
+    y: f32,
+    color: Color,
+}
+
+/// The inner shadow of `nid`, `None` when it has none to show.
+fn inner_shadow_of(engine: &RmlEngine, nid: NodeId, opacity: f32) -> Option<InnerShadow> {
+    let n = names();
+    let number = |name| engine.number_of(nid, name, 0.0);
+    let (blur, spread, x, y) = (
+        number(n.inner_shadow_blur).max(0.0),
+        number(n.inner_shadow_spread),
+        number(n.inner_shadow_x),
+        number(n.inner_shadow_y),
+    );
+    if blur == 0.0 && spread == 0.0 && x == 0.0 && y == 0.0 {
+        return None;
+    }
+    let color = faded(engine.color_of(nid, n.inner_shadow_color, Color::from_rgba(0, 0, 0, 80)), opacity);
+    (color.a > 0.0).then_some(InnerShadow { blur, spread, x, y, color })
+}
+
+/// Draw the inner shadow of a box, over its fill, as one quad of the box.
+fn draw_inner_shadow(g: Geometry, radius: f32, shadow: &InnerShadow, painter: &mut Painter) {
+    let dpi = screen_dpi_scale();
+    let Some(vertices) = inner_shadow_quad(g, dpi, radius, shadow) else {
+        return;
+    };
+    let material = INNER_SHADOW.get_or_init(|| {
+        let uniforms = vec![UniformDesc::new("u_dpi", UniformType::Float1)];
+        load_blended_material(INNER_SHADOW_VERTEX, INNER_SHADOW_FRAGMENT, uniforms)
+    });
+    if INNER_SHADOW_DPI.swap(dpi.to_bits(), Ordering::Relaxed) != dpi.to_bits() {
+        material.set_uniform("u_dpi", dpi);
+    }
+    if painter.material != InUse::InnerShadow {
+        gl_use_material(material);
+        painter.material = InUse::InnerShadow;
+    }
+    draw_quad(&vertices);
+}
+
+/// The quad of an inner shadow (see [`INNER_SHADOW_VERTEX`]): the box itself.
+fn inner_shadow_quad(g: Geometry, dpi: f32, radius: f32, shadow: &InnerShadow) -> Option<[Vertex; 4]> {
+    let Geometry { x: x0, y: y0, width, height } = g.on_pixels(dpi);
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let (x1, y1) = (x0 + width, y0 + height);
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let radius = radius.max(0.0).min(width / 2.0).min(height / 2.0);
+    // The shader needs a deviation above 0; this one is drawn sharp.
+    let deviation = (shadow.blur / 2.0).max(0.001);
+    let shape = vec4(radius, deviation, shadow.x, shadow.y);
+    let corner = |x: f32, y: f32| Vertex {
+        position: vec3(x, y, shadow.spread),
+        uv: vec2(x - cx, y - cy),
+        color: shadow.color.into(),
         normal: shape,
     };
     Some([corner(x0, y0), corner(x1, y0), corner(x1, y1), corner(x0, y1)])
@@ -484,11 +980,18 @@ fn draw_quad(vertices: &[Vertex; 4]) {
 static ROUNDED_RECT: OnceLock<Material> = OnceLock::new();
 /// The size of the pixels last given to [`ROUNDED_RECT`] (bits of an `f32`, 0 at first).
 static ROUNDED_RECT_DPI: AtomicU32 = AtomicU32::new(0);
+static GRADIENT_RECT: OnceLock<Material> = OnceLock::new();
 static SHADOW: OnceLock<Material> = OnceLock::new();
 /// As [`ROUNDED_RECT_DPI`], for [`SHADOW`].
 static SHADOW_DPI: AtomicU32 = AtomicU32::new(0);
+static INNER_SHADOW: OnceLock<Material> = OnceLock::new();
+/// As [`ROUNDED_RECT_DPI`], for [`INNER_SHADOW`].
+static INNER_SHADOW_DPI: AtomicU32 = AtomicU32::new(0);
 static ROUNDED_CLIP: OnceLock<Material> = OnceLock::new();
 static TEXTURE_SHAPES: OnceLock<Material> = OnceLock::new();
+static PREMULTIPLIED: OnceLock<Material> = OnceLock::new();
+static BLUR: OnceLock<Material> = OnceLock::new();
+static ERASE: OnceLock<Material> = OnceLock::new();
 
 /// The vertex shader of the boxes with rounded corners, one quad per box. Each corner has its
 /// position from the center of the box in `texcoord` (so the half size of the box, once its
@@ -512,6 +1015,33 @@ void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
     v_pos = texcoord;
     v_shape = vec4(abs(texcoord), normal.xy);
+    v_fill = color0 / 255.0;
+    vec2 high = floor(normal.zw / 256.0);
+    v_border = vec4(high.x, normal.z - high.x * 256.0, high.y, normal.w - high.y * 256.0) / 255.0;
+}
+"#;
+
+/// The vertex shader of the boxes with a gradient shorter than them: as
+/// [`ROUNDED_RECT_VERTEX`], but the box is cut in pieces whose corners are not its own: its half size is the uniform `u_half`.
+const GRADIENT_RECT_VERTEX: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+
+uniform mat4 Model;
+uniform mat4 Projection;
+uniform vec2 u_half;
+
+varying vec2 v_pos;
+varying vec4 v_shape;
+varying vec4 v_fill;
+varying vec4 v_border;
+
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    v_pos = texcoord;
+    v_shape = vec4(u_half, normal.xy);
     v_fill = color0 / 255.0;
     vec2 high = floor(normal.zw / 256.0);
     v_border = vec4(high.x, normal.z - high.x * 256.0, high.y, normal.w - high.y * 256.0) / 255.0;
@@ -651,6 +1181,107 @@ void main() {
 }
 "#;
 
+/// The vertex shader of the inner shadows, one quad per box. Each corner has its position from
+/// the center of the box in `texcoord` (so its half size, once the sign is dropped), the color
+/// in `color0`, the spread in the z of `position`, and in `normal` the radius of the box, the
+/// deviation of the blur and the offset of the shadow.
+const INNER_SHADOW_VERTEX: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+
+uniform mat4 Model;
+uniform mat4 Projection;
+
+varying vec2 v_pos;
+varying vec3 v_box;
+varying vec4 v_shape;
+varying vec4 v_color;
+
+void main() {
+    gl_Position = Projection * Model * vec4(position.xy, 0.0, 1.0);
+    v_pos = texcoord;
+    // The half size of the box, the same at each corner, and the spread.
+    v_box = vec3(abs(texcoord), position.z);
+    v_shape = normal;
+    v_color = color0 / 255.0;
+}
+"#;
+
+/// The fragment shader of the inner shadows: inside the box, the part a blurred copy of it,
+/// moved and shrunk, doesn't cover (the blur as in [`SHADOW_FRAGMENT`]).
+const INNER_SHADOW_FRAGMENT: &str = r#"#version 100
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+varying vec2 v_pos;
+varying vec3 v_box;
+varying vec4 v_shape;
+varying vec4 v_color;
+
+uniform float u_dpi;
+
+float distance_to(vec2 p, vec2 size, float radius) {
+    vec2 q = abs(p) - size + radius;
+    return (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius) * u_dpi;
+}
+
+vec2 erf(vec2 x) {
+    vec2 s = sign(x);
+    vec2 a = abs(x);
+    x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    x *= x;
+    return s - s / (x * x);
+}
+
+float blurred_row(float x, float y, vec2 size, float radius, float deviation) {
+    float into_corner = min(size.y - radius - abs(y), 0.0);
+    float row = size.x - radius + sqrt(max(0.0, radius * radius - into_corner * into_corner));
+    vec2 edges = 0.5 + 0.5 * erf((x + vec2(-row, row)) * (0.70710678 / deviation));
+    return edges.y - edges.x;
+}
+
+void main() {
+    vec2 half_box = v_box.xy;
+    float radius = v_shape.x;
+    float inside = clamp(0.5 - distance_to(v_pos, half_box, radius), 0.0, 1.0);
+    if (inside <= 0.0) {
+        discard;
+    }
+    // The copy that is taken away: moved, shrunk by the spread.
+    vec2 size = max(half_box - v_box.z, vec2(0.0));
+    float hole_radius = radius > 0.0 ? clamp(radius - v_box.z, 0.0, min(size.x, size.y)) : 0.0;
+    vec2 p = v_pos - v_shape.zw;
+    float deviation = v_shape.y;
+    float hole = 0.0;
+    if (size.x > 0.0 && size.y > 0.0) {
+        if (deviation * u_dpi < 0.5) {
+            hole = clamp(0.5 - distance_to(p, size, hole_radius), 0.0, 1.0);
+        } else {
+            float reach = 3.0 * deviation;
+            float start = clamp(-reach, p.y - size.y, p.y + size.y);
+            float end = clamp(reach, p.y - size.y, p.y + size.y);
+            float step_y = (end - start) / 4.0;
+            float y = start + step_y * 0.5;
+            for (int i = 0; i < 4; i++) {
+                float weight = exp(-(y * y) / (2.0 * deviation * deviation)) / (2.50662827 * deviation);
+                hole += blurred_row(p.x, p.y - y, size, hole_radius, deviation) * weight * step_y;
+                y += step_y;
+            }
+        }
+    }
+    float alpha = v_color.a * inside * (1.0 - clamp(hole, 0.0, 1.0));
+    if (alpha <= 0.0) {
+        discard;
+    }
+    gl_FragColor = vec4(v_color.rgb, alpha);
+}
+"#;
+
 /// The vertex shader of the textured shapes, as macroquad's: those drawn in the texture of a
 /// rounded clip, and this texture drawn in the box of the node.
 const TEXTURED_VERTEX: &str = r#"#version 100
@@ -702,6 +1333,37 @@ void main() {
     gl_FragColor = texture2D(Texture, uv) * alpha;
 }"#;
 
+/// The fragment shader of a pass of the blur of a layer's shadow: the alpha of the texture
+/// around the texel along `u_step`, weighted by a Gaussian of `u_deviation` steps; given as a
+/// gray, or as `u_color` (premultiplied) by that alpha when `u_tint` is 1.
+const BLUR_FRAGMENT: &str = r#"#version 100
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 uv;
+varying vec4 color;
+uniform sampler2D Texture;
+uniform vec2 u_step;
+uniform float u_deviation;
+uniform vec4 u_color;
+uniform float u_tint;
+
+void main() {
+    float sum = 0.0;
+    float total = 0.0;
+    for (int i = -24; i <= 24; i++) {
+        float x = float(i);
+        float weight = exp(-(x * x) / (2.0 * u_deviation * u_deviation));
+        sum += weight * texture2D(Texture, uv + u_step * x).a;
+        total += weight;
+    }
+    float alpha = sum / total;
+    gl_FragColor = u_tint > 0.5 ? u_color * alpha : vec4(alpha);
+}
+"#;
+
 /// Load a material blended over what is drawn, whose alpha stays right (the texture of a
 /// rounded clip is drawn with it).
 fn load_blended_material(vertex: &str, fragment: &str, uniforms: Vec<UniformDesc>) -> Material {
@@ -714,20 +1376,17 @@ fn load_premultiplied_material(vertex: &str, fragment: &str, uniforms: Vec<Unifo
 }
 
 fn load_material_with(vertex: &str, fragment: &str, uniforms: Vec<UniformDesc>, source: BlendFactor) -> Material {
+    let over = |source| BlendState::new(Equation::Add, source, BlendFactor::OneMinusValue(BlendValue::SourceAlpha));
+    load_material_blending(vertex, fragment, uniforms, over(source), over(BlendFactor::One))
+}
+
+fn load_material_blending(vertex: &str, fragment: &str, uniforms: Vec<UniformDesc>, color: BlendState, alpha: BlendState) -> Material {
     load_material(
         ShaderSource::Glsl { vertex, fragment },
         MaterialParams {
             pipeline_params: PipelineParams {
-                color_blend: Some(BlendState::new(
-                    Equation::Add,
-                    source,
-                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
-                )),
-                alpha_blend: Some(BlendState::new(
-                    Equation::Add,
-                    BlendFactor::One,
-                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
-                )),
+                color_blend: Some(color),
+                alpha_blend: Some(alpha),
                 ..Default::default()
             },
             uniforms,
@@ -790,11 +1449,64 @@ mod tests {
     }
 
     #[test]
+    fn a_gradient_goes_from_corner_to_corner() {
+        let (from, to) = (Color::new(1.0, 0.0, 0.0, 1.0), Color::new(0.0, 0.0, 1.0, 1.0));
+        let near = |a: Color, b: Color| {
+            let d = (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() + (a.a - b.a).abs();
+            assert!(d < 1e-4, "{a:?} is not {b:?}");
+        };
+        let size = vec2(200.0, 40.0);
+        let fill = Fill::Gradient { from, to, angle: 135.0, length: None };
+        // At 135°, the top left corner has the first color, the bottom right the last.
+        near(fill.at(vec2(-100.0, -20.0), size), from);
+        near(fill.at(vec2(100.0, 20.0), size), to);
+        near(fill.at(vec2(0.0, 0.0), size), Color::new(0.5, 0.0, 0.5, 1.0));
+        // At 180°, from top to bottom: the same color along a row.
+        let down = Fill::Gradient { from, to, angle: 180.0, length: None };
+        near(down.at(vec2(-100.0, -20.0), size), from);
+        near(down.at(vec2(100.0, -20.0), size), from);
+        near(down.at(vec2(0.0, 20.0), size), to);
+        // A given length, the same at every angle: past it, the colors of its ends.
+        let square = vec2(140.0, 140.0);
+        for angle in [0.0, 30.0, 45.0, 135.0, 200.0] {
+            let fixed = Fill::Gradient { from, to, angle, length: Some(140.0) };
+            let r = (angle as f32).to_radians();
+            let edge = vec2(r.sin(), -r.cos()) * 70.0;
+            near(fixed.at(-edge, square), from);
+            near(fixed.at(edge, square), to);
+            near(fixed.at(edge / 2.0, square), Color::new(0.25, 0.0, 0.75, 1.0));
+        }
+        near(Fill::Gradient { from, to, angle: 180.0, length: Some(20.0) }.at(vec2(0.0, 20.0), size), to);
+    }
+
+    #[test]
+    fn a_gradient_shorter_than_its_box_is_cut_where_it_starts_and_ends() {
+        let (from, to) = (Color::new(1.0, 0.0, 0.0, 1.0), Color::new(0.0, 0.0, 1.0, 1.0));
+        let g = Geometry { x: 0.0, y: 0.0, width: 140.0, height: 140.0 };
+        // At 45°, the corners are 99 px from the center: past the 140 px of the gradient.
+        let fill = Fill::Gradient { from, to, angle: 45.0, length: Some(140.0) };
+        let quad = rounded_rect_quad(g, 1.0, 70.0, None, fill).unwrap();
+        let (vertices, indices) = gradient_pieces(quad, fill);
+        assert_eq!(indices.len() % 3, 0);
+        // Every vertex has the exact color of its place, none clamped inside a piece.
+        for v in &vertices {
+            let want: [u8; 4] = fill.at(v.uv, vec2(140.0, 140.0)).into();
+            assert_eq!(v.color, want, "at {:?}", v.uv);
+        }
+        // Three pieces: the corner before the start, the gradient, the corner after the end.
+        assert_eq!(indices.len() / 3, 1 + 4 + 1, "{} triangles", indices.len() / 3);
+        // A gradient over its whole box is left a quad.
+        let whole = Fill::Gradient { from, to, angle: 45.0, length: None };
+        let (_, indices) = gradient_pieces(rounded_rect_quad(g, 1.0, 70.0, None, whole).unwrap(), whole);
+        assert_eq!(indices.len(), 6);
+    }
+
+    #[test]
     fn a_rounded_rect_is_one_quad_with_its_shape_in_each_corner() {
         let g = Geometry { x: 10.3, y: 20.5, width: 50.0, height: 30.0 };
         let fill = Color::from_rgba(10, 20, 30, 128);
         let border = Color::from_rgba(1, 2, 3, 255);
-        let quad = rounded_rect_quad(g, 1.0, 100.0, Some((2.0, border)), fill).unwrap();
+        let quad = rounded_rect_quad(g, 1.0, 100.0, Some((2.0, border)), Fill::Plain(fill)).unwrap();
         let corners: Vec<_> = quad.iter().map(|v| (v.position.x, v.position.y)).collect();
         assert_eq!(corners, [(10.0, 21.0), (60.0, 21.0), (60.0, 51.0), (10.0, 51.0)]);
         for v in &quad {
@@ -806,11 +1518,11 @@ mod tests {
             assert_eq!(v.normal, vec4(15.0, 2.0, 1.0 * 256.0 + 2.0, 3.0 * 256.0 + 255.0));
         }
         // Without border: a border of width 0.
-        let quad = rounded_rect_quad(g, 1.0, 4.0, None, fill).unwrap();
+        let quad = rounded_rect_quad(g, 1.0, 4.0, None, Fill::Plain(fill)).unwrap();
         assert_eq!((quad[0].normal.x, quad[0].normal.y), (4.0, 0.0));
         // A box that covers no pixel center draws nothing (10.6 to 10.9).
         let thin = Geometry { x: 10.6, width: 0.3, ..g };
-        assert!(rounded_rect_quad(thin, 1.0, 4.0, None, fill).is_none());
+        assert!(rounded_rect_quad(thin, 1.0, 4.0, None, Fill::Plain(fill)).is_none());
     }
 
     #[test]
@@ -834,9 +1546,26 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_draws_as_far_as_its_shadow_goes() {
+        let g = Geometry { x: 10.0, y: 20.0, width: 50.0, height: 30.0 };
+        assert_eq!(layer_region(g, None), g);
+        // Three deviations of 5 (a blur of 10), the offset of 4, and a pixel more.
+        let shadow = LayerShadow { blur: 10.0, x: -4.0, y: 2.0, color: BLACK };
+        let region = layer_region(g, Some(&shadow));
+        assert_eq!(region, Geometry { x: -10.0, y: 0.0, width: 90.0, height: 70.0 });
+
+        let mut engine = RmlEngine::new();
+        let node = engine.create_node("shape", ItemTypeEnum::Node).unwrap();
+        assert!(layer_shadow_of(&engine, node, 1.0).is_none());
+        engine.create_property(node, "layer_shadow_blur", crate::AbstractValue::Number(12.0));
+        let shadow = layer_shadow_of(&engine, node, 0.5).unwrap();
+        assert_eq!((shadow.blur, shadow.x, shadow.color.a), (12.0, 0.0, 80.0 / 255.0 * 0.5));
+    }
+
+    #[test]
     fn a_rectangle_has_a_shadow_when_one_of_its_numbers_is_given() {
         let mut engine = RmlEngine::new();
-        let node = engine.create_node("box".into(), ItemTypeEnum::Rectangle).unwrap();
+        let node = engine.create_node("box", ItemTypeEnum::Rectangle).unwrap();
         assert!(shadow_of(&engine, node, 1.0).is_none());
         engine.create_property(node, "shadow_color", crate::AbstractValue::Color(RED));
         assert!(shadow_of(&engine, node, 1.0).is_none());

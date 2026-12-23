@@ -1,0 +1,5 @@
+error: `report()` in `run`: this RML function uses the engine (`$` or `engine`), which the code of the ThreadRunner 'worker' doesn't have: it runs in another thread. Call it from a handler (`on_<signal>` emitted by the thread), or make it a plain Rust function
+  --> tests/compile_errors/thread_run_impure_fn.rs:14:21
+   |
+14 |                     report();
+   |                     ^^^^^^

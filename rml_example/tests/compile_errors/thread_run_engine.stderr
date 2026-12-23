@@ -1,0 +1,5 @@
+error: `engine` in `run`: the code of the ThreadRunner 'worker' runs in another thread, without the engine; it reads and writes `mutex` properties (`$.node.prop`) and emits signals (`$.node.signal()`)
+  --> tests/compile_errors/thread_run_engine.rs:13:26
+   |
+13 |                     emit(engine, "root", "state");
+   |                          ^^^^^^

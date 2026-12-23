@@ -1,14 +1,22 @@
 # The component gallery in each theme of its palette.
 app = "gallery"
-description = "Switch the palette: Dracula, Alucard, Warm"
+description = "Switch the palette: the list of the themes, Dracula, Alucard, Warm, the system dark"
 mask = [{ text = "FPS: *", up = 1 }]
 
+# The themes are chosen in the ThemeSystemSelector (`theme_choice`).
 steps = [
   { capture = "start" },
+  { click = "theme_choice" },
+  { capture = "the_themes" },
   { click = { text = "Dracula" } },
   { capture = "dracula" },
+  { click = "theme_choice" },
   { click = { text = "Alucard" } },
   { capture = "alucard" },
-  { click = { text = "Warm" } },
+  { click = "theme_choice" },
+  { click = { text = "Chaud" } },
   { capture = "warm" },
+  { click = "theme_choice" },
+  { click = { text = "Système sombre" } },
+  { capture = "system_dark" },
 ]

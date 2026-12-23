@@ -11,11 +11,11 @@
 //!   `frame <n>`, a line `window <width> <height> <dpi>`, then a line per node drawn, the
 //!   root first, then in drawing order (the node drawn last is on top). Its fields are
 //!   separated by tabs: `node`, the node's id, the id of its parent (empty for the root),
-//!   its type, `1` if it takes the mouse events (an enabled MouseArea or TextInput) or `0`,
+//!   its type, `1` if it takes the mouse events (an enabled MouseArea or TextEdit) or `0`,
 //!   its box `x y w h` as drawn, moved to the pixel edges it covers
 //!   ([`Geometry::on_pixels`]), the part of the box shown (clipped by its ancestors, as
 //!   drawn) `x y w h`, in the logical pixels of the window, and its text (Text and
-//!   TextInput; `\`, tab and new line written `\\`, `\t` and `\n`). A region masked
+//!   TextEdit; `\`, tab and new line written `\\`, `\t` and `\n`). A region masked
 //!   from these boxes covers what the node paints: its layout box can be a fraction of a
 //!   pixel off (a child is placed in the box drawn of its parent).
 //!
@@ -81,6 +81,7 @@ impl RmlEngine {
                 PaintOp::EndClip | PaintOp::EndRoundedClip(_) => {
                     clips.pop();
                 }
+                PaintOp::Layer(..) | PaintOp::EndLayer(..) => {}
             }
         }
         out
@@ -92,11 +93,11 @@ impl RmlEngine {
         };
         let parent = node.parent.and_then(|p| self.arena.get_node(p)).map_or("", |p| p.id.as_str());
         let kind = node.node_type;
-        let mouse = matches!(kind, ItemTypeEnum::MouseArea | ItemTypeEnum::TextInput) && self.is_node_enabled(nid);
+        let mouse = matches!(kind, ItemTypeEnum::MouseArea | ItemTypeEnum::TextEdit) && self.is_node_enabled(nid);
         let g = on_pixels(node.draw_box, self.draw_dpi);
         let shown = clip.map_or(g, |clip| clip.intersection(&g));
         let text = match kind {
-            ItemTypeEnum::Text | ItemTypeEnum::TextInput => self.str_of(nid, names().text).unwrap_or_default(),
+            ItemTypeEnum::Text | ItemTypeEnum::TextEdit => self.str_of(nid, names().text).unwrap_or_default(),
             _ => "".into(),
         };
         let _ = writeln!(

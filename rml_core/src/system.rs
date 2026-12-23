@@ -41,8 +41,8 @@ pub fn set_icon_theme(theme: Option<&str>) {
     *chosen_theme().lock().unwrap() = theme.map(str::to_string);
 }
 
-/// The icon theme of the desktop: `RML_ICON_THEME`, else that of KDE, of GNOME, of GTK;
-/// "hicolor" when none is found.
+/// The icon theme of the desktop: `RML_ICON_THEME`, else that the crate `system_look` reads
+/// (KDE, GNOME and the GTK desktops, GTK); "hicolor" when none is found.
 pub fn desktop_icon_theme() -> String {
     static THEME: OnceLock<String> = OnceLock::new();
     THEME.get_or_init(find_icon_theme).clone()
@@ -78,44 +78,11 @@ fn find_icon_theme() -> String {
     if let Ok(theme) = std::env::var("RML_ICON_THEME") {
         return theme;
     }
-    let config = config_home();
-    // KDE: [Icons] Theme=breeze
-    if let Some(theme) = ini_value(&config.join("kdeglobals"), "Icons", "Theme") {
-        return theme;
-    }
-    // GNOME
-    let gsettings = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "icon-theme"])
-        .output();
-    if let Ok(out) = gsettings {
-        let theme = String::from_utf8_lossy(&out.stdout).trim().trim_matches('\'').to_string();
-        if out.status.success() && !theme.is_empty() && theme != "hicolor" {
-            return theme;
-        }
-    }
-    for gtk in ["gtk-4.0", "gtk-3.0"] {
-        if let Some(theme) = ini_value(&config.join(gtk).join("settings.ini"), "Settings", "gtk-icon-theme-name") {
-            return theme;
-        }
-    }
-    "hicolor".to_string()
-}
-
-fn config_home() -> PathBuf {
-    match std::env::var_os("XDG_CONFIG_HOME") {
-        Some(dir) => PathBuf::from(dir),
-        None => home().join(".config"),
-    }
+    system_look::look().icon_theme.clone().unwrap_or_else(|| "hicolor".to_string())
 }
 
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
-}
-
-/// The value of `key` in the section `section` of an ini file.
-fn ini_value(path: &Path, section: &str, key: &str) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    ini_section(&text, section).into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
 /// The keys and values of the section `section` of an ini text.
@@ -390,12 +357,29 @@ fn font_database() -> &'static fontdb::Database {
 /// `monospace`. On Linux fontconfig chooses (`fc-match`); else the font database, in which
 /// the generic families are those of fontdb (Arial, Times New Roman, Courier New).
 pub fn font_file(family: &str) -> Option<PathBuf> {
+    font_file_styled(family, false, false)
+}
+
+/// The file of the font of `family` (see [`font_file`]) in bold, in italic: None when the
+/// family has no such face (a regular one isn't given instead).
+pub fn font_file_styled(family: &str, bold: bool, italic: bool) -> Option<PathBuf> {
     if cfg!(all(unix, not(target_os = "macos"))) {
+        // Weights and slants of fontconfig: 200 bold, 100 italic (110 oblique).
+        let pattern = match (bold, italic) {
+            (false, false) => format!("{family}:style=Regular"),
+            _ => format!("{family}:weight={}:slant={}", if bold { 200 } else { 80 }, if italic { 100 } else { 0 }),
+        };
         let out = std::process::Command::new("fc-match")
-            .args(["--format=%{file}", &format!("{family}:style=Regular")])
+            .args(["--format=%{file}\n%{weight}\n%{slant}", &pattern])
             .output();
         if let Ok(out) = out {
-            let file = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+            let out = String::from_utf8_lossy(&out.stdout).into_owned();
+            let mut lines = out.lines();
+            let file = PathBuf::from(lines.next().unwrap_or_default().trim());
+            let number = |s: Option<&str>| s.and_then(|s| s.trim().parse::<f32>().ok()).unwrap_or(0.0);
+            let (weight, slant) = (number(lines.next()), number(lines.next()));
+            // The face found, not a regular one in its place.
+            let styled = (!bold || weight >= 180.0) && (!italic || slant >= 100.0);
             // fc-match gives its default for an unknown family: only a generic one, or the
             // family asked, is taken.
             let generic = ["sans-serif", "serif", "monospace", "sans", "mono"].contains(&family);
@@ -403,7 +387,7 @@ pub fn font_file(family: &str) -> Option<PathBuf> {
                 let out = std::process::Command::new("fc-match").args(["--format=%{family}", family]).output();
                 out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).split(',').any(|f| f.eq_ignore_ascii_case(family)))
             };
-            if file.is_file() && (generic || named()) {
+            if file.is_file() && styled && (generic || named()) {
                 return Some(file);
             }
         }
@@ -415,7 +399,17 @@ pub fn font_file(family: &str) -> Option<PathBuf> {
         "monospace" | "mono" => fontdb::Family::Monospace,
         name => fontdb::Family::Name(name),
     }];
-    let id = db.query(&fontdb::Query { families: &families, ..Default::default() })?;
+    let query = fontdb::Query {
+        families: &families,
+        weight: if bold { fontdb::Weight::BOLD } else { fontdb::Weight::NORMAL },
+        style: if italic { fontdb::Style::Italic } else { fontdb::Style::Normal },
+        ..Default::default()
+    };
+    let id = db.query(&query)?;
+    let face = db.face(id)?;
+    if (bold && face.weight.0 < 600) || (italic && face.style == fontdb::Style::Normal) {
+        return None;
+    }
     match db.face_source(id) {
         // The first font of a file: macroquad reads no other.
         Some((fontdb::Source::File(path), 0)) => Some(path),
@@ -423,40 +417,10 @@ pub fn font_file(family: &str) -> Option<PathBuf> {
     }
 }
 
-/// The size of the font of the desktop, in pixels (at 96 dpi): that of KDE (`kdeglobals`),
-/// else of GNOME (`gsettings`), else of GTK (`settings.ini`); None when none is found.
+/// The size of the font of the desktop, in pixels (at 96 dpi), as the crate `system_look`
+/// reads it; None when none is found.
 pub fn desktop_font_size() -> Option<f32> {
-    static SIZE: OnceLock<Option<f32>> = OnceLock::new();
-    *SIZE.get_or_init(find_desktop_font_size)
-}
-
-fn find_desktop_font_size() -> Option<f32> {
-    let points = |pt: f32| (pt > 0.0).then_some(pt * 96.0 / 72.0);
-    let config = config_home();
-    // KDE: [General] font=Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
-    if let Some(font) = ini_value(&config.join("kdeglobals"), "General", "font") {
-        if let Some(pt) = font.split(',').nth(1).and_then(|s| s.trim().parse::<f32>().ok()) {
-            return points(pt);
-        }
-    }
-    // The size ends the name: 'Cantarell 11'.
-    let last_number = |name: &str| name.trim().trim_matches('\'').rsplit(' ').next().and_then(|s| s.parse::<f32>().ok());
-    let gsettings = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "font-name"])
-        .output();
-    if let Some(out) = gsettings.ok().filter(|o| o.status.success()) {
-        if let Some(pt) = last_number(&String::from_utf8_lossy(&out.stdout)) {
-            return points(pt);
-        }
-    }
-    for gtk in ["gtk-4.0", "gtk-3.0"] {
-        if let Some(name) = ini_value(&config.join(gtk).join("settings.ini"), "Settings", "gtk-font-name") {
-            if let Some(pt) = last_number(&name) {
-                return points(pt);
-            }
-        }
-    }
-    None
+    system_look::look().font.as_ref().map(system_look::Font::pixels)
 }
 
 /// The families of the fonts of the system that can be used: a regular face, first in its
@@ -478,9 +442,120 @@ pub fn font_bytes(family: &str) -> Option<Vec<u8>> {
     std::fs::read(font_file(family)?).ok()
 }
 
+/// The characters of a font, by ranges of code points.
+#[derive(Debug, Default)]
+pub struct CharSet(Vec<(u32, u32)>);
+
+impl CharSet {
+    /// Those of the first font of `bytes` that it draws, with outlines (not a font of
+    /// pictures only, as color emoji, which macroquad doesn't draw): None for another.
+    pub fn of(bytes: &[u8]) -> Option<CharSet> {
+        let face = ttf_parser::Face::parse(bytes, 0).ok()?;
+        let tables = face.tables();
+        if tables.glyf.is_none() && tables.cff.is_none() && tables.cff2.is_none() {
+            return None;
+        }
+        let mut points = Vec::new();
+        for subtable in tables.cmap?.subtables.into_iter().filter(|s| s.is_unicode()) {
+            subtable.codepoints(|c| {
+                if subtable.glyph_index(c).is_some_and(|g| g.0 != 0) {
+                    points.push(c);
+                }
+            });
+        }
+        points.sort_unstable();
+        points.dedup();
+        let mut ranges: Vec<(u32, u32)> = Vec::new();
+        for c in points {
+            match ranges.last_mut() {
+                Some((_, end)) if *end + 1 == c => *end = c,
+                _ => ranges.push((c, c)),
+            }
+        }
+        Some(CharSet(ranges))
+    }
+
+    pub fn contains(&self, ch: char) -> bool {
+        let c = ch as u32;
+        let i = self.0.partition_point(|(start, _)| *start <= c);
+        i > 0 && self.0[i - 1].1 >= c
+    }
+}
+
+/// The file of a font of the system that has `ch`, for a text whose font doesn't: on Linux the
+/// first of fontconfig's fonts for sans-serif (`fc-match -s`) that has it, else the first of
+/// the font database, some families of the system first. Each file is read once; None,
+/// remembered, when none has it.
+pub fn fallback_file(ch: char) -> Option<PathBuf> {
+    static FOUND: OnceLock<Mutex<HashMap<char, Option<PathBuf>>>> = OnceLock::new();
+    static SETS: OnceLock<Mutex<Vec<(PathBuf, Option<CharSet>)>>> = OnceLock::new();
+    let found = FOUND.get_or_init(Default::default);
+    if let Some(file) = found.lock().unwrap().get(&ch) {
+        return file.clone();
+    }
+    let sets = SETS.get_or_init(|| Mutex::new(fallback_candidates().into_iter().map(|f| (f, None)).collect()));
+    let mut sets = sets.lock().unwrap();
+    let mut file = None;
+    for (path, set) in sets.iter_mut() {
+        if set.is_none() {
+            // Read once: an empty set for a file that can't be.
+            *set = Some(std::fs::read(&*path).ok().and_then(|bytes| CharSet::of(&bytes)).unwrap_or_default());
+        }
+        if set.as_ref().is_some_and(|set| set.contains(ch)) {
+            file = Some(path.clone());
+            break;
+        }
+    }
+    found.lock().unwrap().insert(ch, file.clone());
+    file
+}
+
+/// The files where [`fallback_file`] looks, in order.
+fn fallback_candidates() -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    if cfg!(all(unix, not(target_os = "macos"))) {
+        let out = std::process::Command::new("fc-match").args(["-s", "--format=%{file}\n", "sans-serif"]).output();
+        if let Ok(out) = out {
+            files.extend(String::from_utf8_lossy(&out.stdout).lines().map(PathBuf::from));
+        }
+    }
+    // Families of Windows and macOS with many characters, then all the others.
+    const FIRST: &[&str] = &[
+        "Segoe UI", "Segoe UI Symbol", "Segoe UI Emoji", "Microsoft YaHei", "Yu Gothic UI", "Malgun Gothic", "Nirmala UI",
+        "Helvetica Neue", "Apple Symbols", "PingFang SC", "Hiragino Sans", "Arial Unicode MS", "Noto Sans",
+    ];
+    let db = font_database();
+    let rank = |face: &fontdb::FaceInfo| {
+        let family = face.families.first().map(|(f, _)| f.as_str()).unwrap_or_default();
+        FIRST.iter().position(|f| *f == family).unwrap_or(FIRST.len())
+    };
+    let mut faces: Vec<&fontdb::FaceInfo> = db.faces().filter(|face| face.index == 0).collect();
+    faces.sort_by_key(|face| (rank(face), face.style != fontdb::Style::Normal, face.weight != fontdb::Weight::NORMAL));
+    for face in faces {
+        if let fontdb::Source::File(path) = &face.source {
+            if !files.contains(path) {
+                files.push(path.clone());
+            }
+        }
+    }
+    files
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_char_set_has_its_ranges() {
+        let set = CharSet(vec![(65, 90), (200, 200)]);
+        assert!(set.contains('A') && set.contains('Z') && set.contains('\u{c8}'));
+        assert!(!set.contains('a') && !set.contains('@') && !set.contains('\u{c9}'));
+        assert!(!CharSet::default().contains('A'));
+        // The font of the examples: Latin, not CJK.
+        let noto = std::fs::read("../rml_example/NotoSans-Regular.ttf").unwrap();
+        let set = CharSet::of(&noto).unwrap();
+        assert!(set.contains('é') && !set.contains('中'));
+    }
 
     #[test]
     fn a_theme_is_read_from_its_index() {

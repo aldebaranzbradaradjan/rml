@@ -12,6 +12,8 @@ Node {
     string columns: ""
     string total: ""
     signal close
+    // The chart of the times of the report.
+    signal open_chart
 
     // The times of report `row`: `current`, the file it writes now, then the others its name
     // gives (fields of a date), the most recent first.
@@ -82,6 +84,16 @@ Node {
 
             Button { id: page_back_btn  width: 40  height: 32  icon: "go-previous"  on_click: $.page.close() }
             Text { stretch: 1  elide: right  font_size: $.palette.font_size_lg  color: $.palette.text  text: $.page.title }
+            Button {
+                id: page_chart_btn
+                height: 32
+                text: tr("Graphique")
+                on_click: {
+                    $.page_sheet.commit();
+                    engine.set_focused_node("");
+                    emit(engine, $.page.id, "open_chart");
+                }
+            }
             ComboBox { id: page_files  width: 240  model_name: "time_files"  on_change: $.page.show(report_file("times", &$.page_files.selected)) }
         }
 

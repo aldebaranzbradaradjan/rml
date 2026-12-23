@@ -42,7 +42,7 @@ frame 2
 window 540 460 1
 node	root		Node	0	0 0 540 460	0 0 540 460	
 node	name_input	root	Rectangle	0	20 118 200 32	20 118 200 32	
-node	name_input_input	name_input	TextInput	1	20 118 0 0	20 118 0 0	
+node	name_input_input	name_input	TextEdit	1	20 118 0 0	20 118 0 0	
 node	name_input_display	name_input_clip_area	Text	0	28 125 75 19	28 125 75 19	First name
 node	name_input_focus_area	name_input	MouseArea	1	20 118 200 32	20 118 200 32	
 node	crud_row_0	crud_list	Rectangle	0	20 165 500 32	20 165 500 32	
@@ -61,13 +61,13 @@ node	generated_id_22	create_btn	MouseArea	1	110 400 100 36	110 400 100 36
   it, so what comes last is on top (a dialog, a menu).
 - Only what is drawn is listed: a node with `visible: false`, and all it contains, is absent
   until something shows it.
-- Taking the mouse is `1` for a MouseArea or a TextInput that is enabled. It doesn't say
+- Taking the mouse is `1` for a MouseArea or a TextEdit that is enabled. It doesn't say
   what a click does: a button that looks disabled may take the click and ignore it (its
   handler checks a condition).
 - The part shown is the box clipped by the ancestors (a list, a scroll view). When it is
   empty (a width or a height of 0), the node can't be a target: `name_input_input` above,
-  the hidden TextInput of a TextField, never is.
-- The text is the one of a Text or a TextInput (empty for the other types), with `\t`, `\n`,
+  the hidden TextEdit of a TextField, never is.
+- The text is the one of a Text or a TextEdit (empty for the other types), with `\t`, `\n`,
   `\r` and `\\` escaped.
 
 You may also get what `rml_drive inspect` prints of the same screen: the same nodes in
@@ -182,7 +182,7 @@ A target `T`:
 |---|---|
 | `"create_btn"` | the node with that id: the center of the part of it shown |
 | `{ id = "row_*_label" }` | `*` stands for any characters |
-| `{ text = "Save" }`, `{ text = "Total: *" }` | the Text or TextInput showing that text |
+| `{ text = "Save" }`, `{ text = "Total: *" }` | the Text or TextEdit showing that text |
 | `{ type = "MouseArea" }` | the type, exactly |
 | `index = -1` | among the nodes found, in drawing order: `0` the first (the default), `-1` the last, on top |
 | `up = 1` | the parent of the node found: `{ text = "OK", up = 1 }` is the button around the label |
@@ -337,7 +337,7 @@ state:
 - `no node drawn is id "x" (ids drawn that look like it: ...)`: a wrong id, or a node not
   shown at that step (a menu not open yet, another page shown);
 - `...: drawn, but without a size or clipped out`: aim at another node (the TextField rather
-  than its TextInput), or scroll to the node first;
+  than its TextEdit), or scroll to the node first;
 - `N nodes drawn are ...: no index i`: fewer nodes found than the index asks for;
 - `still not shown after 10s`: what `wait_for` waits for never came;
 - `the app stopped`, with the end of its log, or `the app drew no frame for 20s`: the app

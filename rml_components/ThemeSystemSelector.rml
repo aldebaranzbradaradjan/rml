@@ -1,0 +1,93 @@
+// A ComboBox of the themes of Palette: those of the system first (its look now, light, dark,
+// and on KDE the color schemes installed), then those built in, the application's own first
+// (`extra`). Choosing one puts it in the palette and in `theme`.
+//
+//     ThemeSystemSelector { id: themes  extra: "brand=Brand"  on_theme_changed: … }
+//
+// `theme` is the code of the theme: "system", "system:light", "system:dark",
+// "system:kde:<id>", "dracula", "alucard", "warm", "windows10", "kde_breeze", "gnome3",
+// "macos", "default" (see Palette's `preset`), or one of `extra`, which the application puts in the
+// palette itself, in `on_theme_changed`: Palette doesn't know it. Setting `theme` (a saved
+// setting) chooses it.
+ComboBox {
+    id: theme_selector
+    width: 220
+    max_items: 12
+    placeholder: tr("Thème")
+    // Its own model (a Repeater takes its model when it is created: the name is known then).
+    model_name: format!("\u{1}themes:{}", $.theme_selector.id)
+
+    string theme: "system"
+    // The application's themes, "code=Name;code=Name", listed first among those built in.
+    string extra: ""
+    // The color schemes of KDE among the themes of the system (there can be many).
+    bool system_schemes: true
+    // A theme chosen goes in the palette; false: the application puts it there
+    // (`on_theme_changed`), as it does with those of `extra`.
+    bool apply: true
+    // The codes of the items, a line each; "": the title of a group.
+    string _codes: ""
+
+    on_ready: $.theme_selector.fill()
+    on_extra_changed: $.theme_selector.fill()
+    on_system_schemes_changed: $.theme_selector.fill()
+    // (An instance's `on_theme_changed` runs after this one.)
+    on_theme_changed: {
+        $.theme_selector.show_theme();
+        if $.theme_selector.apply {
+            $.palette.preset($.theme_selector.theme.clone());
+        }
+    }
+    // An item chosen: its theme; a title of a group: nothing.
+    on_change: {
+        let code = $.theme_selector._codes.lines().nth($.theme_selector.selected_index as usize).unwrap_or("").to_string();
+        if code.is_empty() {
+            $.theme_selector.show_theme();
+        } else {
+            $.theme_selector.theme = code;
+        }
+    }
+
+    // The items: the themes of the system, then those built in.
+    fn fill() {
+        let mut items: Vec<(String, String)> = vec![
+            (String::new(), tr("— Système —")),
+            ("system".to_string(), tr("Système")),
+            ("system:light".to_string(), tr("Système clair")),
+            ("system:dark".to_string(), tr("Système sombre")),
+        ];
+        if $.theme_selector.system_schemes {
+            items.extend(engine.system_themes());
+        }
+        items.push((String::new(), tr("— Intégrés —")));
+        for entry in $.theme_selector.extra.split(';') {
+            if let Some((code, name)) = entry.split_once('=') {
+                items.push((code.trim().to_string(), name.trim().to_string()));
+            }
+        }
+        items.extend([
+            ("dracula", "Dracula".to_string()),
+            ("alucard", "Alucard".to_string()),
+            ("warm", tr("Chaud")),
+            ("windows10", "Windows 10".to_string()),
+            ("kde_breeze", "KDE Breeze".to_string()),
+            ("gnome3", "GNOME 3".to_string()),
+            ("macos", "macOS".to_string()),
+            ("default", "RML".to_string()),
+        ].map(|(code, name)| (code.to_string(), name)));
+        $.theme_selector._codes = items.iter().map(|(code, _)| code.as_str()).collect::<Vec<_>>().join("\n");
+        let model = $.theme_selector.model_name;
+        engine.attach_table_model(&model, Box::new(::rml_core::LabelModel(items.into_iter().map(|(_, name)| name).collect())));
+        $.theme_selector.show_theme();
+    }
+
+    // The item of `theme`, shown.
+    fn show_theme() {
+        let theme = $.theme_selector.theme;
+        let row = $.theme_selector._codes.lines().position(|code| code == theme);
+        if let Some(row) = row {
+            $.theme_selector.selected = engine.model_get_cell(&$.theme_selector.model_name, row, 0, "label").to_string();
+            $.theme_selector.selected_index = row as f32;
+        }
+    }
+}

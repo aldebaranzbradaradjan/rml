@@ -76,6 +76,15 @@ pub fn maximized() -> bool {
     false
 }
 
+/// Whether the window is the active one, that of the keyboard (true without the feature
+/// `borderless`, and where the fork doesn't know).
+pub fn focused() -> bool {
+    #[cfg(feature = "borderless")]
+    return native::is_window_focused();
+    #[cfg(not(feature = "borderless"))]
+    true
+}
+
 /// Let the system move the window with the mouse, until the button is released. To call
 /// when a button is pressed.
 pub fn start_move() {
@@ -135,4 +144,71 @@ pub fn set_cursor(shape: &str) {
         "top_left" | "bottom_right" => CursorIcon::NWSEResize,
         _ => CursorIcon::Default,
     });
+}
+
+/// Where the button `name` (`close`, `minimize`, `maximize`, `icon`) goes in a title bar
+/// `width` wide, from its left, after the buttons `layout` (as GNOME writes them: those on the
+/// left, a colon, those on the right, `"icon:minimize,maximize,close"`): buttons `size` wide,
+/// the icon `icon` wide, `gap` between them, `margin` from the sides. Negative: the layout
+/// doesn't have it.
+pub fn button_x(layout: &str, name: &str, width: f32, size: f32, icon: f32, gap: f32, margin: f32) -> f32 {
+    let (left, right) = sides(layout);
+    let wide = |n: &str| if n == "icon" { icon } else { size };
+    if let Some(i) = left.iter().position(|n| *n == name) {
+        return margin + left[..i].iter().map(|n| wide(n) + gap).sum::<f32>();
+    }
+    match right.iter().position(|n| *n == name) {
+        Some(i) => width - margin - right[i..].iter().map(|n| wide(n) + gap).sum::<f32>() + gap,
+        None => -1.0,
+    }
+}
+
+/// How wide the buttons of `layout` (see [`button_x`]) are on its left and on its right,
+/// margin included: what the title must not cover.
+pub fn buttons_width(layout: &str, size: f32, icon: f32, gap: f32, margin: f32) -> (f32, f32) {
+    let (left, right) = sides(layout);
+    let width = |side: &[&str]| match side.len() {
+        0 => 0.0,
+        _ => margin + side.iter().map(|n| if *n == "icon" { icon } else { size } + gap).sum::<f32>() - gap,
+    };
+    (width(&left), width(&right))
+}
+
+/// `layout` (see [`button_x`]) without the button `name`.
+pub fn without(layout: &str, name: &str) -> String {
+    let (left, right) = sides(layout);
+    let keep = |side: &[&str]| side.iter().filter(|n| **n != name).copied().collect::<Vec<_>>().join(",");
+    format!("{}:{}", keep(&left), keep(&right))
+}
+
+fn sides(layout: &str) -> (Vec<&str>, Vec<&str>) {
+    let (left, right) = layout.split_once(':').unwrap_or(("", layout));
+    (
+        left.split(',').map(str::trim).filter(|n| !n.is_empty()).collect(),
+        right.split(',').map(str::trim).filter(|n| !n.is_empty()).collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_buttons_take_their_places() {
+        // Windows: 46 wide, against the right side.
+        let layout = "icon:minimize,maximize,close";
+        assert_eq!(button_x(layout, "close", 600.0, 46.0, 30.0, 0.0, 0.0), 554.0);
+        assert_eq!(button_x(layout, "minimize", 600.0, 46.0, 30.0, 0.0, 0.0), 462.0);
+        assert_eq!(button_x(layout, "icon", 600.0, 46.0, 30.0, 0.0, 0.0), 0.0);
+        assert_eq!(buttons_width(layout, 46.0, 30.0, 0.0, 0.0), (30.0, 138.0));
+        assert_eq!(without(layout, "icon"), ":minimize,maximize,close");
+        // macOS: on the left, 12 wide, 8 between, 8 from the side.
+        let layout = "close,minimize,maximize:";
+        assert_eq!(button_x(layout, "close", 600.0, 12.0, 12.0, 8.0, 8.0), 8.0);
+        assert_eq!(button_x(layout, "maximize", 600.0, 12.0, 12.0, 8.0, 8.0), 48.0);
+        assert_eq!(buttons_width(layout, 12.0, 12.0, 8.0, 8.0), (60.0, 0.0));
+        // GNOME: only close.
+        assert_eq!(button_x(":close", "close", 600.0, 24.0, 24.0, 6.0, 10.0), 566.0);
+        assert_eq!(button_x(":close", "minimize", 600.0, 24.0, 24.0, 6.0, 10.0), -1.0);
+    }
 }

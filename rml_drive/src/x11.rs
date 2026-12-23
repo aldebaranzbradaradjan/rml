@@ -57,6 +57,8 @@ impl Display {
     pub fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut command = Command::new(program);
         command.env("DISPLAY", &self.name).env("WAYLAND_DISPLAY", "rml-drive-no-wayland").env_remove("WAYLAND_SOCKET");
+        // The look of the machine's desktop isn't read: the captures are the same everywhere.
+        command.env("SYSTEM_LOOK", "off");
         command
     }
 

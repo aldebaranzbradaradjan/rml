@@ -1,0 +1,5 @@
+error: `root` has no parent: it is the root
+ --> tests/compile_errors/parent_of_root.rs:9:23
+  |
+9 |             number v: $.root.parent.value
+  |                       ^

@@ -49,7 +49,7 @@ pub struct Node {
     pub id: String,
     pub parent: String,
     pub kind: String,
-    /// It takes the mouse events (an enabled MouseArea or TextInput).
+    /// It takes the mouse events (an enabled MouseArea or TextEdit).
     pub mouse: bool,
     /// Its box as drawn, on the pixels it covers, in the logical pixels of the window.
     pub bbox: Rect,
@@ -180,7 +180,7 @@ impl State {
     }
 
     /// The node a spec finds (`id`, `text`, `type`, then `index` and `up`), among those
-    /// shown: drawn, with a size, not clipped out (a TextField has a hidden TextInput with
+    /// shown: drawn, with a size, not clipped out (a TextField has a hidden TextEdit with
     /// its text).
     pub fn find(&self, spec: &TargetSpec) -> Result<&Node, String> {
         let found = self.shown(spec)?;
@@ -381,7 +381,7 @@ pub fn describe(state: &State, app: &str, screen: &Path, state_path: &Path) -> S
     let _ = writeln!(out, "state:   {}", state_path.display());
     let row = |b: &Rect| format!("{:>5.0} {:>5.0} {:>5.0} {:>5.0}", b.x, b.y, b.w, b.h);
 
-    let _ = writeln!(out, "\nTaking the mouse (MouseArea, TextInput), in drawing order (the last one on top):");
+    let _ = writeln!(out, "\nTaking the mouse (MouseArea, TextEdit), in drawing order (the last one on top):");
     let _ = writeln!(out, "  {:<44} {:>5} {:>5} {:>5} {:>5}  texts in it", "target", "x", "y", "w", "h");
     let mut hidden = 0;
     for node in state.nodes.iter().filter(|n| n.mouse) {
@@ -441,7 +441,7 @@ mod tests {
         node\tgenerated_id_5\tadd_button\tMouseArea\t1\t10 10 100 30\t10 10 100 30\t\n\
         node\tlist\troot\tRectangle\t0\t0 100 200 100\t0 100 200 100\t\n\
         node\tgenerated_id_9\tlist\tMouseArea\t1\t0 100 50 20\t0 100 50 20\t\n\
-        node\thidden_input\tlist\tTextInput\t1\t0 100 0 0\t0 100 0 0\tAdd\n\
+        node\thidden_input\tlist\tTextEdit\t1\t0 100 0 0\t0 100 0 0\tAdd\n\
         node\tfps\troot\tText\t0\t300 0 90 20\t300 0 90 20\tFPS: 60\\ttab\n";
 
     #[test]
@@ -457,10 +457,10 @@ mod tests {
             state.point(&target)
         };
         assert_eq!(point("\"add_button\""), Ok((60.0, 25.0)));
-        // The TextInput with the same text has no size: not counted.
+        // The TextEdit with the same text has no size: not counted.
         assert_eq!(point("{ text = \"Add\", up = 1 }"), Ok((60.0, 25.0)));
         assert_eq!(point("{ text = \"Add\", index = -1 }"), Ok((60.0, 25.0)));
-        let err = point("{ type = \"TextInput\" }").unwrap_err();
+        let err = point("{ type = \"TextEdit\" }").unwrap_err();
         assert!(err.contains("drawn, but without a size or clipped out"), "{err}");
         assert_eq!(point("{ text = \"FPS: *\" }"), Ok((345.0, 10.0)));
         assert_eq!(point("{ type = \"MouseArea\", index = -1, offset = [1, 2] }"), Ok((26.0, 112.0)));

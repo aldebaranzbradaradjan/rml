@@ -440,7 +440,7 @@ fn test_children_count_via_dollar() {
 }
 
 // ---------------------------------------------------------------------------
-// Group 9 – on_submit (TextInput)
+// Group 9 – on_submit (TextEdit)
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -449,7 +449,7 @@ fn test_on_submit_callback() {
         Node {
             id: container
             number submitted: 0
-            TextInput {
+            TextEdit {
                 id: input
                 on_submit: { $.container.submitted += 1.0 }
             }
@@ -1323,17 +1323,17 @@ fn test_nested_impure_fn_multiple_impure_args() {
 }
 
 // ---------------------------------------------------------------------------
-// Group 23 – on_text_changed reactive callback (TextInput)
+// Group 23 – on_text_changed reactive callback (TextEdit)
 // ---------------------------------------------------------------------------
 
 #[test]
 fn test_on_text_changed_increments_counter() {
-    // Setting a TextInput's text property triggers on_text_changed.
+    // Setting a TextEdit's text property triggers on_text_changed.
     let mut engine = rml!(
         Node {
             id: n
             number changed_count: 0
-            TextInput {
+            TextEdit {
                 id: input
                 on_text_changed: { $.n.changed_count += 1.0 }
             }
@@ -1355,7 +1355,7 @@ fn test_on_text_changed_mirrors_text() {
         Node {
             id: n
             string last_text: ""
-            TextInput {
+            TextEdit {
                 id: input
                 on_text_changed: { $.n.last_text = $.input.text.clone() }
             }
@@ -1382,7 +1382,7 @@ fn test_on_text_changed_with_impure_fn() {
                 $.n.display.clone()
             }
 
-            TextInput {
+            TextEdit {
                 id: input
                 on_text_changed: {
                     $.n.format_text($.input.text.clone());

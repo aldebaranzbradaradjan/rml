@@ -1,0 +1,5 @@
+error: the id `item_1` is also the id of an item of the Repeater around `item` (`item_0`, `item_1`…): give it another id
+  --> tests/compile_errors/repeater_item_id.rs:10:13
+   |
+10 |             Rectangle { id: item_1 }
+   |             ^^^^^^^^^

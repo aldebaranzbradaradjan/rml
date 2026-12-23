@@ -181,8 +181,8 @@ mod tests {
     /// A root with a box whose `width` (10) is animated over 100 ms, linearly, laid out.
     fn engine() -> (RmlEngine, NodeId) {
         let mut engine = RmlEngine::new();
-        let root = engine.create_node("root".into(), ItemTypeEnum::Node).unwrap();
-        let node = engine.create_node("box".into(), ItemTypeEnum::Rectangle).unwrap();
+        let root = engine.create_node("root", ItemTypeEnum::Node).unwrap();
+        let node = engine.create_node("box", ItemTypeEnum::Rectangle).unwrap();
         engine.add_child(root, node);
         engine.animate_property(node, "width", 100.0, Easing::Linear);
         set(&mut engine, "width", 10.0);

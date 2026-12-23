@@ -99,6 +99,40 @@ fn repeater_template_root_binding_is_reactive() {
 }
 
 #[test]
+fn repeater_follows_its_item_count() {
+    // `item_count` bound to a property: the items follow it, those kept stay as they are.
+    let mut engine = rml!(
+        Node {
+            id: root
+            number n: 3
+            Repeater {
+                id: rep
+                item_count: $.root.n
+                Rectangle {
+                    id: item
+                    number mark: 0
+                }
+            }
+        }
+    );
+    engine.run_callbacks();
+    let items = |engine: &RmlEngine| (0..10).filter(|i| engine.get_node_id(&format!("item_{i}")).is_some()).count();
+    assert_eq!(items(&engine), 3, "initial");
+    engine.set_property_of_node("item_1", "mark", AbstractValue::Number(7.0));
+    engine.set_property_of_node("root", "n", AbstractValue::Number(5.0));
+    engine.run_callbacks();
+    assert_eq!(items(&engine), 5, "more");
+    assert_eq!(engine.get_number_property_of_node("item_1", "mark", -1.0), 7.0, "kept");
+    engine.set_property_of_node("root", "n", AbstractValue::Number(1.0));
+    engine.run_callbacks();
+    assert_eq!(items(&engine), 1, "fewer");
+    assert!(engine.get_node_id("item_1").is_none());
+    engine.set_property_of_node("root", "n", AbstractValue::Number(2.0));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("item_1", "mark", -1.0), 0.0, "created again");
+}
+
+#[test]
 fn childrens_index_binding_is_reactive() {
     let mut engine = rml!(
         Node {
@@ -1031,7 +1065,7 @@ fn an_area_can_let_the_clicks_through() {
     assert_eq!(num(&engine, "wheel"), 1.0);
 }
 
-/// The string ids of the enabled MouseAreas and TextInputs under the point, the one drawn on
+/// The string ids of the enabled MouseAreas and TextEdits under the point, the one drawn on
 /// top first.
 fn ids_at(engine: &mut RmlEngine, x: f32, y: f32) -> Vec<String> {
     let nodes = engine.nodes_at(x, y);
@@ -1159,7 +1193,7 @@ fn a_click_unfocuses_the_text_input_except_at_the_end_of_a_drag() {
     let mut engine = rml!(
         Node {
             id: root
-            TextInput { id: input }
+            TextEdit { id: input }
             MouseArea {
                 id: area
                 bool is_dragging: false
@@ -1258,14 +1292,14 @@ fn shift_left_selects_one_character() {
 }
 
 #[test]
-fn text_goes_to_the_focused_text_input_only() {
-    // The characters typed and Enter go to the focused TextInput when it is enabled.
+fn text_goes_to_the_focused_text_edit_only() {
+    // The characters typed and Enter go to the focused TextEdit when it is enabled.
     let mut engine = rml!(
         Node {
             id: root
             string typed: ""
             number submits: 0
-            TextInput {
+            TextEdit {
                 id: input
                 on_char_input: {
                     if let Some(SystemEvent::CharInput { ch, .. }) = engine.current_event {
@@ -1766,7 +1800,7 @@ fn a_node_that_is_no_tab_stop_keeps_the_tab_key() {
             id: root
             number tabs: 0
             Node { id: grid  on_key_pressed: if get_key_event!(engine) == Some(KeyCode::Tab) { $.root.tabs += 1.0; } }
-            TextInput { id: input }
+            TextEdit { id: input }
         }
     );
     engine.set_focused_node("grid");
@@ -1963,7 +1997,7 @@ fn a_slider_is_moved_with_the_keyboard() {
 fn a_date_is_chosen_with_the_keyboard() {
     let mut engine = rml!(
         import "../rml_components"
-        Node { id: root  DatePicker { id: date  _year: 2027  _month: 12 } }
+        Node { id: root  DatePicker { id: date  _year: 2027  _month: 12  _cursor: 1 } }
     );
     engine.run_callbacks();
     let mut choose = |keys: &[(KeyCode, bool)]| {
@@ -2071,4 +2105,523 @@ fn an_animated_property_goes_to_the_value_of_its_binding() {
     engine.assign_property_of_node("menu", "opacity", AbstractValue::Number(0.0));
     engine.advance_animations(0.15);
     assert!((number(&engine, "menu", "opacity") - 0.5).abs() < 0.001);
+}
+
+#[test]
+fn typed_property_without_value_gets_the_default() {
+    let engine = rml!(
+        Node {
+            id: n
+            string name
+            number count
+            bool flag
+            Rectangle { id: child }
+        }
+    );
+    assert_eq!(engine.get_string_property_of_node("n", "name", "?".into()), "");
+    assert_eq!(engine.get_number_property_of_node("n", "count", -1.0), 0.0);
+    assert!(!engine.get_bool_property_of_node("n", "flag", true));
+    assert!(engine.get_node_id("child").is_some());
+}
+
+/// An instance's handler of a change or a signal runs after the component's own, instead of
+/// replacing it; a `return` in the component's doesn't skip the instance's.
+#[test]
+fn component_and_instance_handlers_both_run() {
+    let mut engine = rml!(
+        import "tests/chain_components"
+        Node {
+            id: root
+            number seen: 0
+            number pings: 0
+            Watched {
+                id: w
+                on_value_changed: $.root.seen += 1.0
+                on_ping: $.root.pings += 1.0
+            }
+        }
+    );
+    engine.run_callbacks();
+    engine.set_property_of_node("w", "value", AbstractValue::Number(3.0));
+    engine.run_callbacks();
+    engine.set_property_of_node("w", "value", AbstractValue::Number(-1.0));
+    engine.run_callbacks();
+    emit(&mut engine, "w", "ping");
+    engine.run_callbacks();
+    let number = |node: &str, prop: &str| engine.get_number_property_of_node(node, prop, -100.0);
+    assert_eq!(number("w", "seen"), 1.0, "the component's: the second change returns early");
+    assert_eq!(number("root", "seen"), 2.0, "the instance's: both changes");
+    assert_eq!(number("w", "pings"), 1.0);
+    assert_eq!(number("root", "pings"), 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Analysis of 2026-12-22: nested Repeaters, item ids, model rows, NaN, ListView scroll
+// ---------------------------------------------------------------------------
+
+/// A Repeater in the delegate of another: its items are `{id}_{outer}_{inner}`, and their
+/// bindings read the nodes of the item around them. It used to panic when created: the
+/// inner Repeater looked for the node `inner` instead of `inner_0`.
+#[test]
+fn nested_repeaters() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number rows: 2
+            Repeater {
+                id: outer
+                item_count: $.root.rows
+                Node {
+                    id: row
+                    number base: 100
+                    Repeater {
+                        id: inner
+                        item_count: 3
+                        Rectangle {
+                            id: cell
+                            width: { $.row.base + $.cell.index }
+                            Repeater {
+                                id: deep
+                                item_count: 2
+                                Rectangle { id: dot  width: { $.cell.width + $.row.base + $.dot.index } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    );
+    engine.run_callbacks();
+    let width = |engine: &RmlEngine, id: &str| engine.get_number_property_of_node(id, "width", -1.0);
+    let count = |engine: &RmlEngine, prefix: &str| {
+        engine.get_arena().id_to_node_id.keys().filter(|id| id.starts_with(prefix)).count()
+    };
+    assert_eq!((count(&engine, "row_"), count(&engine, "inner_"), count(&engine, "cell_"), count(&engine, "dot_")), (2, 2, 6, 12));
+    assert_eq!(width(&engine, "cell_1_2"), 102.0);
+    assert_eq!(width(&engine, "dot_1_2_1"), 203.0);
+    // A change in one outer item reaches its own inner items only.
+    engine.set_property_of_node("row_1", "base", AbstractValue::Number(200.0));
+    engine.run_callbacks();
+    assert_eq!(width(&engine, "cell_1_2"), 202.0);
+    assert_eq!(width(&engine, "cell_0_2"), 102.0);
+    assert_eq!(width(&engine, "dot_1_2_1"), 403.0);
+    // An outer item removed takes its inner items with it.
+    engine.set_property_of_node("root", "rows", AbstractValue::Number(1.0));
+    engine.run_callbacks();
+    assert_eq!((count(&engine, "row_"), count(&engine, "cell_"), count(&engine, "dot_")), (1, 3, 6));
+    engine.set_property_of_node("root", "rows", AbstractValue::Number(3.0));
+    engine.run_callbacks();
+    assert_eq!((count(&engine, "cell_"), count(&engine, "dot_")), (9, 18));
+    assert_eq!(width(&engine, "dot_2_0_1"), 100.0 + 100.0 + 1.0);
+}
+
+/// A model that refuses a row: `insert_row` and `remove_row` return false.
+struct Fixed(Vec<String>);
+
+impl RmlTableModel for Fixed {
+    fn row_count(&self) -> usize {
+        self.0.len()
+    }
+    fn col_count(&self) -> usize {
+        1
+    }
+    fn data(&self, row: usize, _col: usize, _role: &str) -> AbstractValue {
+        // Indexes without checking: a row the engine thinks it has panics.
+        AbstractValue::String(self.0[row].clone())
+    }
+}
+
+/// A row the model refuses changes nothing: the engine used to create its item anyway, and
+/// read a row the model doesn't have.
+#[test]
+fn a_row_refused_by_the_model_changes_nothing() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            Repeater {
+                id: names
+                model: fixed
+                model.name: string
+                Rectangle {
+                    id: row
+                    Text { id: row_label  text: { $.names.model.name.clone() } }
+                }
+            }
+        }
+    );
+    engine.attach_table_model("fixed", Box::new(Fixed(vec!["a".into(), "b".into()])));
+    engine.run_callbacks();
+    engine.model_insert_row("fixed", &[("name", AbstractValue::String("c".into()))]);
+    engine.run_callbacks();
+    assert!(!engine.model_insert_row_at("fixed", 0, &[("name", AbstractValue::String("c".into()))]));
+    engine.model_remove_row("fixed", 0);
+    engine.run_callbacks();
+    assert_eq!(engine.get_children_count_by_id("names"), 2);
+    assert_eq!(shown_names(&engine), ["a", "b"]);
+}
+
+/// Names shared with the test, which changes them and then says how (`model_rows_*`).
+#[derive(Clone, Default)]
+struct SharedNames(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl RmlTableModel for SharedNames {
+    fn row_count(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+    fn col_count(&self) -> usize {
+        1
+    }
+    fn data(&self, row: usize, _col: usize, _role: &str) -> AbstractValue {
+        AbstractValue::String(self.0.lock().unwrap()[row].clone())
+    }
+    fn insert_row(&mut self, at: usize, roles: &[(&str, AbstractValue)]) -> bool {
+        let name = roles.first().map(|(_, v)| v.to_string()).unwrap_or_default();
+        self.0.lock().unwrap().insert(at, name);
+        true
+    }
+    fn remove_row(&mut self, row: usize) -> bool {
+        self.0.lock().unwrap().remove(row);
+        true
+    }
+}
+
+/// The rows inserted, removed or changed in the middle of a model: the items show the rows
+/// in order, each with its `row`. Only the rows touched are read again (the items before
+/// an insertion keep theirs).
+#[test]
+fn model_rows_changed_in_the_middle() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            Repeater {
+                id: names
+                model: shared
+                model.name: string
+                Rectangle {
+                    id: row
+                    Text { id: row_label  text: { format!("{}{}", $.names.model.name, $.row.row) } }
+                }
+            }
+        }
+    );
+    let names = SharedNames::default();
+    *names.0.lock().unwrap() = ["a", "b", "c", "d"].map(String::from).to_vec();
+    engine.attach_table_model("shared", Box::new(names.clone()));
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), ["a0", "b1", "c2", "d3"]);
+
+    // Inserted through the engine, before row 1.
+    assert!(engine.model_insert_row_at("shared", 1, &[("name", AbstractValue::String("x".into()))]));
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), ["a0", "x1", "b2", "c3", "d4"]);
+
+    // Removed by the app, then said.
+    names.0.lock().unwrap().drain(1..3);
+    engine.model_rows_removed("shared", 1, 2);
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), ["a0", "c1", "d2"]);
+
+    // Changed in place.
+    names.0.lock().unwrap()[1] = "C".into();
+    engine.model_rows_changed("shared", 1, 1);
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), ["a0", "C1", "d2"]);
+
+    // Removed through the engine: the items after it are renumbered.
+    engine.model_remove_row("shared", 0);
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), ["C0", "d1"]);
+
+    // Said wrong (more rows than the model lost): read again entirely.
+    names.0.lock().unwrap().push("e".into());
+    engine.model_rows_removed("shared", 0, 1);
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), ["C0", "d1", "e2"]);
+}
+
+/// A property set again to NaN does not change: its watchers are not called again.
+#[test]
+fn nan_set_again_is_no_change() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number k: 0
+            number hits: 0
+            number b: { $.root.k * 0.0 + f32::NAN }
+            on_b_changed: $.root.hits += 1.0
+        }
+    );
+    engine.run_callbacks();
+    let before = engine.get_number_property_of_node("root", "hits", -1.0);
+    engine.set_property_of_node("root", "k", AbstractValue::Number(1.0));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "hits", -1.0), before);
+    assert_ne!(AbstractValue::Number(f32::NAN), AbstractValue::Number(1.0));
+}
+
+/// A ListView scrolled to the bottom that loses rows scrolls back up to its new bottom:
+/// it used to keep its offset, a gap under the last row.
+#[test]
+fn list_view_scrolled_to_the_bottom_follows_rows_removed() {
+    let mut engine = rml!(
+        import "../rml_components"
+        Node {
+            id: root
+            width: 200
+            height: 200
+            ListView {
+                id: list
+                width: 100
+                height: 100
+                model: shared
+                model.name: string
+                item_height: 20
+                pool_size: 7
+                Rectangle { id: item  string label: $.list.model.name  width: 100  height: 20 }
+            }
+        }
+    );
+    let names = SharedNames::default();
+    *names.0.lock().unwrap() = (0..20).map(|i| i.to_string()).collect();
+    engine.attach_table_model("shared", Box::new(names));
+    engine.run_callbacks();
+    engine.layout((200.0, 200.0));
+    engine.run_callbacks();
+    let content_y = |engine: &RmlEngine| engine.get_number_property_of_node("list", "content_y", -1.0);
+    engine.set_property_of_node("list", "content_y", AbstractValue::Number(300.0));
+    engine.virtual_list_scroll("list", 300.0);
+    engine.run_callbacks();
+    assert_eq!(content_y(&engine), 300.0);
+    for _ in 0..5 {
+        engine.model_remove_row("shared", 0);
+    }
+    engine.run_callbacks();
+    // 15 rows of 20 in a view of 100.
+    assert_eq!(content_y(&engine), 200.0);
+    for _ in 0..13 {
+        engine.model_remove_row("shared", 0);
+    }
+    engine.run_callbacks();
+    assert_eq!(content_y(&engine), 0.0);
+}
+
+/// `$.instance.node.prop`: a node of a component instance by its path, read, written and
+/// followed by a binding; `$.this.node.prop` inside the component. A property of the same
+/// name as a node comes first.
+#[test]
+fn node_paths_in_component_instances() {
+    let mut engine = rml!(
+        import "tests/path_components"
+        Node {
+            id: root
+            number header_h: $.p.header.height * 2.0
+            string title: $.p.header.title.text.clone()
+            number body: $.p.body
+            number length: 0
+            signal rename
+            on_rename: {
+                $.p.header.title.text = "renamed".to_string();
+                $.p.header.height += 1.0;
+                $.root.length = $.p.title_length();
+            }
+            Panel { id: p }
+        }
+    );
+    engine.run_callbacks();
+    let num = |engine: &RmlEngine, prop: &str| engine.get_number_property_of_node("root", prop, -1.0);
+    assert_eq!(num(&engine, "header_h"), 40.0);
+    assert_eq!(engine.get_string_property_of_node("root", "title", String::new()), "title");
+    assert_eq!(num(&engine, "body"), 7.0);
+    emit(&mut engine, "root", "rename");
+    engine.run_callbacks();
+    assert_eq!(engine.get_string_property_of_node("p_header_title", "text", String::new()), "renamed");
+    assert_eq!(engine.get_string_property_of_node("root", "title", String::new()), "renamed");
+    assert_eq!(num(&engine, "header_h"), 42.0);
+    assert_eq!(num(&engine, "length"), 7.0);
+}
+
+/// The same id in different branches (`p { status }`, `q { status }`): each node gets its own
+/// id for the engine, and the `$` syntax finds them by their path in the tree, through the
+/// nodes in between (`Column`); `$.status` alone is the nearest one to the code.
+#[test]
+fn same_id_in_different_branches_by_path() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number sum: $.p.status.value + $.q.status.value
+            number deep: $.root.q.status.value
+            signal bump
+            on_bump: {
+                $.root.p.status.value = $.p.status.value + 5.0;
+                $.q.status.value += 1.0;
+            }
+            Node {
+                id: p
+                number seen: $.status.value
+                Node { id: status  number value: 1 }
+            }
+            Node {
+                id: q
+                Column {
+                    Node { id: status  number value: 10 }
+                    Text { id: label  text: format!("{}", $.status.value) }
+                }
+            }
+        }
+    );
+    engine.run_callbacks();
+    let num = |engine: &RmlEngine, node: &str, prop: &str| engine.get_number_property_of_node(node, prop, -1.0);
+    assert_eq!((num(&engine, "p_status", "value"), num(&engine, "q_status", "value")), (1.0, 10.0));
+    assert_eq!(num(&engine, "root", "sum"), 11.0);
+    assert_eq!(num(&engine, "root", "deep"), 10.0);
+    assert_eq!(num(&engine, "p", "seen"), 1.0, "`$.status` in p: p's");
+    emit(&mut engine, "root", "bump");
+    engine.run_callbacks();
+    assert_eq!((num(&engine, "p_status", "value"), num(&engine, "q_status", "value")), (6.0, 11.0));
+    assert_eq!(num(&engine, "root", "sum"), 17.0);
+    assert_eq!(num(&engine, "p", "seen"), 6.0);
+    assert_eq!(engine.get_string_property_of_node("label", "text", String::new()), "11", "`$.status` in q: q's");
+}
+
+/// A component instance with the same id in two branches: its nodes and its functions
+/// follow the id it gets (`a_panel_header`, `a_panel_title_length`).
+#[test]
+fn same_instance_id_in_different_branches() {
+    let mut engine = rml!(
+        import "tests/path_components"
+        Node {
+            id: root
+            string titles: format!("{} {}", $.a.panel.header.title.text, $.b.panel.header.title.text)
+            number length: 0
+            signal rename
+            on_rename: {
+                $.b.panel.header.title.text = "longer".to_string();
+                $.root.length = $.b.panel.title_length() + $.a.panel.title_length();
+            }
+            Node { id: a  Panel { id: panel } }
+            Node { id: b  Panel { id: panel } }
+        }
+    );
+    engine.run_callbacks();
+    assert_eq!(engine.get_string_property_of_node("root", "titles", String::new()), "title title");
+    emit(&mut engine, "root", "rename");
+    engine.run_callbacks();
+    assert_eq!(engine.get_string_property_of_node("root", "titles", String::new()), "title longer");
+    assert_eq!(engine.get_number_property_of_node("root", "length", -1.0), 11.0);
+    assert!(engine.get_node_id("a_panel_header_title").is_some());
+}
+
+/// `parent` and `this` in a path: `$.root.n1.n2.parent.n3` goes up from `n2` to `n1`, then
+/// down to its `n3`; `$.this.n5.parent.parent.n0` from the node the code is in.
+#[test]
+fn parent_and_this_in_paths() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number up: $.root.n1.n2.parent.n3.value
+            number back: $.n1.n2.parent.value
+            Node {
+                id: n1
+                number value: 1
+                Node { id: n2  number value: 2 }
+                Node { id: n3  number value: 3 }
+            }
+            Node {
+                id: m
+                number value: 4
+                Node { id: n0  number value: 40 }
+                Node {
+                    id: n4
+                    number seen: $.this.n5.parent.parent.n0.value
+                    signal bump
+                    on_bump: $.this.n5.parent.parent.n0.value += 1.0
+                    Node { id: n5 }
+                }
+            }
+            // The same id in two branches, then up and down again.
+            Node { id: p  number value: 7  Node { id: status } }
+            Node { id: q  number value: 8  Node { id: status } }
+            number pq: $.p.status.parent.value * 10.0 + $.q.status.parent.value
+        }
+    );
+    engine.run_callbacks();
+    let num = |engine: &RmlEngine, node: &str, prop: &str| engine.get_number_property_of_node(node, prop, -1.0);
+    assert_eq!(num(&engine, "root", "up"), 3.0);
+    assert_eq!(num(&engine, "root", "back"), 1.0);
+    assert_eq!(num(&engine, "n4", "seen"), 40.0);
+    assert_eq!(num(&engine, "root", "pq"), 78.0);
+    emit(&mut engine, "n4", "bump");
+    engine.run_callbacks();
+    assert_eq!(num(&engine, "n0", "value"), 41.0);
+    assert_eq!(num(&engine, "n4", "seen"), 41.0);
+}
+
+/// A path into a component instance: `$.root.b1.icon.tint` is the node `icon` of the
+/// Button `b1` (its `root_btn_template_icon`), wherever it is in the component, though the
+/// Button has a property `icon` too: what follows (`tint`) is a property of the node.
+/// `$.b1.icon` alone, or followed by a method, is the property. (No icon name: an icon
+/// needs a window for its texture.)
+#[test]
+fn paths_into_component_instances() {
+    let mut engine = rml!(
+        import "../rml_components"
+        Node {
+            id: root
+            color tint: $.root.b1.icon.tint
+            bool shown: $.form.b2.icon.visible
+            number size: $.form.b2.icon.size
+            string name: $.root.b1.icon.clone()
+            number name_len: $.b1.icon.len() as f32
+            signal grow
+            on_grow: $.form.b2.icon.size = 30.0
+            Button { id: b1  text: "Save" }
+            Node { id: form  Column { Button { id: b2  text: "Copy" } } }
+        }
+    );
+    engine.run_callbacks();
+    let num = |engine: &RmlEngine, prop: &str| engine.get_number_property_of_node("root", prop, -1.0);
+    let content = engine.get_color_property_of_node("b1", "content_color", BLACK);
+    assert_eq!(engine.get_color_property_of_node("root", "tint", BLACK), content);
+    assert!(!engine.get_bool_property_of_node("root", "shown", true));
+    assert_eq!(num(&engine, "size"), 0.0);
+    assert_eq!(engine.get_string_property_of_node("root", "name", "?".into()), "");
+    assert_eq!(num(&engine, "name_len"), 0.0);
+    emit(&mut engine, "root", "grow");
+    engine.run_callbacks();
+    assert_eq!(num(&engine, "size"), 30.0);
+    assert_eq!(engine.get_number_property_of_node("b2_icon", "size", -1.0), 30.0);
+}
+
+/// `$.n.x = 5` takes the numbers of Rust (integers too), a `string` property text of any
+/// kind; `$.form.send()` calls the fn written in `form`.
+#[test]
+fn assigned_values_of_any_number_type_and_text() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number n: 0
+            number m: 0
+            string s: ""
+            signal go
+            on_go: {
+                let count: usize = 3;
+                let name = String::from("ab");
+                $.root.n = 5;
+                $.root.n += count;
+                $.root.m = &count;
+                $.root.s = "x";
+                $.root.s += 'y';
+                $.root.s += &name;
+                $.form.send();
+            }
+            Node { id: form  number sent: 0  fn send() { $.form.sent += 1; } }
+        }
+    );
+    engine.run_callbacks();
+    emit(&mut engine, "root", "go");
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "n", -1.0), 8.0);
+    assert_eq!(engine.get_number_property_of_node("root", "m", -1.0), 3.0);
+    assert_eq!(engine.get_string_property_of_node("root", "s", String::new()), "xyab");
+    assert_eq!(engine.get_number_property_of_node("form", "sent", -1.0), 1.0);
 }

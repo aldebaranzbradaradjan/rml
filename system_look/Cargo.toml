@@ -1,0 +1,7 @@
+[package]
+name = "system_look"
+version = "0.1.0"
+edition = "2021"
+description = "The look of the system: which it is (the desktop on Linux), dark or light, its accent color, its color scheme (KDE) and its font. No dependency."
+
+[dependencies]

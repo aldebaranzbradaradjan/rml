@@ -1,0 +1,5 @@
+error: `send` is not a fn of `other`: it is written in `form`, call it `$.form.send(…)` or `send(…)`
+ --> tests/compile_errors/fn_of_another_node.rs:9:23
+  |
+9 |             on_ready: $.other.send()
+  |                       ^

@@ -1,0 +1,33 @@
+# The Graph component (example `graph`): hours a month for three teams over two years, the
+# last twelve months shown. Its kinds, its legend, its tooltip and its navigation: the
+# keyboard, the wheel, the zoom on a selection and back, the zoom.
+app = "graph"
+description = "Bars, stacked bars, lines, areas; legend; tooltip; keys, wheel, zoom on a selection, right click back, zoom"
+
+steps = [
+  { capture = "last_twelve_months_bars" },
+  { move = { id = "chart_plot", point = [0.62, 0.6] }, note = "over August: Réunions is missing that month" },
+  { capture = "tooltip_without_the_missing_value" },
+  { click = { id = "chart_plot", point = [0.62, 0.6] }, note = "selects the month and gives the keyboard to the graph" },
+  { key = "Left Left" },
+  { capture = "selected_two_months_before" },
+  { click = { text = "Support" }, note = "hides the series" },
+  { click = "stacked_btn" },
+  { capture = "stacked_without_support" },
+  { click = { text = "Support" } },
+  { click = "area_btn" },
+  { move = { id = "chart_plot", point = [0.3, 0.5] } },
+  { capture = "areas_and_their_points" },
+  { scroll = "chart_plot", lines = -3, note = "back in time: one point a wheel step" },
+  { capture = "scrolled_back" },
+  { drag = { from = { id = "chart_plot", point = [0.3, 0.5] }, to = { id = "chart_plot", point = [0.6, 0.5] } }, note = "zoom on the points selected" },
+  { capture = "zoomed_on_a_selection" },
+  { right_click = { id = "chart_plot", point = [0.5, 0.5] }, note = "back to the view before" },
+  { capture = "back_from_the_zoom" },
+  { click = "line_btn" },
+  { click = { id = "chart_plot", point = [0.5, 0.5] } },
+  { key = "minus minus minus" , note = "zoom out to all the months" },
+  { capture = "lines_zoomed_out" },
+  { key = "equal equal End" },
+  { capture = "zoomed_in_at_the_end" },
+]

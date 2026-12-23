@@ -1,6 +1,6 @@
 //! The keyboard focus, and its move with Tab (Shift+Tab backwards).
 //!
-//! Tab goes through the nodes with `tab_stop: true` and the TextInputs, in the order of the
+//! Tab goes through the nodes with `tab_stop: true` and the TextEdits, in the order of the
 //! tree. `tab_stop: false` takes a node out with what it contains. A focused node that is no
 //! stop, or has `keeps_tab: true`, gets the Tab key itself (a sheet: its next cell). While a node with `tab_scope: true` is shown (a
 //! dialog), Tab stays in it.
@@ -17,7 +17,7 @@ impl RmlEngine {
     }
 
     pub(crate) fn focus_node(&mut self, node: Option<NodeId>) {
-        self.unfocus_text_inputs(|input| Some(input) != node);
+        self.unfocus_text_edits(|input| Some(input) != node);
         let focused = names().focused;
         if let Some(before) = self.event_manager.get_focused_node().filter(|&before| Some(before) != node) {
             self.set_prop_interned(before, focused, AbstractValue::Bool(false));
@@ -29,7 +29,7 @@ impl RmlEngine {
     }
 
     /// Move the focus to the next stop (the previous one if `backwards`), from the first (the
-    /// last) when nothing has it. A TextInput gets it with its text selected.
+    /// last) when nothing has it. A TextEdit gets it with its text selected.
     pub fn focus_next(&mut self, backwards: bool) {
         let stops = self.tab_stops();
         let current = self.event_manager.get_focused_node().and_then(|node| stops.iter().position(|&stop| stop == node));
@@ -43,21 +43,18 @@ impl RmlEngine {
             return;
         };
         self.focus_node(Some(node));
-        if self.get_node(node).is_some_and(|n| n.node_type == ItemTypeEnum::TextInput) {
-            let length = self.get_string_prop_nid(node, "text", String::new()).chars().count() as f32;
-            self.set_prop_nid(node, "selection_anchor", AbstractValue::Number(0.0));
-            self.set_prop_nid(node, "cursor_pos", AbstractValue::Number(length));
-            self.set_prop_nid(node, "has_selection", AbstractValue::Bool(length > 0.0));
+        if self.get_node(node).is_some_and(|n| n.node_type == ItemTypeEnum::TextEdit) {
+            self.edit_select_all_nid(node);
         }
     }
 
     /// Before a key goes to the focused node. A button hidden since, or behind a dialog, must
-    /// not be pressed: it loses the focus. (A TextInput keeps it, as the app gave it.)
+    /// not be pressed: it loses the focus. (A TextEdit keeps it, as the app gave it.)
     pub(crate) fn check_focus(&mut self) {
         let Some(focused) = self.event_manager.get_focused_node() else {
             return;
         };
-        let is_button = self.is_tab_stop(focused) && self.get_node(focused).is_some_and(|n| n.node_type != ItemTypeEnum::TextInput);
+        let is_button = self.is_tab_stop(focused) && self.get_node(focused).is_some_and(|n| n.node_type != ItemTypeEnum::TextEdit);
         if is_button && !self.tab_stops().contains(&focused) {
             self.focus_node(None);
         }
@@ -77,7 +74,7 @@ impl RmlEngine {
     }
 
     fn is_tab_stop(&self, node: NodeId) -> bool {
-        let is_input = self.get_node(node).is_some_and(|n| n.node_type == ItemTypeEnum::TextInput);
+        let is_input = self.get_node(node).is_some_and(|n| n.node_type == ItemTypeEnum::TextEdit);
         let mut ancestors = std::iter::successors(Some(node), |&n| self.get_node(n).and_then(|n| n.parent));
         self.bool_of(node, names().tab_stop, is_input) && ancestors.all(|n| self.bool_of(n, names().tab_stop, true))
     }

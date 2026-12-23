@@ -1,19 +1,22 @@
 //! The time spent on tasks, by report. A report is a name, a description, a file of the times
-//! and a file of the tasks. Four screens, in `screens/`:
+//! and a file of the tasks. Five screens, in `screens/`:
 //! - `Reports`: the reports (reports/reports.toml), to open, create and edit;
 //! - `Tracker`: the tasks of a report and the clock, which adds sessions to the times;
 //! - `Times`: the files of the times of a report, in a sheet;
+//! - `TimesChart`: those times as a chart, opened from `Times`;
 //! - `SettingsPage`: the language, the theme, the version (parametres.toml).
 //!
 //! The files are in the current directory: `parametres.toml` and `reports/` (see
 //! `tab_file.rs`).
 
 mod dates;
+mod series;
 mod settings;
 mod tab_file;
 mod times;
 
 use dates::*;
+use series::*;
 use macroquad::prelude::*;
 use rml_core::prelude::*;
 use rml_macros::rml;
@@ -42,8 +45,9 @@ async fn main() {
             anchors: fill
             color: $.palette.background
 
-            // The screen shown: "reports", "tracker", "times" or "settings"; and the one "times" goes
-            // back to. Each is created when shown and removed after: what outlives it is here.
+            // The screen shown: "reports", "tracker", "times", "chart" or "settings"; and the one
+            // "times" goes back to. Each is created when shown and removed after: what outlives
+            // it is here.
             string screen: "reports"
             string back: "reports"
 
@@ -70,35 +74,36 @@ async fn main() {
                 id: settings
                 file: "parametres.toml"
                 string language: ""
-                string theme: "dracula"
+                string theme: "system"
                 string icons: ""
                 string font_family: ""
                 string text_size: ""
 
                 on_ready: {
                     $.settings.apply_theme();
-                    $.settings.apply_font();
-                    $.settings.apply_size();
                     engine.set_icon_theme(&$.settings.icons);
                 }
                 on_text_size_changed: $.settings.apply_size()
 
-                // The texts are made for 15 pixels (the font_size of most): scaled to the size
-                // chosen, else to that of the desktop.
+                // The texts are made for the font_size_md of the palette (that of the desktop
+                // with the theme of the system): scaled to the size chosen, else to that of
+                // the desktop.
                 fn apply_size() {
                     let chosen = $.settings.text_size.parse::<f32>().ok().map(|pt| pt * 96.0 / 72.0);
-                    let px = chosen.or_else(desktop_font_size).unwrap_or(15.0);
-                    engine.set_text_scale(px / 15.0);
+                    let px = chosen.or_else(desktop_font_size).unwrap_or($.palette.font_size_md);
+                    engine.set_text_scale(px / $.palette.font_size_md);
                 }
                 on_language_changed: engine.set_language(language(&$.settings.language))
                 on_theme_changed: $.settings.apply_theme()
                 on_icons_changed: engine.set_icon_theme(&$.settings.icons)
                 on_font_family_changed: $.settings.apply_font()
 
-                // The font chosen, else that of the system, else Noto Sans, built in.
+                // The font chosen, else that of the desktop, else the sans-serif of the
+                // system, else Noto Sans, built in.
                 fn apply_font() {
                     let family = $.settings.font_family;
                     let loaded = (!family.is_empty() && engine.load_system_font("ui", &family))
+                        || (family.is_empty() && engine.load_system_ui_font("ui"))
                         || engine.load_system_font("ui", "sans-serif");
                     if !loaded {
                         let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
@@ -107,12 +112,15 @@ async fn main() {
                     engine.set_default_font("ui");
                 }
 
+                // Then the size of the texts, made for the font_size_md of the theme, and the
+                // font: that of the desktop which the theme of the system sets.
                 fn apply_theme() {
-                    match $.settings.theme.as_str() {
-                        "alucard" => $.palette.preset_alucard(),
-                        "warm" => $.palette.preset_warm(),
-                        _ => $.palette.preset_dracula(),
+                    // A theme of Palette (ThemeSystemSelector), else that of the system.
+                    if !$.palette.preset($.settings.theme.clone()) {
+                        $.palette.preset_system();
                     }
+                    $.settings.apply_size();
+                    $.settings.apply_font();
                 }
             }
 
@@ -129,6 +137,7 @@ async fn main() {
             // The frame of the window, drawn here (rml_core with the feature `borderless`).
             BorderlessWindow {
                 title: tr("Suivi du temps")
+                icon: "chronometer"
 
                 Loader {
                     id: reports_loader
@@ -165,7 +174,20 @@ async fn main() {
                     active: $.root.screen == "times"
                     on_loaded: $.times_page.open($.root.report, $.root.times_file)
 
-                    Times { id: times_page  on_close: $.root.screen = $.root.back }
+                    Times {
+                        id: times_page
+                        on_close: $.root.screen = $.root.back
+                        on_open_chart: $.root.screen = "chart"
+                    }
+                }
+
+                Loader {
+                    id: chart_loader
+                    anchors: fill
+                    active: $.root.screen == "chart"
+                    on_loaded: $.chart_page.open($.root.report, $.root.times_file)
+
+                    TimesChart { id: chart_page  on_close: $.root.screen = "times" }
                 }
 
                 Loader {
@@ -186,9 +208,6 @@ async fn main() {
 
     let names = LANGUAGES.map(|(_, name)| name.to_string()).to_vec();
     engine.attach_table_model("languages", Box::new(Labels(names)));
-
-    let names = THEMES.map(|(_, name)| name.to_string()).to_vec();
-    engine.attach_table_model("themes", Box::new(Labels(names)));
 
     // The texts of the code are in French.
     for (language, texts) in [

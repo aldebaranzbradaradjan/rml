@@ -12,6 +12,8 @@ Rectangle {
     bool show_hscroll: $.flickable_root.content_width  > $.flickable_root.computed_width
     number scroll_step_x: 60
     number scroll_step_y: 60
+    // The space between the scrollbars and the ends of the view (a rounded corner…).
+    number scroll_inset: 0
 
     number _vbar_w: if $.flickable_root.show_vscroll { 12.0 } else { 0.0 }
     number _hbar_h: if $.flickable_root.show_hscroll { 12.0 } else { 0.0 }
@@ -21,14 +23,24 @@ Rectangle {
     // Caller's children go here — before the scrollbars so they render underneath
     Children { id: flickable_root_children }
 
+    // The corner between the two scrollbars: the content doesn't show through it.
+    Rectangle {
+        x: $.flickable_root._view_w
+        y: $.flickable_root._view_h
+        width: $.flickable_root._vbar_w
+        height: $.flickable_root._hbar_h
+        visible: $.flickable_root.show_vscroll && $.flickable_root.show_hscroll
+        color: $.palette_color("surface_hover", Color::from_rgba(240, 241, 246, 255))
+    }
+
     // Vertical scrollbar
     Scrollbar {
         id: flickable_root_vscroll
         horizontal: false
         x: $.flickable_root._view_w
-        y: 0
+        y: $.flickable_root.scroll_inset
         width:  $.flickable_root._vbar_w
-        height: $.flickable_root._view_h
+        height: $.flickable_root._view_h - 2.0 * $.flickable_root.scroll_inset
         visible: $.flickable_root.show_vscroll
         value:        $.flickable_root.content_y
         page_size:    $.flickable_root._view_h
@@ -40,9 +52,9 @@ Rectangle {
     Scrollbar {
         id: flickable_root_hscroll
         horizontal: true
-        x: 0
+        x: $.flickable_root.scroll_inset
         y: $.flickable_root._view_h
-        width:  $.flickable_root._view_w
+        width:  $.flickable_root._view_w - 2.0 * $.flickable_root.scroll_inset
         height: $.flickable_root._hbar_h
         visible: $.flickable_root.show_hscroll
         value:        $.flickable_root.content_x

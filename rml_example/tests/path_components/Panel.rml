@@ -1,0 +1,17 @@
+// A component with nodes inside nodes, for the test of `$.instance.node.prop` paths
+// (regression_tests.rs).
+Node {
+    id: panel
+    number size: 1
+    Rectangle {
+        id: panel_header
+        height: 20
+        Text { id: panel_header_title  text: "title" }
+    }
+    // A property and a node of the same name: `$.p.body` is the property.
+    number body: 7
+    Rectangle { id: panel_body  height: 50 }
+    fn title_length() -> f32 {
+        $.this.header.title.text.len() as f32
+    }
+}

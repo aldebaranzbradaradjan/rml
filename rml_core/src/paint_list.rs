@@ -26,9 +26,15 @@ pub(crate) enum PaintOp {
     /// draw the texture in the node's box, with its rounded corners.
     RoundedClip(NodeId),
     EndRoundedClip(NodeId),
+    /// Draw the node and what comes until the matching [`PaintOp::EndLayer`] into a texture
+    /// (`layer`), where the `cut` Rectangles erase; then the shadow of what is left, and the
+    /// texture.
+    /// With the opacity of the node, for its shadow.
+    Layer(NodeId, f32),
+    EndLayer(NodeId, f32),
 }
 
-/// A node that takes the mouse events (a MouseArea or a TextInput), as drawn.
+/// A node that takes the mouse events (a MouseArea or a TextEdit), as drawn.
 #[derive(Clone, Copy, Debug)]
 struct Hit {
     node: NodeId,
@@ -71,7 +77,7 @@ impl RmlEngine {
             match op {
                 PaintOp::Node(nid, _) => {
                     let takes_mouse = self.arena.get_node(nid).is_some_and(|node| {
-                        matches!(node.node_type, ItemTypeEnum::MouseArea | ItemTypeEnum::TextInput)
+                        matches!(node.node_type, ItemTypeEnum::MouseArea | ItemTypeEnum::TextEdit)
                     });
                     if takes_mouse && self.is_node_enabled(nid) {
                         list.hits.push(Hit { node: nid, clip: clips.last().copied() });
@@ -84,6 +90,7 @@ impl RmlEngine {
                 PaintOp::EndClip | PaintOp::EndRoundedClip(_) => {
                     clips.pop();
                 }
+                PaintOp::Layer(..) | PaintOp::EndLayer(..) => {}
             }
         }
         list.seen = Some(self.changes);
@@ -122,6 +129,10 @@ impl RmlEngine {
             if !overlay && z > 0.0 {
                 continue;
             }
+            let layer = self.bool_of(nid, n.layer, false);
+            if layer {
+                ops.push(PaintOp::Layer(nid, opacity));
+            }
             ops.push(PaintOp::Node(nid, opacity));
             let clip = self.bool_of(nid, n.clip, false);
             if clip && self.number_of(nid, n.radius, 0.0) > 0.0 {
@@ -141,10 +152,13 @@ impl RmlEngine {
                     ops.push(PaintOp::EndClip);
                 }
             }
+            if layer {
+                ops.push(PaintOp::EndLayer(nid, opacity));
+            }
         }
     }
 
-    /// The enabled MouseAreas and TextInputs under the point (`x`, `y`) of the window, the
+    /// The enabled MouseAreas and TextEdits under the point (`x`, `y`) of the window, the
     /// one drawn on top first: in a box clipped by an ancestor, only the part shown counts.
     pub fn nodes_at(&mut self, x: f32, y: f32) -> Vec<NodeId> {
         self.refresh_paint_list();
@@ -225,6 +239,37 @@ mod tests {
         };
         assert_eq!(names(&mut engine, 25.0, 25.0), ["in_overlay", "last", "clipped"]);
         assert_eq!(names(&mut engine, 75.0, 75.0), ["in_overlay", "last"]);
+    }
+
+    #[test]
+    fn a_layer_holds_its_node_and_its_subtree() {
+        use ItemTypeEnum::{Node, Rectangle};
+        let all = [0.0, 0.0, 100.0, 100.0];
+        let mut engine = tree(&[
+            ("root", Node, None, 0.0, false, all),
+            ("shape", Node, Some("root"), 0.0, false, all),
+            ("white", Rectangle, Some("shape"), 0.0, false, all),
+            ("hole", Rectangle, Some("shape"), 0.0, false, all),
+            ("after", Rectangle, Some("root"), 0.0, false, all),
+        ]);
+        let shape = engine.get_node_id("shape").unwrap();
+        engine.create_property(shape, "opacity", AbstractValue::Number(0.5));
+        engine.create_property(shape, "layer", AbstractValue::Bool(true));
+        let node = |name: &str, opacity| PaintOp::Node(engine.get_node_id(name).unwrap(), opacity);
+        let expected = [
+            PaintOp::Layer(shape, 0.5),
+            node("shape", 0.5),
+            node("white", 0.5),
+            node("hole", 0.5),
+            PaintOp::EndLayer(shape, 0.5),
+            node("after", 1.0),
+        ];
+        engine.refresh_paint_list();
+        assert_eq!(engine.paint.ops, expected);
+        // Not a clip: what it holds takes the mouse everywhere.
+        engine.set_property_of_node("shape", "layer", AbstractValue::Bool(false));
+        engine.refresh_paint_list();
+        assert!(!engine.paint.ops.contains(&PaintOp::Layer(shape, 0.5)));
     }
 
     #[test]

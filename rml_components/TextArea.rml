@@ -1,0 +1,195 @@
+
+// A text of several lines the user edits: a field of a form that grows with its text, or a
+// fixed box that scrolls, a document, a log.
+//
+// Without a height, it grows with its text from `min_lines` to `max_lines` rows (0: no
+// limit), then scrolls. With `model`, it shows and edits the lines of that model (one row a
+// line, role `text`), which the application or a thread may fill: with `follow`, it stays
+// at the end of the text as lines come, unless the user scrolled up. Without a model, its
+// text is in `text`.
+//
+// Enter breaks the line, Ctrl+Enter submits (`submit`), Escape cancels (`cancel`). Tab
+// moves the focus, unless `tab_inserts`.
+Rectangle {
+    id: text_area_root
+    width: 300
+    height: {
+        let row = $.text_area_root.font_size * 1.2;
+        let content = $.text_area_root_input.content_height;
+        let shown = content.max($.text_area_root.min_lines * row);
+        let shown = if $.text_area_root.max_lines > 0.0 { shown.min($.text_area_root.max_lines * row) } else { shown };
+        shown + 2.0 * $.text_area_root.padding
+    }
+    color: if $.text_area_root.enabled { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
+        else { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
+
+    radius: $.palette_number("radius_sm", 4.0)
+    border_width: if $.text_area_root_input.focused { 2.0 } else { 1.0 }
+    border_color: if !$.text_area_root.enabled { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+        else if $.text_area_root_input.focused { $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255)) }
+        else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+    animate border_width: 100
+    animate border_color: 100
+    shadow_blur: 5
+    shadow_spread: if $.text_area_root_input.focused { 1.0 } else { -2.0 }
+    animate shadow_spread: 100
+    shadow_y: if $.text_area_root.enabled { 5.0 } else { 3.0 }
+
+    string text: ""
+    string placeholder: ""
+    // The model of its lines ("": its own, in `text`).
+    string model: ""
+    number font_size: $.palette_number("font_size_md", 15.0)
+    number padding: 8
+    number min_lines: 3
+    number max_lines: 8
+    // "word", "anywhere" or "none" (a line wider than the box scrolls sideways).
+    string wrap: "word"
+    bool read_only: false
+    bool follow: false
+    bool tab_inserts: false
+    color text_color: if $.text_area_root.enabled { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
+        else { $.palette_color("text_disabled", Color::from_rgba(184, 184, 196, 255)) }
+
+    color placeholder_color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
+    signal submit
+    signal cancel
+    bool focused: $.text_area_root_input.focused
+    // Where the cursor is (from 0), and how many lines there are.
+    number cursor_line: $.text_area_root_input.cursor_line
+    number cursor_col: $.text_area_root_input.cursor_col
+    number line_count: $.text_area_root_input.line_count
+
+    fn focus() {
+        engine.set_focused_node($.text_area_root_input.id);
+    }
+
+    fn select_all() {
+        engine.edit_select_all($.text_area_root_input.id);
+    }
+
+    fn refocus() {
+        engine.set_focused_node($.text_area_root_input.id);
+    }
+
+    fn cut() {
+        engine.edit_cut($.text_area_root_input.id);
+    }
+
+    fn copy() {
+        engine.edit_copy($.text_area_root_input.id);
+    }
+
+    fn paste() {
+        engine.edit_paste($.text_area_root_input.id);
+    }
+
+    fn undo() {
+        engine.edit_undo($.text_area_root_input.id);
+    }
+
+    fn redo() {
+        engine.edit_redo($.text_area_root_input.id);
+    }
+
+    // The whole text, that of the model too.
+    fn full_text() -> String {
+        engine.edit_text($.text_area_root_input.id)
+    }
+
+    TextEdit {
+        id: text_area_root_input
+        anchors: fill
+        margins: $.text_area_root.padding
+        multiline: true
+        model_name: $.text_area_root.model
+        text: $.text_area_root.text
+        wrap: { $.text_area_root.wrap.clone() }
+        placeholder: $.text_area_root.placeholder
+        placeholder_color: $.text_area_root.placeholder_color
+        color: $.text_area_root.text_color
+        selection_color: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); Color::new(c.r, c.g, c.b, 0.3_f32) }
+        font_size: $.text_area_root.font_size
+        read_only: $.text_area_root.read_only
+        follow: $.text_area_root.follow
+        keeps_tab: $.text_area_root.tab_inserts
+        on_text_changed: $.text_area_root.text = $.text_area_root_input.text.clone()
+        on_submit: emit(engine, $.text_area_root.id, "submit")
+        on_key_pressed: {
+            use macroquad::prelude::KeyCode;
+            if get_key_event!(engine) == Some(KeyCode::Escape) {
+                emit(engine, $.text_area_root.id, "cancel");
+            }
+        }
+    }
+
+    // The scroll bars, in the padding: shown when the text is taller (wider) than the box.
+    Scrollbar {
+        id: text_area_root_vsb
+        x: $.text_area_root.computed_width - $.text_area_root.padding
+        y: $.text_area_root.padding
+        width: $.text_area_root.padding - 1.0
+        height: $.text_area_root.computed_height - 2.0 * $.text_area_root.padding
+        color: Color::from_rgba(0, 0, 0, 0)
+        visible: $.text_area_root_input.content_height > $.text_area_root_input.computed_height + 0.5
+        value: $.text_area_root_input.scroll_y
+        page_size: $.text_area_root_input.computed_height
+        content_size: $.text_area_root_input.content_height
+        on_value_changed: $.text_area_root_input.scroll_y = $.text_area_root_vsb.value
+    }
+
+    Scrollbar {
+        id: text_area_root_hsb
+        horizontal: true
+        x: $.text_area_root.padding
+        y: $.text_area_root.computed_height - $.text_area_root.padding
+        width: $.text_area_root.computed_width - 2.0 * $.text_area_root.padding
+        height: $.text_area_root.padding - 1.0
+        color: Color::from_rgba(0, 0, 0, 0)
+        visible: $.text_area_root_input.content_width > $.text_area_root_input.computed_width + 0.5
+        value: $.text_area_root_input.scroll_x
+        page_size: $.text_area_root_input.computed_width
+        content_size: $.text_area_root_input.content_width + 2.0
+        on_value_changed: $.text_area_root_input.scroll_x = $.text_area_root_hsb.value
+    }
+
+    // The right button: the context menu, at the click.
+    MouseArea {
+        id: text_area_root_menu_area
+        anchors: fill
+        accepted_buttons: right
+        on_click: {
+            let (mx, my) = engine.get_mouse_position();
+            $.text_area_root.refocus();
+            let (menu_w, menu_h) = ($.text_area_root_ctx_menu.width, $.text_area_root_ctx_menu.height);
+            let (win_w, win_h) = (::macroquad::prelude::screen_width(), ::macroquad::prelude::screen_height());
+            let x = if mx + menu_w <= win_w { mx } else if mx >= menu_w { mx - menu_w } else { (win_w - menu_w).max(0.0) };
+            let y = if my + menu_h <= win_h { my } else if my >= menu_h { my - menu_h } else { (win_h - menu_h).max(0.0) };
+            $.text_area_root_ctx_menu.visible = true;
+            $.text_area_root_ctx_menu.x = x - $.text_area_root.computed_x;
+            $.text_area_root_ctx_menu.y = y - $.text_area_root.computed_y;
+        }
+    }
+
+    // Any click outside the menu closes it.
+    MouseArea {
+        id: text_area_root_ctx_dismiss
+        z_index: 1
+        enabled: $.text_area_root_ctx_menu.visible
+        x: -9000
+        y: -9000
+        width: 18000
+        height: 18000
+        consume_mouse_wheel: true
+        accepted_buttons: all
+        on_click: $.text_area_root_ctx_menu.visible = false
+    }
+
+    ContextMenu {
+        id: text_area_root_ctx_menu
+        z_index: 1
+        on_cut_chosen_changed: { $.text_area_root.refocus(); $.text_area_root.cut(); }
+        on_copy_chosen_changed: { $.text_area_root.refocus(); $.text_area_root.copy(); }
+        on_paste_chosen_changed: { $.text_area_root.refocus(); $.text_area_root.paste(); }
+    }
+}

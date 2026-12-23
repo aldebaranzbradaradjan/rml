@@ -699,6 +699,69 @@ async fn main() {
     }
 
     // -----------------------------------------------------------------------
+    // Scene – polyline
+    // Lines through points, antialiased: a curve filled under it (an area
+    // chart), a line with a gap where a value is missing, a sharp corner cut by
+    // the miter limit, a line thinner than a pixel, and one in a rounded clip.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Polyline {
+                    id: area
+                    x: 20  y: 20  width: 360  height: 100
+                    points: "0,80 60,40 120,60 180,10 240,50 300,30 360,70"
+                    line_width: 3
+                    color: rgba(80, 160, 255, 255)
+                    fill_color: rgba(80, 160, 255, 80)
+                }
+                Polyline {
+                    id: gap
+                    x: 20  y: 140  width: 170  height: 60
+                    points: "0,50 40,10 80,40 - 120,20 170,50"
+                    line_width: 2
+                    color: rgba(255, 200, 0, 255)
+                }
+                Polyline {
+                    id: sharp
+                    x: 210  y: 140  width: 170  height: 60
+                    points: "0,55 85,5 170,55"
+                    line_width: 6
+                    color: rgba(255, 90, 90, 255)
+                }
+                Polyline {
+                    id: thin
+                    x: 20  y: 220  width: 170  height: 60
+                    points: "0,60 170,0"
+                    line_width: 0.5
+                    color: rgba(255, 255, 255, 255)
+                }
+                Rectangle {
+                    id: rounded
+                    x: 210  y: 220  width: 170  height: 60
+                    radius: 12
+                    clip: true
+                    color: rgba(50, 50, 70, 255)
+                    Polyline {
+                        id: clipped
+                        anchors: fill
+                        points: "-10,50 60,0 120,60 180,10"
+                        line_width: 4
+                        color: rgba(120, 230, 120, 255)
+                        fill_color: rgba(120, 230, 120, 255)
+                    }
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "polyline",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
     // Scene – nested_clip
     // A clipped node inside a clipped node: the content drawn after the inner
     // clipped node must still be clipped by the outer one.

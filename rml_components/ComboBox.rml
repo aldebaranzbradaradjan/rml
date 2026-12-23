@@ -1,7 +1,9 @@
 Rectangle {
     id: root_combo
     width: 160
-    height: 32
+    height: $.palette_number("field_height", 36.0)
+    // The height of a row of the list.
+    number item_height: $.palette_number("item_height", 30.0)
     radius: $.palette_number("radius_sm", 4.0)
     color: if $.root_combo.open || $.root_combo.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
         else { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
@@ -33,16 +35,44 @@ Rectangle {
     on__current_changed: $.root_combo.show_current()
 
     fn show_current() {
-        let (row, view) = ($.root_combo._current, $.root_combo_drop.height);
+        let (row, view) = ($.root_combo._current, $.root_combo.view_height());
         if row < 0.0 || view <= 0.0 { return; }
-        let top = row * 30.0;
-        let scroll = $.root_combo._scroll.min(top).max(top + 30.0 - view);
+        let top = row * $.root_combo.item_height;
+        let scroll = $.root_combo._scroll.min(top).max(top + $.root_combo.item_height - view);
         $.root_combo.scroll_to(scroll);
     }
 
+    // The height of the list, and of what it shows: from the rows of the model, not from the
+    // layout, which a list never shown hasn't measured yet.
+    fn list_height() -> f32 {
+        engine.model_row_count(&$.root_combo.model_name) as f32 * $.root_combo.item_height
+    }
+
+    fn view_height() -> f32 {
+        $.root_combo.list_height().min($.root_combo.max_items * $.root_combo.item_height)
+    }
+
     fn scroll_to(y: f32) {
-        let max = ($.root_combo_rep.computed_height - $.root_combo_drop.height).max(0.0);
+        let max = ($.root_combo.list_height() - $.root_combo.view_height()).max(0.0);
         $.root_combo._scroll = y.clamp(0.0, max);
+    }
+
+    // The row of the item selected: `selected_index` when it is still that item, else the
+    // first item of the text `selected` (which the app may have set); -1: none.
+    fn selected_row() -> f32 {
+        let (selected, index) = ($.root_combo.selected, $.root_combo.selected_index);
+        if selected.is_empty() { return -1.0; }
+        if index >= 0.0 && $.root_combo.label(index) == selected { return index; }
+        let count = engine.model_row_count(&$.root_combo.model_name);
+        (0..count).find(|&row| $.root_combo.label(row as f32) == selected).map_or(-1.0, |row| row as f32)
+    }
+
+    // Opened with the item selected in the middle of what the list shows.
+    fn scroll_to_selected() {
+        let row = $.root_combo.selected_row();
+        if row < 0.0 { $.root_combo.scroll_to(0.0); return; }
+        let view = $.root_combo.view_height();
+        $.root_combo.scroll_to(row * $.root_combo.item_height - (view - $.root_combo.item_height) / 2.0);
     }
 
     // With the keyboard: Tab, then Enter, Space or an arrow opens it; the arrows move, Enter
@@ -84,10 +114,10 @@ Rectangle {
             KeyCode::Enter | KeyCode::KpEnter | KeyCode::Space | KeyCode::Up | KeyCode::Down if !$.root_combo.open => {
                 if pressed {
                     // On the item selected, which the app may have set by its text.
-                    let selected = $.root_combo.selected;
-                    let row = (0..count).find(|&row| $.root_combo.label(row as f32) == selected);
+                    let row = $.root_combo.selected_row();
                     $.root_combo.open = true;
-                    $.root_combo._current = row.unwrap_or(0) as f32;
+                    $.root_combo.scroll_to_selected();
+                    $.root_combo._current = row.max(0.0);
                 }
             }
             _ if !$.root_combo.open => {}
@@ -120,7 +150,7 @@ Rectangle {
         // Cut before the arrow when too long.
         max_width: $.root_combo.computed_width - 10.0 - 32.0
         elide: right
-        font_size: 15
+        font_size: $.palette_number("font_size_md", 15.0)
         text: if $.root_combo.selected.is_empty() { $.root_combo.placeholder } else { $.root_combo.selected }
         color: if $.root_combo.selected.is_empty() { $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255)) }
             else { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
@@ -146,10 +176,7 @@ Rectangle {
             $.root_combo._current = -1.0;
             $.root_combo.open = !$.root_combo.open;
             // Opened on the item selected.
-            let (selected, count) = ($.root_combo.selected, engine.model_row_count(&$.root_combo.model_name));
-            if let Some(row) = (0..count).find(|&row| $.root_combo.label(row as f32) == selected) {
-                $.root_combo.scroll_to(row as f32 * 30.0 - ($.root_combo_drop.height - 30.0) / 2.0);
-            }
+            if $.root_combo.open { $.root_combo.scroll_to_selected(); }
             $.root_combo.focus();
         }
         on_mouse_enter: $.root_combo.hovered = true
@@ -162,7 +189,7 @@ Rectangle {
         visible: $.root_combo.open
         anchors: left | right
         y: $.root_combo.height + 2.0
-        height: $.root_combo_rep.computed_height.min($.root_combo.max_items * 30.0)
+        height: $.root_combo_rep.computed_height.min($.root_combo.max_items * $.root_combo.item_height)
         clip: true
         color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
         border_width: 1
@@ -181,8 +208,8 @@ Rectangle {
 
             Rectangle {
                 id: root_combo_item
-                height: 30
-                y: $.this.index * 30.0
+                height: $.root_combo.item_height
+                y: $.this.index * $.root_combo.item_height
                 anchors: left | right
                 color: if $.root_combo._current == $.this.index {
                         let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255));
@@ -194,7 +221,7 @@ Rectangle {
                     left_margin: 10
                     max_width: $.root_combo.computed_width - 20.0
                     elide: right
-                    font_size: 15
+                    font_size: $.palette_number("font_size_md", 15.0)
                     color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
                     text: $.root_combo_rep.model.label
                 }
@@ -216,7 +243,7 @@ Rectangle {
             on_mouse_wheel: {
                 let (_, dy) = ::macroquad::input::mouse_wheel();
                 if dy != 0.0 {
-                    $.root_combo.scroll_to($.root_combo._scroll - dy.signum() * 3.0 * 30.0);
+                    $.root_combo.scroll_to($.root_combo._scroll - dy.signum() * 3.0 * $.root_combo.item_height);
                 }
             }
         }

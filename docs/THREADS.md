@@ -1,20 +1,22 @@
 # Threads dans RML : état des lieux et pistes
 
-Notes du 2026-12-17, pour un futur travail. **Rien n'est implémenté** : le sujet est mis de côté.
-Code lu : commit `a89db0b`, plus les modifications non commitées de ce jour-là.
+Notes du 2026-12-17 (état des lieux, mesures, pistes). **Mise à jour du 2026-12-20** : la piste 1 est
+implémentée, sous une autre forme que celle esquissée ici au départ : voir
+[ThreadRunner et propriétés `mutex`](#threadrunner-et-propriétés-mutex-implémenté).
 
 ## En bref
 
 - Tout le moteur tourne sur un seul thread.
 - Pour une UI classique, le paralléliser rapporte peu : le premier coût CPU est le texte.
 - Le plus utile serait de ne jamais bloquer l'UI (travail en arrière-plan), puis d'accélérer le texte.
-- Une app peut déjà threader son travail avec un canal (voir plus bas), avec des limites.
+- Une app peut threader son travail avec un `ThreadRunner` et des propriétés `mutex` (implémenté, voir plus bas),
+  ou à la main avec un canal.
 
 ## État actuel
 
 - **Frame**, en série : `process_events` (événements, callbacks et bindings, animations, timers) → `draw_root`
   (mise en page, liste de dessin, dessin) → `next_frame`. Un handler ou un `data()` de modèle lent fige la fenêtre.
-- **Aucune entrée depuis un autre thread** : ni canal, ni `post`.
+- **Entrée depuis un autre thread** : seulement par les ThreadRunners et les propriétés `mutex` (2026-12-20).
 - **`RmlEngine` n'est pas `Send`** : seul blocage, `Box<dyn RmlTableModel>` (`rml_core/src/model.rs`).
 - **`RmlEngine` n'est pas `Sync`** : le même trait, plus `frames: RefCell` et `depth: Cell` de `Bindings`
   (`rml_core/src/binding.rs`), qui notent ce que lit un binding.
@@ -111,44 +113,174 @@ Limites :
   `Arc<Mutex<…>>`, puis `virtual_list_refresh` ou `virtual_grid_refresh` ;
 - panic du thread, erreurs et annulation sont à la charge de l'app.
 
-## Piste 1 : un nœud `ThreadRunner`
+## ThreadRunner et propriétés `mutex` (implémenté)
 
-Un type intégré, comme `Timer` : un composant `.rml` ne suffit pas, le macro doit générer le passage entre threads.
-Syntaxe proposée, pas encore validée :
+Implémenté le 2026-12-20 (`rml_core/src/thread.rs`, `rml_macros`, tests `rml_example/tests/thread_tests.rs`).
+Un ThreadRunner peut durer : la liaison avec un appareil, de la connexion à la déconnexion.
+
+### Exemple
 
 ```rust
 ThreadRunner {
-    id: import_job
-    // Thread UI, à chaque start()
-    input: ($.root.path.clone(), $.root.year)
-    // Autre thread : ni `$` ni `engine` ; `input` et `job` fournis
+    id: radar
+
+    mutex string port
+    mutex string state
+    mutex string command
+    mutex string result
+    signal connected
+    signal sended
+
     run: {
-        let (path, year) = input;
-        let rows = import(&path, year, |p| job.progress(p), || job.cancelled())?;
-        Ok(rows)
+        let mut link = Link::open(&$.radar.port)?;
+        $.radar.state = "Radar connected".to_string();
+        $.radar.connected();
+
+        while $.radar.wait() {                      // dort jusqu'à un changement ; false si annulé
+            let mut command = $.radar.command.lock();
+            if command.is_empty() { continue; }     // le continue rend le verrou
+
+            let answer = link.write(&command)?;     // verrou gardé pendant l'échange
+            command.clear();
+            drop(command);                          // verrou rendu
+
+            $.radar.result = answer;
+            $.radar.sended();
+        }
+        Ok(())
     }
-    // Thread UI : `result` ou `error` fournis
-    on_done: engine.attach_table_model("rows", Box::new(Rows(result)))
-    on_error: $.root.message = error
+
+    on_sended: $.root.last = $.radar.result.clone()
+    on_error: $.root.connection_error = error.clone()
 }
 ```
 
-- Méthodes `start()` et `cancel()` ; propriétés `running` et `progress`, lisibles par les bindings.
-- `input` et `result` : n'importe quel type `Send`, sans passer par `AbstractValue`.
-- `$` dans `run` : erreur de compilation qui renvoie vers `input`.
-- Une erreur ou un panic va dans `on_error` ; `running` repasse toujours à `false`.
-- Annulation coopérative. `start()` pendant un travail annule l'ancien : seul le dernier résultat compte.
-- Nœud supprimé (`Loader` fermé) : travail annulé, résultat ignoré.
+Côté interface : `$.radar.start()` (connexion), `$.radar.command = "IDENT".to_string()`, `$.radar.cancel()`
+(déconnexion), `$.radar.running` dans les bindings.
 
-À faire :
-1. `rml_core` : `engine.spawn(…)`, et une file de résultats vidée au début de `process_events`. Les modèles n'ont pas
-   besoin d'être `Send`.
-2. `rml_types` : le type et ses propriétés.
-3. `rml_macros` : `input`, `run`, `on_done`, `on_error`, les méthodes, l'interdiction du `$`.
-4. Tests : résultat, erreur, panic, annulation, relance, nœud supprimé.
+### Le nœud
 
-Pour une v1 : un thread par travail, sans pool, et refus dans un `Repeater`. Ensuite : `auto: true` (relancer quand
-`input` change). À part : wasm, où `std::thread` ne marche pas.
+- `run: { … }` s'exécute dans un thread à chaque `start()`. Il renvoie un `ThreadResult`
+  (`Result<(), Box<dyn Error + Send + Sync>>`) : `?` accepte n'importe quelle erreur.
+- `start()` relance : le run d'avant est annulé et sa fin ignorée (seul le dernier compte). `cancel()` annule.
+- `running` (bool) : de `start()` à la fin de `run`, quelle qu'elle soit. Il repasse toujours à `false`,
+  aussi après une erreur ou un panic.
+- `on_done` : `run` a renvoyé `Ok`. `on_error` : erreur ou panic ; la variable `error` (et la propriété
+  `error`) dit pourquoi (`"panic: …"` pour un panic). Sans `on_error`, l'erreur est écrite sur stderr.
+- Nœud supprimé (`Loader` fermé), ou moteur détruit : le run est annulé, sa fin ignorée.
+- Refusé dans le délégué d'un `Repeater` (erreur de compilation).
+
+### Dans `run`
+
+Le code tourne dans un autre thread : ni `engine` ni les propriétés ordinaires (erreur de compilation
+claire pour les deux). Il a :
+
+| Écriture | Effet |
+|---|---|
+| `$.n.x` | lecture d'une propriété `mutex`, verrou court |
+| `$.n.x = v;`, `$.n.x += v;`… | écriture, verrou court ; lire-modifier-écrire sous un seul verrou |
+| `let g = $.n.x.lock();` | garde : verrou tenu jusqu'à la fin de `g` (fin du bloc, `?`, `continue`, `drop(g)`, panic) ; `g` se déréférence vers la valeur (`String`, `f32`, `bool`, `Color`), une modification est publiée au relâchement |
+| `$.this.wait()` | dort jusqu'à un changement d'une propriété `mutex` (de n'importe quel nœud, par n'importe quel thread) depuis le dernier `wait()`, ou l'annulation ; renvoie `false` si annulé. Aucun changement n'est manqué (compteur de versions) |
+| `$.this.wait_timeout(ms)` | pareil, au plus `ms` millisecondes |
+| `$.this.cancelled()` | annulé ? |
+| `$.n.signal()` | émet le signal ; ses handlers s'exécutent sur le thread de l'interface |
+
+`$.n.signal()` marche aussi hors de `run` (c'est `emit(engine, …)`).
+
+### Les propriétés `mutex`
+
+- `mutex string port`, `mutex number n: 3`… : `number`, `bool`, `string`, `color`, sur n'importe quel nœud.
+  La valeur est facultative (celle du type par défaut), comme pour toute propriété typée désormais
+  (`string name`).
+- Deux copies : celle du moteur (bindings, handlers, dessin) et une valeur partagée (`Arc<Mutex<…>>`)
+  pour les threads.
+- Écriture d'un thread : dans la valeur partagée, puis postée **avec la valeur écrite** ; au début du
+  `process_events` suivant, chaque valeur est recopiée dans le moteur, dans l'ordre, et les bindings et
+  `on_x_changed` s'exécutent avant la suivante : trois écritures dans la même frame donnent trois appels de
+  `on_x_changed`, chacun avec sa valeur. Un signal est traité à sa place dans cette suite : son handler voit
+  les propriétés comme le thread les a laissées en l'émettant (`on_sended` lit la réponse de *son* envoi).
+  À la fin, le moteur s'aligne sur la valeur partagée (une écriture de l'interface a pu passer entre deux).
+- Écriture de l'interface : dans le moteur tout de suite, et dans la valeur partagée si aucun thread ne
+  la tient ; sinon à la frame où elle est libre, après les écritures des threads : écrite après la prise
+  du verrou, elle gagne. **L'interface n'attend jamais un verrou.**
+- Relire la propriété depuis le thread qui tient sa garde l'attendrait pour toujours : ça panique avec un
+  message clair (donc `on_error`).
+- Deux threads peuvent se parler par les propriétés `mutex` d'un nœud commun, `wait()` réveillant l'un
+  quand l'autre écrit.
+
+### Fonctionnement
+
+- `rml_core` : un `Hub` par moteur (file des posts des threads, version des propriétés `mutex` et
+  `Condvar`), une `SharedProp` par propriété `mutex`, un `ThreadJob` par run. `poll_threads()` (appelé par
+  `process_events`, utilisable sans fenêtre dans les tests) recopie les écritures, émet les signaux, termine
+  les runs, puis réessaie les écritures de l'interface en attente.
+- `rml_macros` : `start()` prend les `SharedProp` des propriétés `mutex` que `run` utilise (connues à la
+  compilation) et les déplace dans le thread ; `run` est réécrit (`format::transform_thread_tokens`) :
+  lectures, écritures, gardes, `wait`, signaux.
+
+### Avec le reste
+
+- **Rust hors de RML** : `engine.shared_prop("node", "prop")` donne la `SharedProp` d'une propriété `mutex` à
+  n'importe quel thread Rust (`get`, `set`, `update`, `lock`), ses écritures arrivent comme celles d'un `run`.
+  Pas de `wait()` hors d'un ThreadRunner, et `{id}_start`/`{id}_cancel` ne sont appelables que dans le `rml!`
+  (depuis Rust : une propriété et son `on_x_changed`).
+- **Dans `run`** : du Rust ordinaire, capturé dans un thread : ce qu'il utilise doit être `Send + 'static`
+  (pas de `Rc`). Une fonction RML qui utilise le moteur y est refusée avec un message clair ; une fonction
+  RML pure ou une fonction Rust s'appellent normalement.
+- **Composants** : `mutex` et ThreadRunner marchent dans un fichier de composant (testé), `$.instance.signal()`
+  aussi.
+- **Modèles** : un modèle ordinaire (`attach_table_model`) reste au moteur. Pour qu'un thread le lise et
+  l'écrive, l'attacher partagé : voir « Modèles partagés » ci-dessous.
+- **Annulation coopérative** : une lecture bloquante (port série, socket) ne voit `cancel()` qu'à son retour :
+  lui donner un délai.
+- **async** (btleplug…) : `run` est un thread bloquant ; y créer un petit runtime (`block_on`).
+
+### Modèles partagés
+
+```rust
+engine.attach_shared_model("days", Days(Vec::new()));   // le modèle doit être Send
+```
+
+Une seule copie des données, derrière un verrou ; l'interface et les threads la modifient avec la même
+syntaxe :
+
+```rust
+// dans `run`
+$.days.add("name", day.label(), "count", n as f32);
+let first = $.days.get(0, "count");          // rôle typé par une vue (`model.count: number`)
+$.days.set(0, "name", "lundi");
+$.days.remove(3);
+let n = $.days.row_count();
+$.days.replace(Days(rows));                  // toutes les données d'un coup
+{
+    let mut days = $.days.lock::<Days>();     // le modèle lui-même, sous le verrou
+    days.0.retain(|d| d.1 > 0.0);
+}                                             // relâché : les vues suivent
+
+// dans l'interface : les mêmes `$.days.add/get/set/remove/notify/row_count`, plus `lock` et `replace`
+```
+
+- Chaque opération prend le verrou le temps de l'opération ; `lock()` le garde jusqu'à la fin de sa garde.
+- **L'interface attend le verrou** quand un thread le tient (lecture d'une vue, `get` d'un binding ou d'un
+  handler) : garder les gardes courtes, jamais pendant une lecture sur le port.
+- Les changements faits par un thread sont postés dans la même file que les propriétés et les signaux :
+  les vues suivent à la frame suivante, dans l'ordre, et un handler de signal voit toutes les lignes
+  ajoutées avant lui.
+- Côté interface, `set` ne notifie pas les vues, comme pour tout modèle : `notify(row)` après.
+- Les lignes sont désignées par leur indice : si les deux côtés insèrent ou suppriment, l'indice d'un
+  délégué peut avoir une frame de retard. Pour agir sur une ligne précise, la retrouver sous une garde
+  (par un identifiant de ses données).
+- Utiliser la même garde deux fois depuis le même thread panique avec un message clair ; un modèle
+  attaché avec `attach_table_model` puis utilisé par un thread est signalé sur stderr.
+- Depuis du Rust hors de RML : `engine.shared_model("days")` donne la même poignée (`add`, `get`, `lock`…).
+
+### Limites
+
+- Seuls les `$.n.x` écrits dans `run` sont vus : pas d'accès par nom calculé.
+- Une propriété est un état, pas une file : deux commandes posées dans la même frame, la première est
+  écrasée. Une file (tableau `mutex` avec `push`/`pop`) reste à faire si le besoin vient.
+- Les types RML seulement ; une donnée structurée passe en texte ou par un modèle.
+- Un thread par run, sans pool. Pas de wasm (`std::thread`).
 
 ## Piste 2 : accélérer le texte (sans threads)
 

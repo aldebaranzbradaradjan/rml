@@ -1,0 +1,679 @@
+// A chart of a table model (`engine.attach_table_model`): a row per point of the X axis, its
+// label in column 0, then a column per series (see `rml_core::chart`).
+//
+//     Graph { id: chart  model: "sales"  kind: "line"  unit: "h" }
+//
+// `kind`: "bar" (the series side by side), "stacked" (bars one on the other), "line", "area"
+// (lines stacked, filled under). The values are 0 or more. `legend`: "top" or "none"; a
+// click on a series in the legend hides it or shows it again (`hidden`).
+//
+// Navigation: `visible_count` points of the X axis are shown (0: all), from `first`. A drag
+// selects points to zoom on them (`zoom_select`; false: the drag scrolls), a right click goes
+// back to the view before (zoomed out twice when there is none). The wheel, a drag with
+// Shift or the middle button scroll; Ctrl + wheel (or + and -) zooms. A click selects a point
+// (`selected`, signal `select`); with the keyboard (Tab, or a click), the arrows move the
+// selection, Home and End go to the ends, Page Up / Down scroll a page, Escape unselects.
+// The mouse over a point shows its values (not those that are 0).
+Rectangle {
+    id: graph
+    width: 400
+    height: 240
+    color: Color::from_rgba(0, 0, 0, 0)
+
+    // ── Public properties ─────────────────────────────────────────────────────
+    string model: ""
+    string kind: "bar"
+    string legend: "top"
+    // The colors of the series, "#78aae1,#be6ef5": the missing ones are those of
+    // `rml_core::chart::series_color`. The width of the lines.
+    string colors: ""
+    number line_width: 2.5
+    // The lines in steps: each value along its whole point (as a histogram).
+    bool steps: false
+    // The decimals of the numbers of the Y axis (-1: as many as the graduations need); a
+    // line along the Y axis; the lines of the labels of the X axis ("30/08\n06:02": 2).
+    number y_decimals: -1
+    bool axis_line: false
+    number label_lines: 1
+    // After the numbers of the axis and in the tooltip (when the model has no `display`).
+    string unit: ""
+    // The series hidden, by their numbers from 0: "0,2".
+    string hidden: ""
+    number first: 0
+    number visible_count: 0
+    // Show the last points (the most recent, in a chart of times) when the rows change.
+    bool show_end: false
+    // The fewest points a zoom shows, and the most (0: all the rows): a bar and a label of
+    // the X axis are nodes, too many of them would be slow.
+    number min_visible: 3
+    number max_visible: 0
+    // A drag selects the points to zoom on; false: it scrolls them.
+    bool zoom_select: true
+    // About how many graduations on the Y axis.
+    number ticks: 5
+    number font_size: $.palette_number("font_size_sm", 13.0)
+    string empty_text: tr("Aucune donnée")
+    // The point under the mouse, the one selected (-1: none).
+    number hovered: -1
+    number selected: -1
+    signal select
+
+    tab_stop: true
+    bool focused: false
+
+    // ── What is shown ─────────────────────────────────────────────────────────
+    number _rows: engine.chart_row_count(&$.graph.model) as f32
+    on__rows_changed: if $.graph.show_end { $.graph.show_last() }
+    number _series: engine.chart_series_count(&$.graph.model) as f32
+    // The series shown.
+    number _shown: (0..$.graph._series as usize).filter(|&s| !::rml_core::chart::is_hidden(&$.graph.hidden, s)).count() as f32
+    number _limit: if $.graph.max_visible > 0.0 { $.graph.max_visible.min($.graph._rows) } else { $.graph._rows }
+    number _count: if $.graph.visible_count <= 0.0 || $.graph.visible_count >= $.graph._limit { $.graph._limit.max(1.0) } else { $.graph.visible_count }
+    number _first: $.graph.first.min($.graph._rows - $.graph._count).max(0.0)
+    // Bars narrower than 3 pixels are drawn as a line in steps, filled under (stacked: as
+    // areas): a bar is a node, a line one node whatever its points.
+    bool _thin_bars: ($.graph.kind == "bar" || $.graph.kind == "stacked") && $.graph._slot < 3.0
+    // Drawn as areas: from the last series to the first, filled opaque.
+    bool _areas: $.graph.kind == "area" || ($.graph.kind == "stacked" && $.graph._thin_bars)
+    bool _lines: $.graph.kind == "line" || $.graph.kind == "area" || $.graph._thin_bars
+    bool _stacked: $.graph.kind == "stacked" || $.graph.kind == "area"
+    number _max: engine.chart_max(&$.graph.model, $.graph._first, $.graph._count, $.graph._stacked, &$.graph.hidden)
+    number _step: ::rml_core::chart::nice_step($.graph._max, $.graph.ticks)
+    number _top: ::rml_core::chart::nice_top($.graph._max, $.graph.ticks)
+    number _tick_count: ($.graph._top / $.graph._step).round()
+    // The width of the numbers of the Y axis, the height of the legend.
+    number _axis_w: (engine.text_width(&::rml_core::chart::tick_text_with($.graph._top, $.graph._step, &$.graph.unit, $.graph.y_decimals), "", $.graph.font_size).ceil() + 10.0).max(24.0)
+    number _label_h: $.graph.label_lines.max(1.0) * ($.graph.font_size + 4.0) + 4.0
+    number _legend_h: if $.graph.legend == "none" || $.graph._series < 1.0 { 0.0 } else { $.graph.font_size + 14.0 }
+    // The width of a point of the X axis, and one label for so many points, for them not to
+    // overlap.
+    number _slot: $.graph_plot.computed_width / $.graph._count
+    number _label_w: engine.chart_label_width(&$.graph.model, "", $.graph.font_size)
+    number _every: (($.graph._label_w + 12.0) / $.graph._slot.max(0.001)).ceil().max(1.0)
+
+    color _text: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
+    color _muted: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
+    color _grid: { let c = $.palette_color("border", Color::from_rgba(209, 211, 220, 255)); Color::new(c.r, c.g, c.b, 0.45) }
+    color _surface: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
+
+    // ── Navigation ────────────────────────────────────────────────────────────
+    // Being dragged: from where, and the first point then.
+    bool _dragging: false
+    bool _moved: false
+    number _drag_x: 0
+    number _drag_first: 0
+    // The drag scrolls (Shift, the middle button, or no `zoom_select`), or selects from
+    // point `_sel_from` to `_sel_to`.
+    bool _panning: false
+    number _sel_from: 0
+    number _sel_to: 0
+    // The views before the zooms of a selection, to go back to: "first:count;…".
+    string _zooms: ""
+
+    fn focus() {
+        engine.set_focused_node($.graph.id);
+    }
+
+    // Show the last points.
+    fn show_last() {
+        $.graph.first = ($.graph._rows - $.graph._count).max(0.0);
+    }
+
+    fn scroll_to(first: f32) {
+        $.graph.first = first.min($.graph._rows - $.graph._count).max(0.0);
+    }
+
+    // Show `factor` times as many points, `around` (a point) staying where it is.
+    fn zoom(factor: f32, around: f32) {
+        let (rows, count, first) = ($.graph._rows, $.graph._count, $.graph._first);
+        if rows < 1.0 { return; }
+        let wanted = (count * factor).round();
+        let wanted = if factor > 1.0 { wanted.max(count + 1.0) } else { wanted.min(count - 1.0) };
+        let wanted = wanted.max($.graph.min_visible.min(rows)).min($.graph._limit);
+        if wanted == count { return; }
+        let at = around.max(first).min(first + count);
+        $.graph.visible_count = wanted;
+        $.graph.first = (at - (at - first) * wanted / count).round().min(rows - wanted).max(0.0);
+    }
+
+    // Show points `a` to `b` (in any order; at least `min_visible`), the view before kept
+    // for `unzoom`.
+    fn zoom_to(a: f32, b: f32) {
+        let rows = $.graph._rows;
+        if rows < 1.0 { return; }
+        let (lo, hi) = (a.min(b), a.max(b));
+        let count = (hi - lo + 1.0).max($.graph.min_visible.min(rows)).min($.graph._limit);
+        let first = ((lo + hi + 1.0 - count) / 2.0).round().min(rows - count).max(0.0);
+        if count == $.graph._count && first == $.graph._first { return; }
+        let view = format!("{}:{}", $.graph._first, $.graph._count);
+        $.graph._zooms = if $.graph._zooms.is_empty() { view } else { format!("{};{}", $.graph._zooms, view) };
+        $.graph.visible_count = count;
+        $.graph.first = first;
+    }
+
+    // Back to the view before the last zoom of a selection; without one, twice as many
+    // points, `around` staying where it is.
+    fn unzoom(around: f32) {
+        let zooms = $.graph._zooms.clone();
+        let (rest, last) = match zooms.rsplit_once(';') {
+            Some((rest, last)) => (rest.to_string(), last.to_string()),
+            None => (String::new(), zooms.clone()),
+        };
+        let view = last.split_once(':').and_then(|(f, c)| Some((f.parse::<f32>().ok()?, c.parse::<f32>().ok()?)));
+        $.graph._zooms = rest;
+        match view {
+            Some((first, count)) => {
+                $.graph.visible_count = count;
+                $.graph.scroll_to(first);
+            }
+            None => { $.graph.zoom(2.0, around); }
+        }
+    }
+
+    // Select point `row` (kept in the rows), and show it.
+    fn choose(row: f32) {
+        let rows = $.graph._rows;
+        if rows < 1.0 { return; }
+        let row = row.max(0.0).min(rows - 1.0).floor();
+        let (first, count) = ($.graph._first, $.graph._count);
+        if row < first {
+            $.graph.first = row;
+        } else if row >= first + count {
+            $.graph.first = row - count + 1.0;
+        }
+        if row != $.graph.selected {
+            $.graph.selected = row;
+            emit(engine, $.graph.id, "select");
+        }
+    }
+
+    // The point shown nearest to `x` (in the window).
+    fn row_near(x: f32) -> f32 {
+        let first = $.graph._first.floor();
+        let last = ($.graph._first + $.graph._count).ceil().min($.graph._rows) - 1.0;
+        ((x - $.graph_plot.computed_x) / $.graph._slot.max(0.001) + $.graph._first).floor().min(last).max(first)
+    }
+
+    // The point under the mouse at `x` (in the window), -1 outside the rows.
+    fn row_at(x: f32) -> f32 {
+        let row = ((x - $.graph_plot.computed_x) / $.graph._slot.max(0.001) + $.graph._first).floor();
+        if row >= 0.0 && row < $.graph._rows { row } else { -1.0 }
+    }
+
+    on_key_down: {
+        use ::macroquad::prelude::KeyCode;
+        let Some(key) = get_key_event!(engine) else { return; };
+        if !engine.is_key_active(key, engine.now()) { return; }
+        let (rows, count, first) = ($.graph._rows, $.graph._count, $.graph._first);
+        if rows < 1.0 { return; }
+        // The point under the mouse moves with the points: its tooltip waits for the mouse.
+        $.graph.hovered = -1.0;
+        // From the last point shown when none is selected.
+        let selected = if $.graph.selected < 0.0 { (first + count).min(rows) } else { $.graph.selected };
+        match key {
+            KeyCode::Left => { $.graph.choose(selected - 1.0); }
+            KeyCode::Right => { $.graph.choose(if $.graph.selected < 0.0 { selected - 1.0 } else { selected + 1.0 }); }
+            KeyCode::Home => { $.graph.choose(0.0); }
+            KeyCode::End => { $.graph.choose(rows - 1.0); }
+            KeyCode::PageUp => { $.graph.scroll_to(first - count); }
+            KeyCode::PageDown => { $.graph.scroll_to(first + count); }
+            KeyCode::Equal | KeyCode::KpAdd => { $.graph.zoom(0.8, first + count / 2.0); }
+            KeyCode::Minus | KeyCode::KpSubtract => { $.graph.zoom(1.25, first + count / 2.0); }
+            KeyCode::Escape => { $.graph.selected = -1.0; }
+            _ => {}
+        }
+    }
+
+    // ── The legend ────────────────────────────────────────────────────────────
+    Row {
+        id: graph_legend
+        anchors: top | right
+        height: $.graph._legend_h
+        spacing: 14
+        visible: $.graph._legend_h > 0.0
+
+        Repeater {
+            id: graph_legend_items
+            item_count: if $.graph._legend_h > 0.0 { $.graph._series } else { 0.0 }
+
+            Node {
+                id: graph_legend_item
+                number _s: $.this.index
+                string _name: engine.chart_series_name(&$.graph.model, $.graph_legend_item._s as usize)
+                bool _off: ::rml_core::chart::is_hidden(&$.graph.hidden, $.graph_legend_item._s as usize)
+                bool _hover: false
+                width: engine.text_width(&$.graph_legend_item._name, "", $.graph.font_size).ceil() + 18.0
+                height: $.graph._legend_h
+                opacity: if $.graph_legend_item._off { 0.4 } else { 1.0 }
+
+                Rectangle {
+                    anchors: left | vertical_center
+                    width: 11
+                    height: 11
+                    radius: 3
+                    color: if $.graph_legend_item._off { Color::from_rgba(0, 0, 0, 0) } else { ::rml_core::chart::series_color_in(&$.graph.colors, $.graph_legend_item._s as usize) }
+                    border_width: 2
+                    border_color: ::rml_core::chart::series_color_in(&$.graph.colors, $.graph_legend_item._s as usize)
+                }
+
+                Text {
+                    anchors: left | vertical_center
+                    left_margin: 18
+                    font_size: $.graph.font_size
+                    color: if $.graph_legend_item._hover { $.graph._text } else { $.graph._muted }
+                    text: $.graph_legend_item._name
+                }
+
+                MouseArea {
+                    anchors: fill
+                    on_mouse_enter: $.graph_legend_item._hover = true
+                    on_mouse_leave: $.graph_legend_item._hover = false
+                    on_click: $.graph.hidden = ::rml_core::chart::toggle_hidden(&$.graph.hidden, $.graph_legend_item._s as usize)
+                }
+            }
+        }
+    }
+
+    // ── The Y axis: a number per graduation ───────────────────────────────────
+    Repeater {
+        id: graph_yaxis
+        item_count: if $.graph._rows > 0.0 { $.graph._tick_count + 1.0 } else { 0.0 }
+
+        Node {
+            id: graph_ytick
+            number _i: $.this.index
+            x: 0
+            y: $.graph_plot.y + $.graph_plot.computed_height * (1.0 - $.graph_ytick._i / $.graph._tick_count.max(1.0)) - 9.0
+            width: $.graph._axis_w - 8.0
+            height: 18
+
+            Text {
+                anchors: right | vertical_center
+                font_size: $.graph.font_size
+                color: $.graph._muted
+                text: ::rml_core::chart::tick_text_with($.graph_ytick._i * $.graph._step, $.graph._step, &$.graph.unit, $.graph.y_decimals)
+            }
+        }
+    }
+
+    // ── The plot ──────────────────────────────────────────────────────────────
+    Rectangle {
+        id: graph_plot
+        x: $.graph._axis_w
+        y: $.graph._legend_h + 8.0
+        width: $.graph.computed_width - $.graph._axis_w - 6.0
+        height: $.graph.computed_height - $.graph._legend_h - 8.0 - $.graph._label_h - 4.0
+        clip: true
+        color: Color::from_rgba(0, 0, 0, 0)
+
+        // The point under the mouse, the one selected.
+        Rectangle {
+            visible: $.graph.hovered >= 0.0
+            x: ($.graph.hovered - $.graph._first) * $.graph._slot
+            width: $.graph._slot
+            anchors: top | bottom
+            color: { let c = $.graph._text; Color::new(c.r, c.g, c.b, 0.06) }
+        }
+        Rectangle {
+            visible: $.graph.selected >= 0.0
+            x: ($.graph.selected - $.graph._first) * $.graph._slot
+            width: $.graph._slot
+            anchors: top | bottom
+            color: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); Color::new(c.r, c.g, c.b, if $.graph.focused { 0.22 } else { 0.14 }) }
+        }
+
+        // Bars: a delegate per series and point shown (one more: the plot scrolls by parts
+        // of a point while dragged).
+        Repeater {
+            id: graph_bars
+            // (From the points shown now, not from `_lines`: while the rows change, it can
+            // still be that of before, and thousands of bars be made for nothing.)
+            item_count: {
+                let slot = $.graph_plot.computed_width / $.graph._count.max(1.0);
+                let bars = $.graph.kind == "bar" || $.graph.kind == "stacked";
+                if !bars || slot < 3.0 || $.graph._series < 1.0 { 0.0 }
+                else { (($.graph._count.ceil() + 1.0) * $.graph._series).min(4000.0) }
+            }
+
+            Rectangle {
+                id: graph_bar
+                number _s: $.this.index % $.graph._series.max(1.0)
+                number _row: $.graph._first.floor() + ($.this.index / $.graph._series.max(1.0)).floor()
+                bool _off: ::rml_core::chart::is_hidden(&$.graph.hidden, $.graph_bar._s as usize)
+                number _value: engine.chart_value(&$.graph.model, $.graph_bar._row, $.graph_bar._s as usize).unwrap_or(0.0).max(0.0)
+                number _base: if $.graph._stacked { engine.chart_stack_base(&$.graph.model, $.graph_bar._row, $.graph_bar._s as usize, &$.graph.hidden) } else { 0.0 }
+                // Side by side: the place of the series among those shown, and the width of a bar.
+                number _k: (0..$.graph_bar._s as usize).filter(|&s| !::rml_core::chart::is_hidden(&$.graph.hidden, s)).count() as f32
+                number _w: if $.graph._stacked { $.graph._slot * 0.6 } else { $.graph._slot * 0.72 / $.graph._shown.max(1.0) }
+
+                visible: !$.graph_bar._off && $.graph_bar._value > 0.0 && $.graph_bar._row < $.graph._rows
+                x: ($.graph_bar._row - $.graph._first) * $.graph._slot
+                    + if $.graph._stacked { $.graph._slot * 0.2 } else { $.graph._slot * 0.14 + $.graph_bar._k * $.graph_bar._w }
+                width: ($.graph_bar._w - if $.graph._stacked { 0.0 } else { 1.0 }).max(1.0)
+                y: $.graph_plot.computed_height * (1.0 - ($.graph_bar._base + $.graph_bar._value) / $.graph._top)
+                height: $.graph_plot.computed_height * $.graph_bar._value / $.graph._top
+                radius: if $.graph._stacked { 0.0 } else { ($.graph_bar._w / 5.0).min(3.0) }
+                color: {
+                    let c = ::rml_core::chart::series_color_in(&$.graph.colors, $.graph_bar._s as usize);
+                    if $.graph.hovered >= 0.0 && $.graph.hovered != $.graph_bar._row { Color::new(c.r, c.g, c.b, 0.75) } else { c }
+                }
+                gradient_color: darker_color($.graph_bar.color, $.palette_number("gradient", 0.08))
+            }
+        }
+
+        // Lines: one per series; the areas from the last series to the first, each hiding
+        // the part of the next one under it.
+        Repeater {
+            id: graph_lines
+            item_count: if $.graph._lines { $.graph._series } else { 0.0 }
+
+            Polyline {
+                id: graph_line
+                number _s: if $.graph._areas { $.graph._series - 1.0 - $.this.index } else { $.this.index }
+                // (Not `anchors: fill`: the Repeater is as large as its items.)
+                width: $.graph_plot.computed_width
+                height: $.graph_plot.computed_height
+                points: engine.chart_points(&$.graph.model, $.graph_line._s as usize, $.graph._first, $.graph._count,
+                    $.graph._slot, $.graph_plot.computed_height, $.graph._top, $.graph._stacked, &$.graph.hidden, $.graph.steps || $.graph._thin_bars)
+                line_width: $.graph.line_width
+                color: ::rml_core::chart::series_color_in(&$.graph.colors, $.graph_line._s as usize)
+                fill_color: if $.graph._areas {
+                        let (c, s) = (::rml_core::chart::series_color_in(&$.graph.colors, $.graph_line._s as usize), $.graph._surface);
+                        Color::new(c.r * 0.45 + s.r * 0.55, c.g * 0.45 + s.g * 0.55, c.b * 0.45 + s.b * 0.55, 1.0)
+                    } else if $.graph._thin_bars {
+                        let c = ::rml_core::chart::series_color_in(&$.graph.colors, $.graph_line._s as usize);
+                        Color::new(c.r, c.g, c.b, 0.45)
+                    } else {
+                        Color::from_rgba(0, 0, 0, 0)
+                    }
+            }
+        }
+
+        // The points of the lines at the point under the mouse, or selected.
+        Repeater {
+            id: graph_marks
+            item_count: if $.graph._lines { $.graph._series } else { 0.0 }
+
+            Rectangle {
+                id: graph_mark
+                number _s: $.this.index
+                number _row: if $.graph.hovered >= 0.0 { $.graph.hovered } else { $.graph.selected }
+                number _value: engine.chart_value(&$.graph.model, $.graph_mark._row, $.graph_mark._s as usize).unwrap_or(-1.0)
+                number _base: if $.graph._stacked { engine.chart_stack_base(&$.graph.model, $.graph_mark._row, $.graph_mark._s as usize, &$.graph.hidden) } else { 0.0 }
+                visible: $.graph_mark._value >= 0.0 && !::rml_core::chart::is_hidden(&$.graph.hidden, $.graph_mark._s as usize)
+                x: ($.graph_mark._row - $.graph._first + 0.5) * $.graph._slot - 5.0
+                y: $.graph_plot.computed_height * (1.0 - ($.graph_mark._base + $.graph_mark._value) / $.graph._top) - 5.0
+                width: 10
+                height: 10
+                radius: 5
+                color: $.graph._surface
+                border_width: 2.5
+                border_color: ::rml_core::chart::series_color_in(&$.graph.colors, $.graph_mark._s as usize)
+            }
+        }
+
+        // The grid, over the areas.
+        Repeater {
+            id: graph_grid
+            item_count: if $.graph._rows > 0.0 { $.graph._tick_count + 1.0 } else { 0.0 }
+
+            Rectangle {
+                id: graph_gridline
+                width: $.graph_plot.computed_width
+                y: ($.graph_plot.computed_height * (1.0 - $.this.index / $.graph._tick_count.max(1.0))).min($.graph_plot.computed_height - 1.0)
+                height: 1
+                color: $.graph._grid
+            }
+        }
+
+        Text {
+            visible: $.graph._rows < 1.0 || $.graph._series < 1.0
+            anchors: center
+            font_size: $.graph.font_size
+            color: $.graph._muted
+            text: $.graph.empty_text
+        }
+
+        // The points being selected to zoom on.
+        Rectangle {
+            visible: $.graph._dragging && $.graph._moved && !$.graph._panning
+            x: ($.graph._sel_from.min($.graph._sel_to) - $.graph._first) * $.graph._slot
+            width: (($.graph._sel_to - $.graph._sel_from).abs() + 1.0) * $.graph._slot
+            anchors: top | bottom
+            color: { let c = $.palette_color("accent", Color::from_rgba(74, 144, 217, 255)); Color::new(c.r, c.g, c.b, 0.18) }
+            border_width: 1
+            border_color: $.palette_color("accent", Color::from_rgba(74, 144, 217, 255))
+        }
+
+        // The right click: back to the view before.
+        MouseArea {
+            anchors: fill
+            accepted_buttons: right
+            on_click: {
+                let (mx, _) = get_mouse_event_pos!(engine);
+                $.graph.unzoom((mx - $.graph_plot.computed_x) / $.graph._slot.max(0.001) + $.graph._first);
+                $.graph.hovered = $.graph.row_at(mx);
+            }
+        }
+
+        // Hover, wheel, drag and click.
+        MouseArea {
+            id: graph_plot_ma
+            anchors: fill
+            accepted_buttons: left | middle
+            consume_mouse_wheel: true
+            on_mouse_move: {
+                let (mx, _) = macroquad::input::mouse_position();
+                if $.graph._dragging {
+                    use ::macroquad::input::{is_mouse_button_down, MouseButton};
+                    if !is_mouse_button_down(MouseButton::Left) && !is_mouse_button_down(MouseButton::Middle) {
+                        $.graph._dragging = false;
+                        $.graph._moved = false;
+                    } else {
+                        if (mx - $.graph._drag_x).abs() > 3.0 { $.graph._moved = true; }
+                        if $.graph._moved && $.graph._panning {
+                            let first = $.graph._drag_first - (mx - $.graph._drag_x) / $.graph._slot.max(0.001);
+                            $.graph.first = first.min($.graph._rows - $.graph._count).max(0.0);
+                        } else if $.graph._moved {
+                            $.graph._sel_to = $.graph.row_near(mx);
+                        }
+                    }
+                }
+                $.graph.hovered = if $.graph._moved { -1.0 } else { $.graph.row_at(mx) };
+            }
+            on_mouse_leave: if !$.graph._dragging { $.graph.hovered = -1.0 }
+            on_mouse_down: {
+                let (mx, _) = get_mouse_event_pos!(engine);
+                use ::macroquad::input::{is_key_down, is_mouse_button_down, KeyCode, MouseButton};
+                let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+                $.graph._panning = !$.graph.zoom_select || shift || is_mouse_button_down(MouseButton::Middle);
+                $.graph._dragging = true;
+                $.graph._moved = false;
+                $.graph._drag_x = mx;
+                $.graph._drag_first = $.graph._first;
+                $.graph._sel_from = $.graph.row_near(mx);
+                $.graph._sel_to = $.graph._sel_from;
+            }
+            // (Not on the press: a click takes the focus from the nodes before its handlers.)
+            on_click: $.graph.focus()
+            on_mouse_up: {
+                let (mx, _) = get_mouse_event_pos!(engine);
+                if $.graph._moved && $.graph._panning {
+                    // On a whole point.
+                    $.graph.first = $.graph._first.round();
+                } else if $.graph._moved {
+                    $.graph.zoom_to($.graph._sel_from, $.graph._sel_to);
+                } else if !$.graph._panning || !$.graph.zoom_select {
+                    let row = $.graph.row_at(mx);
+                    if row >= 0.0 { $.graph.choose(row); }
+                }
+                $.graph._dragging = false;
+                $.graph._moved = false;
+                $.graph.hovered = $.graph.row_at(mx);
+            }
+            on_mouse_wheel: {
+                let (dx, dy) = (get_mouse_wheel_delta_x!(engine), get_mouse_wheel_delta_y!(engine));
+                let (mx, _) = macroquad::input::mouse_position();
+                use ::macroquad::input::{is_key_down, KeyCode};
+                // (`key_modifiers` is for the key events.)
+                let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+                if dy != 0.0 && ctrl {
+                    let around = (mx - $.graph_plot.computed_x) / $.graph._slot.max(0.001) + $.graph._first;
+                    $.graph.zoom(if dy > 0.0 { 0.8 } else { 1.25 }, around);
+                } else if dy != 0.0 || dx != 0.0 {
+                    let step = (($.graph._count / 10.0).ceil()).max(1.0);
+                    let towards = if dx != 0.0 { -dx.signum() } else { -dy.signum() };
+                    $.graph.scroll_to($.graph._first.round() + towards * step);
+                }
+                $.graph.hovered = $.graph.row_at(mx);
+            }
+        }
+    }
+
+    // The frame of the plot when the graph has the keyboard.
+    Rectangle {
+        x: $.graph_plot.x - 1.0
+        y: $.graph_plot.y - 1.0
+        width: $.graph_plot.computed_width + 2.0
+        height: $.graph_plot.computed_height + 2.0
+        radius: 3
+        visible: $.graph.focused
+        color: Color::from_rgba(0, 0, 0, 0)
+        border_width: 1
+        border_color: $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255))
+    }
+
+    // The line of the Y axis.
+    Rectangle {
+        visible: $.graph.axis_line && $.graph._rows > 0.0
+        x: $.graph_plot.x - 1.0
+        y: $.graph_plot.y
+        width: 1
+        height: $.graph_plot.computed_height
+        color: $.graph._muted
+    }
+
+    // ── The X axis: the labels, one every `_every` points ─────────────────────
+    Node {
+        id: graph_xaxis
+        // As wide as the plot, and the half of a label on each side.
+        number _over: ($.graph._label_w / 2.0 + 2.0).min($.graph._axis_w)
+        x: $.graph_plot.x - $.graph_xaxis._over
+        y: $.graph_plot.y + $.graph_plot.computed_height + 4.0
+        width: $.graph_plot.computed_width + 2.0 * $.graph_xaxis._over
+        height: $.graph._label_h
+        clip: true
+
+        Repeater {
+            id: graph_xlabels
+            // Only the labels shown: one every `_every` points.
+            // (`_every` from the points shown now, for the same reason as the bars.)
+            item_count: {
+                let slot = ($.graph_plot.computed_width / $.graph._count.max(1.0)).max(0.001);
+                let every = (($.graph._label_w + 12.0) / slot).ceil().max(1.0);
+                if $.graph._rows > 0.0 { (($.graph._count / every).ceil() + 2.0).min(300.0) } else { 0.0 }
+            }
+
+            Node {
+                id: graph_xlabel
+                number _row: (($.graph._first / $.graph._every).floor() + $.this.index) * $.graph._every
+                // The labels of the points shown, whose middle is in the plot.
+                number _at: $.graph_xlabel._row - $.graph._first + 0.5
+                visible: $.graph_xlabel._row < $.graph._rows && ($.graph_xlabel._row % $.graph._every) == 0.0
+                    && $.graph_xlabel._at >= 0.0 && $.graph_xlabel._at <= $.graph._count
+                x: $.graph_xaxis._over + ($.graph_xlabel._row - $.graph._first + 0.5) * $.graph._slot - 100.0
+                width: 200
+                height: $.graph._label_h
+                string _label: engine.chart_label(&$.graph.model, $.graph_xlabel._row)
+
+                // A line after the other, each centered.
+                Column {
+                    anchors: center
+                    Text {
+                        anchors: horizontal_center
+                        font_size: $.graph.font_size
+                        color: if $.graph.selected == $.graph_xlabel._row { $.graph._text } else { $.graph._muted }
+                        text: $.graph_xlabel._label.split('\n').next().unwrap_or_default().to_string()
+                    }
+                    Text {
+                        anchors: horizontal_center
+                        visible: $.graph_xlabel._label.contains('\n')
+                        height: if $.graph_xlabel._label.contains('\n') { $.graph.font_size + 4.0 } else { 0.0 }
+                        font_size: $.graph.font_size
+                        color: if $.graph.selected == $.graph_xlabel._row { $.graph._text } else { $.graph._muted }
+                        text: $.graph_xlabel._label.split_once('\n').map(|(_, l)| l.replace('\n', " ")).unwrap_or_default()
+                    }
+                }
+            }
+        }
+    }
+
+    // ── The tooltip: the values of the point under the mouse ──────────────────
+    Rectangle {
+        id: graph_tip
+        visible: $.graph.hovered >= 0.0 && !$.graph._dragging && $.graph._series > 0.0
+        number _right: $.graph_plot.x + ($.graph.hovered - $.graph._first + 1.0) * $.graph._slot + 8.0
+        x: if $.graph_tip._right + $.graph_tip.computed_width <= $.graph.computed_width { $.graph_tip._right }
+            else { ($.graph_plot.x + ($.graph.hovered - $.graph._first) * $.graph._slot - 8.0 - $.graph_tip.computed_width).max(0.0) }
+        y: $.graph_plot.y + 6.0
+        width: $.graph_tip_lines.computed_width + 20.0
+        height: $.graph_tip_lines.computed_height + 14.0
+        radius: $.palette_number("radius_sm", 4.0)
+        color: $.graph._surface
+        border_width: 1
+        border_color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
+        shadow_blur: 8
+        shadow_y: 3
+
+        Column {
+            id: graph_tip_lines
+            x: 10
+            y: 7
+            spacing: 3
+
+            Text {
+                anchors: left
+                font_size: $.graph.font_size
+                color: $.graph._text
+                text: engine.chart_label(&$.graph.model, $.graph.hovered).replace('\n', " ")
+            }
+
+            Repeater {
+                id: graph_tip_series
+                item_count: if $.graph.hovered >= 0.0 { $.graph._series } else { 0.0 }
+
+                Node {
+                    id: graph_tip_line
+                    number _s: $.this.index
+                    // Neither the series hidden nor the values missing or 0.
+                    string _value: {
+                        let (row, s) = ($.graph.hovered, $.graph_tip_line._s as usize);
+                        let shown = !::rml_core::chart::is_hidden(&$.graph.hidden, s) && engine.chart_value(&$.graph.model, row, s).is_some_and(|v| v != 0.0);
+                        if shown { engine.chart_value_text(&$.graph.model, row, s, &$.graph.unit) } else { String::new() }
+                    }
+                    string _text: format!("{} : {}", engine.chart_series_name(&$.graph.model, $.graph_tip_line._s as usize), $.graph_tip_line._value)
+                    anchors: left
+                    visible: !$.graph_tip_line._value.is_empty()
+                    width: if $.graph_tip_line.visible { engine.text_width(&$.graph_tip_line._text, "", $.graph.font_size).ceil() + 16.0 } else { 0.0 }
+                    height: if $.graph_tip_line.visible { $.graph.font_size + 4.0 } else { 0.0 }
+
+                    Rectangle {
+                        anchors: left | vertical_center
+                        width: 9
+                        height: 9
+                        radius: 2
+                        color: ::rml_core::chart::series_color_in(&$.graph.colors, $.graph_tip_line._s as usize)
+                    }
+
+                    Text {
+                        anchors: left | vertical_center
+                        left_margin: 16
+                        font_size: $.graph.font_size
+                        color: $.graph._text
+                        text: $.graph_tip_line._text
+                    }
+                }
+            }
+        }
+    }
+}

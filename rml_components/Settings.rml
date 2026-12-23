@@ -128,6 +128,10 @@ Node {
             let separator = if toml { " = " } else { "\t" };
             lines.push_str(&format!("{name}{separator}{text}\n"));
         }
+        // Its folder made if needed (`~/.config/<app>/` the first time).
+        if let Some(dir) = std::path::Path::new(&file).parent().filter(|d| !d.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(dir);
+        }
         if let Err(error) = std::fs::write(&file, lines) {
             eprintln!("Settings: can't write {file}: {error}");
         }

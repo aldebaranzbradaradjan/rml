@@ -9,12 +9,24 @@
 // the margin of the shadow, and the root of the application isn't painted, so this is one
 // of its children. The clicks in the margin don't go through to what is under it. Without
 // the feature, the system keeps its frame and this is only a container of the children.
+//
+// Its look follows the palette: its colors, and `window_style` and `window_buttons` (see
+// Palette), which the presets of the desktops set, Palette's system look included: the
+// buttons of Windows (squares against the right side), those of KDE Breeze (circles shown
+// when the mouse is over them, chevrons), GNOME (a gray circle, only close by default) or
+// macOS (three colored dots on the left), at the place the desktop gives them.
 Node {
     id: root_window
     anchors: fill
 
     string title: ""
+    // The icon of the application in the title bar, by its freedesktop name (see Icon), where
+    // the layout of the buttons has `icon` (KDE, Windows); "": none.
+    string icon: ""
     bool framed: ::rml_core::window::BORDERLESS
+    // The title bar with its buttons; without it, the application moves the window and
+    // gives its buttons (`rml_core::window::start_move`, `minimize`, `toggle_maximize`, `close`).
+    bool title_bar: true
     // The window is transparent (`rml_core::window::conf`): rounded corners, a shadow.
     bool transparent: false
     // Maximized: no frame around, square corners, no shadow.
@@ -22,9 +34,66 @@ Node {
     bool floating: $.root_window.framed && !$.root_window.maximized
     number shadow_margin: if $.root_window.floating && $.root_window.transparent { ::rml_core::window::SHADOW_MARGIN } else { 0.0 }
     number frame_width: if $.root_window.floating { 1.0 } else { 0.0 }
-    number corner: if $.root_window.floating && $.root_window.transparent { 8.0 } else { 0.0 }
+    string style: $.palette_string("window_style", "default".to_string())
+    string buttons: $.palette_string("window_buttons", ":minimize,maximize,close".to_string())
+    // Without an icon, its place left out.
+    string layout: if $.root_window.icon.is_empty() { ::rml_core::window::without(&$.root_window.buttons, "icon") }
+        else { $.root_window.buttons.clone() }
+    // Windows 10 square; KDE Breeze, GNOME 3, macOS rounded (estimated: 4, 8, 10).
+    number corner: if $.root_window.floating && $.root_window.transparent {
+        match $.root_window.style.as_str() { "windows" => 0.0, "kde" => 4.0, "macos" => 10.0, _ => 8.0 }
+    } else { 0.0 }
     number inner_corner: ($.root_window.corner - $.root_window.frame_width).max(0.0)
-    number bar_height: if $.root_window.framed { 32.0 } else { 0.0 }
+    // Windows 32 (the buttons 46 × 32 of its frame), Breeze about 30, the header bar of
+    // GNOME 46, macOS 28.
+    number bar_height: if $.root_window.framed && $.root_window.title_bar {
+        match $.root_window.style.as_str() { "kde" => 30.0, "gnome" => 46.0, "macos" => 28.0, _ => 32.0 }
+    } else { 0.0 }
+    // The buttons: round ones (KDE, GNOME, macOS) or as high as the bar (Windows, default);
+    // their width, the space between them and from the side.
+    bool round_buttons: matches!($.root_window.style.as_str(), "kde" | "gnome" | "macos")
+    number button_size: match $.root_window.style.as_str() { "kde" => 18.0, "gnome" => 24.0, "macos" => 12.0, _ => 46.0 }
+    number button_height: if $.root_window.round_buttons { $.root_window.button_size } else { $.root_window.bar_height }
+    number button_gap: match $.root_window.style.as_str() { "kde" | "gnome" => 6.0, "macos" => 8.0, _ => 0.0 }
+    // The place of the icon, and its size.
+    number icon_slot: match $.root_window.style.as_str() { "windows" => 30.0, "kde" => 18.0, "gnome" => 24.0, _ => 32.0 }
+    number icon_size: 16
+    number button_margin: match $.root_window.style.as_str() { "kde" => 6.0, "gnome" => 10.0, "macos" => 8.0, _ => 0.0 }
+    // What the buttons take of the bar, on its left and on its right.
+    number buttons_left: ::rml_core::window::buttons_width(&$.root_window.layout, $.root_window.button_size, $.root_window.icon_slot, $.root_window.button_gap, $.root_window.button_margin).0
+    number buttons_right: ::rml_core::window::buttons_width(&$.root_window.layout, $.root_window.button_size, $.root_window.icon_slot, $.root_window.button_gap, $.root_window.button_margin).1
+    // The title: its size and where it is, those of the system (`window_title_size`,
+    // `window_title_align` of Palette), else those of the style.
+    number title_size: {
+        let size = $.palette_number("window_title_size", 0.0);
+        if size > 0.0 { size }
+        else { match $.root_window.style.as_str() { "windows" => 12.0, "kde" | "macos" => 13.0, "gnome" => 15.0, _ => 14.0 } }
+    }
+    string title_align: {
+        let align = $.palette_string("window_title_align", String::new());
+        if !align.is_empty() { align } else if $.root_window.style == "windows" { "left".to_string() } else { "center".to_string() }
+    }
+    // The mouse over one of the buttons (macOS shows their signs then).
+    bool over_buttons: $.root_window_close.hovered || $.root_window_maximize.hovered || $.root_window_minimize.hovered
+    // The active window, that of the keyboard: its title bar in the colors of the system for
+    // it (`title_bar` of Palette), the others in theirs (`title_bar_inactive`); without them,
+    // those of the style.
+    bool active: true
+    color bar_color: {
+        let system = if $.root_window.active { $.palette_color("title_bar", rgba(0, 0, 0, 0)) }
+            else { $.palette_color("title_bar_inactive", rgba(0, 0, 0, 0)) };
+        if system.a > 0.0 { system }
+        else if matches!($.root_window.style.as_str(), "windows" | "default") { $.palette_color("surface", Color::from_rgba(255, 255, 255, 255)) }
+        else { $.palette_color("background", Color::from_rgba(239, 241, 245, 255)) }
+    }
+    color bar_text: {
+        let system = if $.root_window.active { $.palette_color("title_bar_text", rgba(0, 0, 0, 0)) }
+            else { $.palette_color("title_bar_inactive_text", rgba(0, 0, 0, 0)) };
+        if system.a > 0.0 { system } else { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
+    }
+    // Breeze: the close button in a circle, red on the active window, of the color of the
+    // text on the others, lighter with the mouse over it (`window_close_circle` of Palette).
+    bool close_circle: $.root_window.style == "kde" && $.palette_bool("window_close_circle", false)
     // The width of the edges that resize the window, inside the frame and as much outside
     // it in the margin of the shadow; and the side of its corners.
     number grip: 10
@@ -72,6 +141,10 @@ Node {
             if maximized != $.root_window.maximized {
                 $.root_window.maximized = maximized;
             }
+            let active = ::rml_core::window::focused();
+            if active != $.root_window.active {
+                $.root_window.active = active;
+            }
         }
     }
 
@@ -94,176 +167,264 @@ Node {
             color: $.palette_color("background", Color::from_rgba(239, 241, 245, 255))
         }
 
-        Children {
-            id: root_window_content
+        // The content, cut at the rounded corners of the window (a rounded clip: drawn
+        // through a texture, only while the corners are rounded).
+        Rectangle {
+            id: root_window_clip
             anchors: fill
             margins: $.root_window.frame_width
-            top_margin: $.root_window.frame_width + $.root_window.bar_height
-        }
+            color: rgba(0, 0, 0, 0)
+            radius: $.root_window.inner_corner
+            clip: $.root_window.inner_corner > 0.0
 
-        Node {
-            id: root_window_bar
-            visible: $.root_window.framed
-            anchors: top | left | right
-            margins: $.root_window.frame_width
-            height: $.root_window.bar_height
-
-            // Its top corners rounded as the window's, the bottom ones square.
-            Rectangle {
+            Children {
+                id: root_window_content
                 anchors: fill
-                radius: $.root_window.inner_corner
-                color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
-            }
-            Rectangle {
-                anchors: bottom | left | right
-                height: $.root_window.bar_height / 2.0
-                color: $.palette_color("surface", Color::from_rgba(255, 255, 255, 255))
+                top_margin: $.root_window.bar_height
             }
 
-            MouseArea {
-                anchors: fill
-                on_mouse_down: {
-                    let now = ::macroquad::time::get_time() as f32;
-                    if now - $.root_window.last_press < 0.4 {
-                        $.root_window.last_press = -1.0;
-                        $.root_window.bar_held = false;
-                        ::rml_core::window::toggle_maximize();
-                    } else {
-                        let (x, y) = engine.get_mouse_position();
-                        $.root_window.last_press = now;
-                        $.root_window.press_x = x;
-                        $.root_window.press_y = y;
-                        $.root_window.bar_held = true;
-                    }
-                }
-                // The window manager moves the window from a few pixels: a click stays a
-                // click, the second one of a double click comes to the application.
-                on_mouse_move: {
-                    if !$.root_window.bar_held { return; }
-                    let (x, y) = engine.get_mouse_position();
-                    let (dx, dy) = (x - $.root_window.press_x, y - $.root_window.press_y);
-                    if dx * dx + dy * dy >= 16.0 {
-                        $.root_window.bar_held = false;
-                        ::rml_core::window::start_move();
-                    }
-                }
-                on_mouse_up: $.root_window.bar_held = false
-            }
-
-            Text {
-                anchors: center
-                max_width: $.root_window_bar.computed_width - 2.0 * 3.0 * 46.0
-                elide: right
-                font_size: 14
-                color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
-                text: $.root_window.title
-            }
-
-            // The buttons, from the right: close, maximize, minimize.
-            Rectangle {
-                id: root_window_close
-                anchors: top | right
-                width: 46
+            // The title bar, in the clip: cut at the rounded corners of the window.
+            Node {
+                id: root_window_bar
+                visible: $.root_window.framed && $.root_window.title_bar
+                anchors: top | left | right
                 height: $.root_window.bar_height
-                radius: $.root_window.inner_corner
-                bool hovered: false
-                color: if $.root_window_close.hovered { $.palette_color("danger", Color::from_rgba(217, 68, 68, 255)) }
-                    else { rgba(0, 0, 0, 0) }
-                // Only its top right corner rounded, as the window's.
+
                 Rectangle {
-                    anchors: top | bottom | left
-                    width: $.root_window.inner_corner
-                    color: $.root_window_close.color
+                    anchors: fill
+                    color: $.root_window.bar_color
                 }
+                // GNOME and macOS: a line under it.
                 Rectangle {
+                    visible: matches!($.root_window.style.as_str(), "gnome" | "macos")
                     anchors: bottom | left | right
-                    height: $.root_window.inner_corner
-                    color: $.root_window_close.color
-                }
-                Icon {
-                    id: root_window_close_icon
-                    anchors: center
-                    name: "window-close"
-                    tint: if $.root_window_close.hovered { WHITE }
-                        else { $.palette_color("text", Color::from_rgba(28, 28, 34, 255)) }
-                }
-                // Without the icon (no feature `system`, none found).
-                Text {
-                    anchors: center
-                    visible: $.root_window_close_icon.texture.is_empty()
-                    font_size: 18
-                    color: $.root_window_close_icon.tint
-                    text: "×"
-                }
-                MouseArea {
-                    anchors: fill
-                    on_click: ::rml_core::window::close()
-                    on_mouse_enter: $.root_window_close.hovered = true
-                    on_mouse_leave: $.root_window_close.hovered = false
-                }
-            }
-
-            Rectangle {
-                id: root_window_maximize
-                anchors: top | right
-                right_margin: 46
-                width: 46
-                height: $.root_window.bar_height
-                bool hovered: false
-                color: if $.root_window_maximize.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
-                    else { rgba(0, 0, 0, 0) }
-                Icon {
-                    id: root_window_maximize_icon
-                    anchors: center
-                    name: if $.root_window.maximized { "window-restore" } else { "window-maximize" }
-                    tint: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
-                }
-                Rectangle {
-                    anchors: center
-                    visible: $.root_window_maximize_icon.texture.is_empty()
-                    width: 10
-                    height: 10
-                    // rounded: drawn with its four sides (a square border loses two of them)
-                    radius: 1
-                    color: rgba(0, 0, 0, 0)
-                    border_width: 1
-                    border_color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
-                }
-                MouseArea {
-                    anchors: fill
-                    on_click: ::rml_core::window::toggle_maximize()
-                    on_mouse_enter: $.root_window_maximize.hovered = true
-                    on_mouse_leave: $.root_window_maximize.hovered = false
-                }
-            }
-
-            Rectangle {
-                id: root_window_minimize
-                anchors: top | right
-                right_margin: 92
-                width: 46
-                height: $.root_window.bar_height
-                bool hovered: false
-                color: if $.root_window_minimize.hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) }
-                    else { rgba(0, 0, 0, 0) }
-                Icon {
-                    id: root_window_minimize_icon
-                    anchors: center
-                    name: "window-minimize"
-                    tint: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
-                }
-                Rectangle {
-                    anchors: center
-                    visible: $.root_window_minimize_icon.texture.is_empty()
-                    width: 10
                     height: 1
-                    color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
+                    color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
                 }
+
                 MouseArea {
                     anchors: fill
-                    on_click: ::rml_core::window::minimize()
-                    on_mouse_enter: $.root_window_minimize.hovered = true
-                    on_mouse_leave: $.root_window_minimize.hovered = false
+                    on_mouse_down: {
+                        let now = ::macroquad::time::get_time() as f32;
+                        if now - $.root_window.last_press < 0.4 {
+                            $.root_window.last_press = -1.0;
+                            $.root_window.bar_held = false;
+                            ::rml_core::window::toggle_maximize();
+                        } else {
+                            let (x, y) = engine.get_mouse_position();
+                            $.root_window.last_press = now;
+                            $.root_window.press_x = x;
+                            $.root_window.press_y = y;
+                            $.root_window.bar_held = true;
+                        }
+                    }
+                    // The window manager moves the window from a few pixels: a click stays a
+                    // click, the second one of a double click comes to the application.
+                    on_mouse_move: {
+                        if !$.root_window.bar_held { return; }
+                        let (x, y) = engine.get_mouse_position();
+                        let (dx, dy) = (x - $.root_window.press_x, y - $.root_window.press_y);
+                        if dx * dx + dy * dy >= 16.0 {
+                            $.root_window.bar_held = false;
+                            ::rml_core::window::start_move();
+                        }
+                    }
+                    on_mouse_up: $.root_window.bar_held = false
+                }
+
+                // The icon of the application.
+                Icon {
+                    id: root_window_icon
+                    name: $.root_window.icon
+                    size: $.root_window.icon_size
+                    x: ::rml_core::window::button_x(&$.root_window.layout, "icon", $.root_window_bar.computed_width, $.root_window.button_size, $.root_window.icon_slot, $.root_window.button_gap, $.root_window.button_margin)
+                        + ($.root_window.icon_slot - $.root_window.icon_size) / 2.0
+                    y: ($.root_window.bar_height - $.root_window.icon_size) / 2.0
+                    visible: !$.root_window.icon.is_empty() && $.root_window_icon.x >= 0.0
+                }
+
+                // The title: on the left or on the right after the buttons, or in the middle,
+                // between them.
+                Text {
+                    id: root_window_title
+                    anchors: vertical_center
+                    max_width: ($.root_window_bar.computed_width - $.root_window.buttons_left - $.root_window.buttons_right - 16.0).max(0.0)
+                    x: {
+                        let width = $.root_window_bar.computed_width;
+                        let text = $.root_window_title.computed_width;
+                        let (left, right) = ($.root_window.buttons_left + 8.0, width - $.root_window.buttons_right - 8.0 - text);
+                        match $.root_window.title_align.as_str() {
+                            "left" => left,
+                            "right" => right.max(left),
+                            _ => ((width - text) / 2.0).min(right).max(left),
+                        }
+                    }
+                    elide: right
+                    font_size: $.root_window.title_size
+                    bold: $.palette_bool("window_title_bold", false)
+                    color: $.root_window.bar_text
+                    text: $.root_window.title
+                }
+
+                // The buttons, where `buttons` puts them (none: not shown).
+                Rectangle {
+                    id: root_window_close
+                    bool hovered: false
+                    x: ::rml_core::window::button_x(&$.root_window.layout, "close", $.root_window_bar.computed_width, $.root_window.button_size, $.root_window.icon_slot, $.root_window.button_gap, $.root_window.button_margin)
+                    y: ($.root_window.bar_height - $.root_window.button_height) / 2.0
+                    visible: $.root_window_close.x >= 0.0
+                    width: $.root_window.button_size
+                    height: $.root_window.button_height
+                    radius: if $.root_window.round_buttons { $.root_window.button_size / 2.0 } else { 0.0 }
+                    color: match $.root_window.style.as_str() {
+                        "macos" => Color::from_rgba(255, 95, 87, 255),
+                        "gnome" => {
+                            let text = $.root_window.bar_text;
+                            Color::new(text.r, text.g, text.b, if $.root_window_close.hovered { 0.18 } else { 0.1 })
+                        }
+                        // As Breeze draws it.
+                        "kde" => {
+                            let danger = $.palette_color("danger", Color::from_rgba(217, 68, 68, 255));
+                            let hovered = $.root_window_close.hovered;
+                            if $.root_window.close_circle {
+                                let circle = if $.root_window.active { danger } else { $.root_window.bar_text };
+                                if hovered { ::rml_core::look::lighter(circle, 1.5) } else { circle }
+                            } else if hovered { ::rml_core::look::lighter(danger, 1.5) }
+                            else { rgba(0, 0, 0, 0) }
+                        }
+                        _ => if $.root_window_close.hovered { $.palette_color("danger", Color::from_rgba(217, 68, 68, 255)) }
+                            else { rgba(0, 0, 0, 0) },
+                    }
+                    Icon {
+                        id: root_window_close_icon
+                        anchors: center
+                        visible: $.root_window.style != "macos"
+                        name: "window-close"
+                        tint: match $.root_window.style.as_str() {
+                            "kde" => if $.root_window_close.hovered || $.root_window.close_circle { $.root_window.bar_color } else { $.root_window.bar_text },
+                            "gnome" | "macos" => $.root_window.bar_text,
+                            _ => if $.root_window_close.hovered { WHITE } else { $.root_window.bar_text },
+                        }
+                    }
+                    // Without the icon (no feature `system`, none found), and on macOS.
+                    Text {
+                        anchors: center
+                        visible: if $.root_window.style == "macos" { $.root_window.over_buttons }
+                            else { $.root_window_close_icon.texture.is_empty() }
+                        font_size: if $.root_window.style == "macos" { 11.0 } else { 18.0 }
+                        color: if $.root_window.style == "macos" { rgba(0, 0, 0, 140) } else { $.root_window_close_icon.tint }
+                        text: "×"
+                    }
+                    MouseArea {
+                        anchors: fill
+                        on_click: ::rml_core::window::close()
+                        on_mouse_enter: $.root_window_close.hovered = true
+                        on_mouse_leave: $.root_window_close.hovered = false
+                    }
+                }
+
+                Rectangle {
+                    id: root_window_maximize
+                    bool hovered: false
+                    x: ::rml_core::window::button_x(&$.root_window.layout, "maximize", $.root_window_bar.computed_width, $.root_window.button_size, $.root_window.icon_slot, $.root_window.button_gap, $.root_window.button_margin)
+                    y: ($.root_window.bar_height - $.root_window.button_height) / 2.0
+                    visible: $.root_window_maximize.x >= 0.0
+                    width: $.root_window.button_size
+                    height: $.root_window.button_height
+                    radius: if $.root_window.round_buttons { $.root_window.button_size / 2.0 } else { 0.0 }
+                    color: {
+                        let text = $.root_window.bar_text;
+                        let hovered = $.root_window_maximize.hovered;
+                        match $.root_window.style.as_str() {
+                            "macos" => Color::from_rgba(40, 200, 64, 255),
+                            "gnome" => Color::new(text.r, text.g, text.b, if hovered { 0.18 } else { 0.1 }),
+                            "default" => if hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) } else { rgba(0, 0, 0, 0) },
+                            // Breeze: a circle of the color of the text.
+                            "kde" => if hovered { text } else { rgba(0, 0, 0, 0) },
+                            _ => Color::new(text.r, text.g, text.b, if hovered { 0.12 } else { 0.0 }),
+                        }
+                    }
+                    Icon {
+                        id: root_window_maximize_icon
+                        anchors: center
+                        visible: $.root_window.style != "macos"
+                        name: if $.root_window.maximized { "window-restore" } else { "window-maximize" }
+                        tint: if $.root_window.style == "kde" && $.root_window_maximize.hovered { $.root_window.bar_color } else { $.root_window.bar_text }
+                    }
+                    Rectangle {
+                        anchors: center
+                        visible: $.root_window.style != "macos" && $.root_window_maximize_icon.texture.is_empty()
+                        width: 10
+                        height: 10
+                        // rounded: drawn with its four sides (a square border loses two of them)
+                        radius: 1
+                        color: rgba(0, 0, 0, 0)
+                        border_width: 1
+                        border_color: $.root_window.bar_text
+                    }
+                    Text {
+                        anchors: center
+                        visible: $.root_window.style == "macos" && $.root_window.over_buttons
+                        font_size: 11
+                        color: rgba(0, 0, 0, 140)
+                        text: "+"
+                    }
+                    MouseArea {
+                        anchors: fill
+                        on_click: ::rml_core::window::toggle_maximize()
+                        on_mouse_enter: $.root_window_maximize.hovered = true
+                        on_mouse_leave: $.root_window_maximize.hovered = false
+                    }
+                }
+
+                Rectangle {
+                    id: root_window_minimize
+                    bool hovered: false
+                    x: ::rml_core::window::button_x(&$.root_window.layout, "minimize", $.root_window_bar.computed_width, $.root_window.button_size, $.root_window.icon_slot, $.root_window.button_gap, $.root_window.button_margin)
+                    y: ($.root_window.bar_height - $.root_window.button_height) / 2.0
+                    visible: $.root_window_minimize.x >= 0.0
+                    width: $.root_window.button_size
+                    height: $.root_window.button_height
+                    radius: if $.root_window.round_buttons { $.root_window.button_size / 2.0 } else { 0.0 }
+                    color: {
+                        let text = $.root_window.bar_text;
+                        let hovered = $.root_window_minimize.hovered;
+                        match $.root_window.style.as_str() {
+                            "macos" => Color::from_rgba(254, 188, 46, 255),
+                            "gnome" => Color::new(text.r, text.g, text.b, if hovered { 0.18 } else { 0.1 }),
+                            "default" => if hovered { $.palette_color("surface_hover", Color::from_rgba(244, 245, 249, 255)) } else { rgba(0, 0, 0, 0) },
+                            // Breeze: a circle of the color of the text.
+                            "kde" => if hovered { text } else { rgba(0, 0, 0, 0) },
+                            _ => Color::new(text.r, text.g, text.b, if hovered { 0.12 } else { 0.0 }),
+                        }
+                    }
+                    Icon {
+                        id: root_window_minimize_icon
+                        anchors: center
+                        visible: $.root_window.style != "macos"
+                        name: "window-minimize"
+                        tint: if $.root_window.style == "kde" && $.root_window_minimize.hovered { $.root_window.bar_color } else { $.root_window.bar_text }
+                    }
+                    Rectangle {
+                        anchors: center
+                        visible: $.root_window.style != "macos" && $.root_window_minimize_icon.texture.is_empty()
+                        width: 10
+                        height: 1
+                        color: $.root_window.bar_text
+                    }
+                    Text {
+                        anchors: center
+                        visible: $.root_window.style == "macos" && $.root_window.over_buttons
+                        font_size: 11
+                        color: rgba(0, 0, 0, 140)
+                        text: "−"
+                    }
+                    MouseArea {
+                        anchors: fill
+                        on_click: ::rml_core::window::minimize()
+                        on_mouse_enter: $.root_window_minimize.hovered = true
+                        on_mouse_leave: $.root_window_minimize.hovered = false
+                    }
                 }
             }
         }

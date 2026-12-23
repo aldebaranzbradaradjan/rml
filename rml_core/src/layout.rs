@@ -351,30 +351,63 @@ impl Margins {
     }
 }
 
-/// What the layout keeps of a Text: the size of its text on one line, and its lines.
+/// What the layout keeps of a Text: the advance of each of its characters, the size of its
+/// text, and its lines.
 #[derive(Debug)]
 pub(crate) struct TextCache {
     text: String,
-    pub(crate) font: String,
+    font: String,
+    bold: bool,
+    italic: bool,
+    /// The font drawn with: the face of `font` in bold, in italic ([`RmlEngine::font_face`]).
+    pub(crate) face: String,
+    /// How much thicker the bold is drawn, without a bold face (pixels; 0: not).
+    embolden: f32,
     font_size: f32,
+    letter_spacing: f32,
+    super_mode: bool,
     /// [`RmlEngine`]'s fonts generation and the DPI scale when measured.
     fonts: u32,
     dpi: f32,
     /// A line of its font and size: from its top to the baseline, and from the baseline to
     /// its bottom ([`line_metrics`]).
     line: (f32, f32),
-    /// The width of the text on one line and the height of a line: the size of a Text
-    /// without width or height.
+    /// The advance after each character of the text ([`advances`]), letter spacing and the
+    /// bold drawn included; that of an ellipsis.
+    advances: Vec<f32>,
+    /// The font of each character: its index in `face_names`, `face` first, then the fonts
+    /// of last resort of the characters it lacks.
+    faces: Vec<u8>,
+    face_names: Vec<String>,
+    ellipsis: f32,
+    /// Size and scale passed to macroquad: in super mode, twice the size at half the scale.
+    draw_size: u16,
+    scale: f32,
+    /// The width of its widest paragraph on one line and the height of a line: the size of a
+    /// Text without width or height.
     whole: (f32, f32),
     pub(crate) lines: Option<TextLines>,
+}
+
+/// How the lines of a Text were broken: they are broken again when this changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Breaking {
+    /// The width of the lines (0: not broken but at line breaks), and that of the Text, in
+    /// which they are aligned.
+    pub(crate) width: f32,
+    pub(crate) box_width: f32,
+    pub(crate) wrap: Wrap,
+    /// At most this many lines (0: no limit).
+    pub(crate) max_lines: usize,
+    pub(crate) elide: Elide,
+    pub(crate) align: Align,
+    pub(crate) line_height: f32,
 }
 
 /// A Text broken into lines for a width, with what drawing them needs.
 #[derive(Debug)]
 pub(crate) struct TextLines {
-    wrap_width: f32,
-    line_height: f32,
-    elide: Elide,
+    breaking: Breaking,
     /// Size and scale passed to macroquad: in super mode, twice the size at half the scale.
     pub(crate) draw_size: u16,
     pub(crate) scale: f32,
@@ -382,7 +415,13 @@ pub(crate) struct TextLines {
     pub(crate) baseline: f32,
     /// From a line to the next.
     pub(crate) step: f32,
+    /// The bold drawn: each glyph drawn again this far to the right (0: not).
+    pub(crate) embolden: f32,
     pub(crate) lines: Vec<TextLine>,
+    /// The fonts of the characters (see [`TextLine::faces`]).
+    pub(crate) face_names: Vec<String>,
+    /// From the top of the first line to the bottom of the last.
+    height: f32,
 }
 
 impl TextLines {
@@ -391,28 +430,44 @@ impl TextLines {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextLine {
     pub(crate) text: String,
-    /// The advance after each character.
+    /// The advance after each character, and its font (an index in
+    /// [`TextLines::face_names`]).
     pub(crate) advances: Vec<f32>,
+    pub(crate) faces: Vec<u8>,
+    /// Where it starts in its Text (its alignment), and how wide it is, without the spaces
+    /// at its end.
+    pub(crate) x: f32,
+    pub(crate) width: f32,
+    /// The last of its paragraph (what `justify` leaves as it is).
+    ends_paragraph: bool,
 }
 
-/// The advance after each character of a line, each drawn on its own: its width at the visual
+/// The advance after a character, drawn on its own: its width at the visual
 /// size. They add up to the width of the line. Each character is measured at `draw_size`
 /// first (twice the visual size in super mode), which rasterizes the glyph drawn (see
 /// [`crate::layout`]).
-fn advances(text: &str, font: Option<&Font>, draw_size: u16, visual_size: f32) -> Vec<f32> {
+pub(crate) fn advance(ch: char, font: Option<&Font>, draw_size: u16, visual_size: f32) -> f32 {
     let mut buf = [0u8; 4];
-    text.chars()
-        .map(|ch| {
-            let ch: &str = ch.encode_utf8(&mut buf);
-            if draw_size != visual_size as u16 {
-                measure_text(ch, font, draw_size, 0.5);
-            }
-            measure_text(ch, font, visual_size as u16, 1.0).width
-        })
-        .collect()
+    // A line break advances as a space (it becomes one in an elided line).
+    let ch = match ch {
+        '\n' => ' ',
+        '\r' => return 0.0,
+        ch => ch,
+    };
+    let ch: &str = ch.encode_utf8(&mut buf);
+    if draw_size != visual_size as u16 {
+        measure_text(ch, font, draw_size, 0.5);
+    }
+    measure_text(ch, font, visual_size as u16, 1.0).width
+}
+
+/// How much thicker a bold is drawn, for a font without a bold face, at `size`: each glyph
+/// drawn again that far to the right, and that much wider.
+pub(crate) fn embolden_width(size: f32) -> f32 {
+    (size / 18.0).max(0.5)
 }
 
 /// The glyphs that go the highest and the lowest in a line of Latin text: capitals with an
@@ -425,7 +480,7 @@ const LINE_GLYPHS: &str = "ÉÊÅgjpqy";
 
 /// A line of `font` at `size` ([`LINE_GLYPHS`]): from its top to the baseline, and from the
 /// baseline to its bottom.
-fn line_metrics(font: Option<&Font>, size: u16) -> (f32, f32) {
+pub(crate) fn line_metrics(font: Option<&Font>, size: u16) -> (f32, f32) {
     let glyphs = measure_text(LINE_GLYPHS, font, size, 1.0);
     (glyphs.offset_y, glyphs.height - glyphs.offset_y)
 }
@@ -486,65 +541,231 @@ fn elide_text(text: &str, elide: Elide, width: f32, measure: impl Fn(&str) -> f3
     cut(fits)
 }
 
-/// Break `text` into lines no wider than `wrap_width` (explicit line breaks, then words),
-/// whose `baseline` is that far below their top; with `elide`, one line cut to fit instead.
-#[allow(clippy::too_many_arguments)]
-fn break_lines(
-    text: &str,
-    font: Option<&Font>,
-    font_size: f32,
-    baseline: f32,
-    wrap_width: f32,
-    line_height: f32,
-    super_mode: bool,
-    elide: Elide,
-) -> TextLines {
-    let (draw_size, scale) = if super_mode {
-        ((font_size * 2.0) as u16, 0.5)
-    } else {
-        (font_size as u16, 1.0)
-    };
-    let visual_size = draw_size as f32 * scale;
-    let measure = |s: &str| measure_text(s, font, visual_size as u16, 1.0);
-    let step = if line_height > 0.0 { line_height } else { visual_size * 1.2 };
+/// The `wrap` property of a Text: where its lines may end, when they are broken for its
+/// width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Wrap {
+    /// Between words, as Unicode breaks lines (after a space, a hyphen…); a word wider than
+    /// the line between two characters (the default).
+    Word,
+    /// Between any two characters.
+    Anywhere,
+    /// Only at the line breaks of the text.
+    None,
+}
 
-    let mut texts: Vec<String> = Vec::new();
-    if elide != Elide::None && wrap_width > 0.0 {
-        texts.push(elide_text(text, elide, wrap_width, |s| measure(s).width));
-    } else {
-        for paragraph in text.split('\n') {
-            let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
-            if wrap_width <= 0.0 || measure(paragraph).width <= wrap_width {
-                texts.push(paragraph.to_string());
-                continue;
-            }
-            let mut current = String::new();
-            for word in paragraph.split_whitespace() {
-                let candidate = if current.is_empty() {
-                    word.to_string()
-                } else {
-                    format!("{} {}", current, word)
-                };
-                if measure(&candidate).width <= wrap_width {
-                    current = candidate;
-                } else if !current.is_empty() {
-                    texts.push(std::mem::replace(&mut current, word.to_string()));
-                } else {
-                    texts.push(word.to_string());
-                }
-            }
-            texts.push(current);
+impl Wrap {
+    pub(crate) fn parse(value: &str) -> Self {
+        match value {
+            "anywhere" => Wrap::Anywhere,
+            "none" => Wrap::None,
+            _ => Wrap::Word,
         }
     }
+}
 
-    let lines = texts
-        .into_iter()
-        .map(|text| {
-            let advances = advances(&text, font, draw_size, visual_size);
-            TextLine { text, advances }
-        })
-        .collect();
-    TextLines { wrap_width, line_height, elide, draw_size, scale, baseline, step, lines }
+/// The `align` property of a Text: where its lines are in its width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Align {
+    Left,
+    Center,
+    Right,
+    /// As wide as the Text, by wider spaces; not the last line of a paragraph.
+    Justify,
+}
+
+impl Align {
+    fn parse(value: &str) -> Self {
+        match value {
+            "center" => Align::Center,
+            "right" => Align::Right,
+            "justify" => Align::Justify,
+            _ => Align::Left,
+        }
+    }
+}
+
+/// The lines of `text`, whose characters advance by `advances`, broken as `breaking` says
+/// (its width, `wrap`, `max_lines`, `elide`; an ellipsis advances by `ellipsis`), not yet
+/// aligned; and whether text was left out. `elide` without `max_lines` keeps one line, its
+/// line breaks become spaces; with it, the last line ends with an ellipsis when text is
+/// left out (`left` and `middle` then as `right`).
+pub(crate) fn break_text(text: &str, advances: &[f32], faces: &[u8], ellipsis: f32, breaking: &Breaking) -> (Vec<TextLine>, bool) {
+    let chars: Vec<char> = text.chars().collect();
+    let mut sums = Vec::with_capacity(chars.len() + 1);
+    sums.push(0.0f32);
+    for (i, _) in chars.iter().enumerate() {
+        sums.push(sums[i] + advances.get(i).copied().unwrap_or(0.0));
+    }
+    // From `start` to `end`, without the spaces at the end.
+    let trimmed = |start: usize, mut end: usize| {
+        while end > start && chars[end - 1].is_whitespace() {
+            end -= 1;
+        }
+        end
+    };
+    let width = |start: usize, end: usize| sums[trimmed(start, end)] - sums[start];
+    let limit = breaking.width;
+    let fits = |w: f32| limit <= 0.0 || w <= limit + 0.01;
+    let face = |i: usize| faces.get(i).copied().unwrap_or(0);
+    let line = |start: usize, end: usize, ends_paragraph: bool| TextLine {
+        text: chars[start..end].iter().collect(),
+        advances: advances[start..end].to_vec(),
+        faces: (start..end).map(face).collect(),
+        x: 0.0,
+        width: width(start, end),
+        ends_paragraph,
+    };
+    // From `start` to `end`, as many characters as fit with an ellipsis after them.
+    let elided = |start: usize, end: usize| {
+        let mut kept = start;
+        while kept < end && fits(width(start, kept + 1) + ellipsis) {
+            kept += 1;
+        }
+        let kept = trimmed(start, kept);
+        let mut cut = line(start, kept, true);
+        cut.text.push('…');
+        cut.advances.push(ellipsis);
+        cut.faces.push(0);
+        cut.width += ellipsis;
+        cut
+    };
+
+    // One line, cut where `elide` says: its line breaks become spaces (a line break
+    // advances as a space, see [`advances`]).
+    if breaking.elide != Elide::None && breaking.max_lines == 0 {
+        let joined: Vec<(char, f32, u8)> = (chars.iter().enumerate())
+            .filter(|(_, c)| **c != '\r')
+            .map(|(i, c)| (if *c == '\n' { ' ' } else { *c }, advances[i], face(i)))
+            .collect();
+        let all: String = joined.iter().map(|(c, _, _)| *c).collect();
+        let found = |c: char| joined.iter().find(|(j, _, _)| *j == c);
+        let advance = |c: char| match c {
+            '…' => ellipsis,
+            c => found(c).map_or(0.0, |(_, a, _)| *a),
+        };
+        let measure = |s: &str| s.chars().map(advance).sum::<f32>();
+        let cut = if limit > 0.0 { elide_text(&all, breaking.elide, limit, measure) } else { all.clone() };
+        let truncated = cut != all;
+        let advances = cut.chars().map(advance).collect();
+        let faces = cut.chars().map(|c| found(c).map_or(0, |(_, _, f)| *f)).collect();
+        let width = measure(cut.trim_end());
+        return (vec![TextLine { text: cut, advances, faces, x: 0.0, width, ends_paragraph: true }], truncated);
+    }
+
+    let mut lines: Vec<TextLine> = Vec::new();
+    let mut start_of_paragraph = 0;
+    while start_of_paragraph <= chars.len() {
+        let next = chars[start_of_paragraph..].iter().position(|c| *c == '\n').map(|i| start_of_paragraph + i);
+        let end_of_paragraph = next.unwrap_or(chars.len());
+        let mut end = end_of_paragraph;
+        if end > start_of_paragraph && chars[end - 1] == '\r' {
+            end -= 1;
+        }
+        let last_paragraph = next.is_none();
+        // Where its lines may end.
+        let breaks: Vec<usize> = if limit <= 0.0 || breaking.wrap == Wrap::None {
+            Vec::new()
+        } else if breaking.wrap == Wrap::Anywhere {
+            (start_of_paragraph + 1..end).collect()
+        } else {
+            let paragraph: String = chars[start_of_paragraph..end].iter().collect();
+            // The opportunities are byte offsets: the characters they come before.
+            let offsets: Vec<usize> = paragraph.char_indices().map(|(b, _)| b).collect();
+            (unicode_linebreak::linebreaks(&paragraph))
+                .filter_map(|(offset, _)| offsets.binary_search(&offset).ok())
+                .map(|i| start_of_paragraph + i)
+                .filter(|at| *at > start_of_paragraph)
+                .collect()
+        };
+        let mut start = start_of_paragraph;
+        loop {
+            let full = lines.len() + 1 == breaking.max_lines;
+            // The rest fits.
+            if fits(width(start, end)) {
+                let more = !last_paragraph;
+                if full && more {
+                    if breaking.elide != Elide::None {
+                        lines.push(elided(start, end));
+                    } else {
+                        lines.push(line(start, end, true));
+                    }
+                    return (lines, true);
+                }
+                lines.push(line(start, end, true));
+                break;
+            }
+            // The last place to end that fits; else (one word too wide) as many characters as
+            // fit, at least one; or the whole paragraph, not broken.
+            let mut cut = None;
+            for &at in breaks.iter().filter(|at| **at > start) {
+                if fits(width(start, at)) {
+                    cut = Some(at);
+                } else {
+                    break;
+                }
+            }
+            let cut = match cut {
+                Some(at) => at,
+                None if breaking.wrap == Wrap::None || limit <= 0.0 => end,
+                None => {
+                    let mut at = start + 1;
+                    while at < end && fits(width(start, at + 1)) {
+                        at += 1;
+                    }
+                    at
+                }
+            };
+            if full {
+                let last = if breaking.elide != Elide::None { elided(start, end) } else { line(start, cut, false) };
+                lines.push(last);
+                return (lines, true);
+            }
+            lines.push(line(start, cut, cut == end));
+            if cut == end {
+                break;
+            }
+            start = cut;
+        }
+        if last_paragraph {
+            break;
+        }
+        start_of_paragraph = end_of_paragraph + 1;
+    }
+    (lines, false)
+}
+
+/// Put the `lines` of a Text `box_width` wide where `align` says: their `x`; with `justify`,
+/// their spaces wider (not the last line of a paragraph).
+fn align_lines(lines: &mut [TextLine], align: Align, box_width: f32) {
+    for line in lines {
+        let free = box_width - line.width;
+        match align {
+            Align::Left => line.x = 0.0,
+            Align::Center => line.x = free / 2.0,
+            Align::Right => line.x = free,
+            Align::Justify => {
+                line.x = 0.0;
+                if line.ends_paragraph || free <= 0.0 {
+                    continue;
+                }
+                let chars: Vec<char> = line.text.chars().collect();
+                let mut end = chars.len();
+                while end > 0 && chars[end - 1].is_whitespace() {
+                    end -= 1;
+                }
+                let spaces: Vec<usize> = (0..end).filter(|&i| chars[i] == ' ' || chars[i] == '\u{3000}').collect();
+                if spaces.is_empty() {
+                    continue;
+                }
+                let more = free / spaces.len() as f32;
+                for i in spaces {
+                    line.advances[i] += more;
+                }
+                line.width = box_width;
+            }
+        }
+    }
 }
 
 /// A child that a Row or Column stretches: its part of the free size, and its bounds.
@@ -732,7 +953,7 @@ impl RmlEngine {
     /// pass: the layout's own results (`computed_*`) are its to write.
     pub(crate) fn mark_layout_input(&mut self, nid: NodeId, name: PropName) {
         let n = names();
-        let flag = if [n.visible, n.z_index, n.clip, n.radius].contains(&name) {
+        let flag = if [n.visible, n.z_index, n.clip, n.radius, n.layer].contains(&name) {
             NEEDS_SUBTREE
         } else if [
             n.x, n.y, n.width, n.height, n.anchors, n.margins, n.top_margin, n.bottom_margin,
@@ -768,6 +989,8 @@ impl RmlEngine {
                 self.layout_pass();
                 passes += 1;
             }
+            // The TextEdits measure their lines for their boxes, now placed.
+            self.update_text_edits();
             self.run_callbacks();
             if !self.layout_pending() {
                 self.unsettled_frames = 0;
@@ -883,16 +1106,22 @@ impl RmlEngine {
                 self.laid_out += 1;
                 let is_text = child_kind == ItemTypeEnum::Text;
                 let text = is_text.then(|| self.text_size(child));
-                let (geometry, draw_box, local) = self.node_geometry(child, parent_box, pixels, text);
-                self.store_geometry(child, geometry, draw_box, local);
-                if is_text {
+                let (mut geometry, mut draw_box, mut local) = self.node_geometry(child, parent_box, pixels, text);
+                if let Some((width, line)) = text {
+                    // Without a height given, that of its lines for its width.
+                    if !self.text_height_given(child) {
+                        let height = self.layout_text(child, geometry);
+                        if height != line {
+                            (geometry, draw_box, local) = self.node_geometry(child, parent_box, pixels, Some((width, height)));
+                        }
+                    } else if drawn {
+                        self.layout_text(child, geometry);
+                    }
                     if flags & NEEDS_LAYOUT != 0 || geometry.width != old.width {
                         self.texts_changed = true;
                     }
-                    if drawn {
-                        self.layout_text(child, geometry.width);
-                    }
                 }
+                self.store_geometry(child, geometry, draw_box, local);
                 (geometry, draw_box, local)
             } else {
                 (old, old_draw_box, old_local)
@@ -959,11 +1188,11 @@ impl RmlEngine {
     /// Break into lines the text of `nid`, if it is one, then those of its subtree that a
     /// first pass draws.
     fn layout_drawn_texts(&mut self, nid: NodeId) {
-        let text_width = self.arena.get_node(nid).and_then(|node| {
-            (node.node_type == ItemTypeEnum::Text).then_some(node.geometry.width)
+        let text_box = self.arena.get_node(nid).and_then(|node| {
+            (node.node_type == ItemTypeEnum::Text).then_some(node.geometry)
         });
-        if let Some(width) = text_width {
-            self.layout_text(nid, width);
+        if let Some(g) = text_box {
+            self.layout_text(nid, g);
         }
         let count = self.arena.get_node(nid).map_or(0, |node| node.children.len());
         for i in 0..count {
@@ -1204,41 +1433,103 @@ impl RmlEngine {
         *self.pass_dpi.get_or_insert_with(macroquad::miniquad::window::dpi_scale)
     }
 
-    /// The width of the text of Text `nid` on one line and the height of a line of its font
-    /// and size ([`line_metrics`]), measured again only when its text, font or size change
-    /// (the line, when its font or size change): the size the Text takes without width or
-    /// height, also in its `implicit_width` and `implicit_height` (in super mode, the sum of
-    /// the advances of the characters is where the next one is drawn).
+    /// The width of the text of Text `nid` on one line (its widest paragraph) and the height
+    /// of a line of its font and size ([`line_metrics`]), measured again only when its
+    /// text, font, size or letter spacing change (the line, when its font or size change):
+    /// the size the Text takes without width or height, also in its `implicit_width` and
+    /// `implicit_height` until its lines are known ([`Self::layout_text`]). Each character
+    /// is measured: its advance, where the next one is drawn.
     fn text_size(&mut self, nid: NodeId) -> (f32, f32) {
         let dpi = self.layout_dpi();
         let n = names();
         let text = self.str_of(nid, n.text).unwrap_or_default();
         let font = self.str_of(nid, n.font).unwrap_or_default();
+        let bold = self.bool_of(nid, n.bold, false);
+        let italic = self.bool_of(nid, n.italic, false);
+        let letter_spacing = self.number_of(nid, n.letter_spacing, 0.0);
+        let super_mode = self.str_of(nid, n.rendering).is_some_and(|r| r == "super");
         let font_size = self.number_of(nid, n.font_size, 20.0) * self.text_scale;
         let fonts = self.fonts_generation;
         let same_font = self.arena.get_node(nid).and_then(|node| node.text.as_deref()).filter(|cache| {
-            cache.font == *font && cache.font_size == font_size && cache.fonts == fonts && cache.dpi == dpi
+            cache.font == *font
+                && (cache.bold, cache.italic) == (bold, italic)
+                && cache.font_size == font_size
+                && cache.letter_spacing == letter_spacing
+                && cache.super_mode == super_mode
+                && cache.fonts == fonts
+                && cache.dpi == dpi
         });
         if let Some(cache) = same_font.filter(|cache| cache.text == *text) {
             return cache.whole;
         }
-        let effective = self.get_effective_font(&font);
-        let line = match same_font {
-            Some(cache) => cache.line,
-            None => line_metrics(effective, font_size as u16),
+        let same_font = same_font.map(|cache| (cache.face.clone(), cache.embolden, cache.line, cache.ellipsis));
+        let (text, font) = (Cow::into_owned(text), Cow::into_owned(font));
+        let (draw_size, scale) = if super_mode { ((font_size * 2.0) as u16, 0.5) } else { (font_size as u16, 1.0) };
+        let visual_size = draw_size as f32 * scale;
+        let (face, embolden, line, ellipsis) = match same_font {
+            Some(same) => same,
+            None => {
+                let (face, drawn_bold) = self.font_face(&font, bold, italic);
+                let embolden = if drawn_bold { embolden_width(font_size) } else { 0.0 };
+                let effective = self.get_effective_font(&face);
+                let line = line_metrics(effective, font_size as u16);
+                let ellipsis = advance('…', effective, draw_size, visual_size) + embolden + letter_spacing;
+                (face, embolden, line, ellipsis)
+            }
         };
-        let whole = if text.is_empty() {
-            (0.0, 0.0)
-        } else {
-            (measure_text(&*text, effective, font_size as u16, 1.0).width, line.0 + line.1)
-        };
+        // The font of each character: the fonts of last resort of those `face` lacks.
+        let mut face_names = vec![face.clone()];
+        let faces: Vec<u8> = (text.chars())
+            .map(|ch| match self.fallback_face(&face, ch) {
+                None => 0,
+                Some(name) => match face_names.iter().position(|n| *n == name) {
+                    Some(i) => i as u8,
+                    None if face_names.len() < u8::MAX as usize => {
+                        face_names.push(name);
+                        (face_names.len() - 1) as u8
+                    }
+                    None => 0,
+                },
+            })
+            .collect();
+        let extra = embolden + letter_spacing;
+        let fonts_of: Vec<Option<&Font>> = face_names.iter().map(|name| self.get_effective_font(name)).collect();
+        let advances: Vec<f32> = (text.chars().zip(&faces))
+            .map(|(ch, f)| advance(ch, fonts_of[*f as usize], draw_size, visual_size) + extra)
+            .collect();
+        // The widest paragraph, without the spaces at its end.
+        let mut widest = 0.0f32;
+        let (mut width, mut trailing) = (0.0f32, 0.0f32);
+        for (ch, advance) in text.chars().zip(&advances) {
+            if ch == '\n' {
+                widest = widest.max(width - trailing);
+                (width, trailing) = (0.0, 0.0);
+                continue;
+            }
+            width += advance;
+            trailing = if ch.is_whitespace() { trailing + advance } else { 0.0 };
+        }
+        widest = widest.max(width - trailing);
+        let whole = if text.is_empty() { (0.0, 0.0) } else { (widest, line.0 + line.1) };
         let cache = TextCache {
-            text: Cow::into_owned(text),
-            font: Cow::into_owned(font),
+            text,
+            font,
+            bold,
+            italic,
+            face,
+            embolden,
             font_size,
+            letter_spacing,
+            super_mode,
             fonts,
             dpi,
             line,
+            advances,
+            faces,
+            face_names,
+            ellipsis,
+            draw_size,
+            scale,
             whole,
             lines: None,
         };
@@ -1246,37 +1537,88 @@ impl RmlEngine {
             node.text = Some(Box::new(cache));
         }
         self.set_prop_interned(nid, n.implicit_width, whole.0.into());
-        self.set_prop_interned(nid, n.implicit_height, whole.1.into());
         whole
     }
 
-    /// Break the text of Text `nid` into lines for its `width`, for drawing. Called after
-    /// [`Self::text_size`].
-    fn layout_text(&mut self, nid: NodeId, width: f32) {
+    /// Whether the height of Text `nid` is given (its `height`, its anchors top and bottom, a
+    /// Column that stretches it): else it is that of its lines.
+    fn text_height_given(&self, nid: NodeId) -> bool {
+        if self.number_of(nid, names().height, 0.0) > 0.0 {
+            return true;
+        }
+        let Some(node) = self.arena.get_node(nid) else {
+            return false;
+        };
+        if matches!(node.positioned, Some(Positioned::Column(_, Some(_)))) {
+            return true;
+        }
+        let anchors = placing_anchors(node);
+        anchors.contains(&Anchor::Fill) || (anchors.contains(&Anchor::Top) && anchors.contains(&Anchor::Bottom))
+    }
+
+    /// Break the text of Text `nid` into lines for its box `g` ([`break_text`]): its width,
+    /// and its height when it is given and the Text has `elide` (the lines that fit in it).
+    /// Called after [`Self::text_size`]. The height of its lines, from the top of the first to
+    /// the bottom of the last, also in its `implicit_height`; its `truncated` follows.
+    fn layout_text(&mut self, nid: NodeId, g: Geometry) -> f32 {
         let n = names();
         let max_width = self.number_of(nid, n.max_width, f32::MAX);
         let line_height = self.number_of(nid, n.line_height, 0.0);
-        let super_mode = self.str_of(nid, n.rendering).is_some_and(|r| r == "super");
         let elide = self.str_of(nid, n.elide).map_or(Elide::None, |e| Elide::parse(&e));
-        let wrap_width = if max_width < width { max_width } else { width };
+        let wrap = self.str_of(nid, n.wrap).map_or(Wrap::Word, |w| Wrap::parse(&w));
+        let align = self.str_of(nid, n.align).map_or(Align::Left, |a| Align::parse(&a));
+        let mut max_lines = self.number_of(nid, n.max_lines, 0.0).max(0.0) as usize;
+        let height_given = elide != Elide::None && self.text_height_given(nid);
         let Some(cache) = self.arena.get_node(nid).and_then(|node| node.text.as_deref()) else {
-            return;
+            return 0.0;
         };
-        let up_to_date = cache.lines.as_ref().is_some_and(|lines| {
-            lines.wrap_width == wrap_width
-                && lines.line_height == line_height
-                && lines.super_mode() == super_mode
-                && lines.elide == elide
-        });
-        if up_to_date {
-            return;
+        let step = if line_height > 0.0 { line_height } else { cache.draw_size as f32 * cache.scale * 1.2 };
+        // The lines that fit in the height given, with `elide`: at least one.
+        if height_given {
+            let fit = ((g.height - (cache.line.0 + cache.line.1)) / step + 1.001).floor().max(1.0) as usize;
+            max_lines = if max_lines == 0 { fit } else { max_lines.min(fit) };
         }
-        let font = self.get_effective_font(&cache.font);
-        let (size, baseline) = (cache.font_size, cache.line.0);
-        let lines = break_lines(&cache.text, font, size, baseline, wrap_width, line_height, super_mode, elide);
+        let breaking = Breaking {
+            width: if max_width < g.width { max_width } else { g.width },
+            box_width: g.width,
+            wrap,
+            max_lines,
+            elide,
+            align,
+            line_height,
+        };
+        if let Some(lines) = cache.lines.as_ref().filter(|lines| lines.breaking == breaking) {
+            return lines.height;
+        }
+        let (mut lines, truncated) = if cache.text.is_empty() {
+            (Vec::new(), false)
+        } else {
+            break_text(&cache.text, &cache.advances, &cache.faces, cache.ellipsis, &breaking)
+        };
+        align_lines(&mut lines, align, breaking.box_width);
+        let height = match lines.len() {
+            0 => 0.0,
+            count => cache.line.0 + cache.line.1 + (count - 1) as f32 * step,
+        };
+        let text_lines = TextLines {
+            breaking,
+            draw_size: cache.draw_size,
+            scale: cache.scale,
+            baseline: cache.line.0,
+            step,
+            embolden: cache.embolden,
+            lines,
+            face_names: cache.face_names.clone(),
+            height,
+        };
         if let Some(cache) = self.arena.get_node_mut(nid).and_then(|node| node.text.as_deref_mut()) {
-            cache.lines = Some(lines);
+            cache.lines = Some(text_lines);
         }
+        self.set_prop_interned(nid, n.implicit_height, height.into());
+        if self.bool_of(nid, n.truncated, false) != truncated {
+            self.set_prop_interned(nid, n.truncated, truncated.into());
+        }
+        height
     }
 }
 
@@ -1522,6 +1864,68 @@ mod tests {
         assert_eq!(place("wide"), (0.0, 20.0, width));
         assert_eq!(place("middle"), ((width - 20.0) / 2.0, 30.0, 20.0));
         assert_same_as_full_layout(&mut engine, "end");
+    }
+
+    /// The lines of `text` broken for `width`, 10 per character (the ellipsis too).
+    fn broken(text: &str, width: f32, wrap: Wrap, max_lines: usize, elide: Elide) -> (Vec<String>, bool) {
+        let advances = vec![10.0; text.chars().count()];
+        let breaking = Breaking { width, box_width: width, wrap, max_lines, elide, align: Align::Left, line_height: 0.0 };
+        let (lines, truncated) = break_text(text, &advances, &[], 10.0, &breaking);
+        (lines.into_iter().map(|l| l.text).collect(), truncated)
+    }
+
+    #[test]
+    fn lines_end_where_unicode_lets_them() {
+        let lines = |text, width| broken(text, width, Wrap::Word, 0, Elide::None).0;
+        // The spaces stay at the end of their line, not counted in its width.
+        assert_eq!(lines("aaa bbb ccc", 75.0), ["aaa bbb ", "ccc"]);
+        assert_eq!(lines("aaa bbb ccc", 70.0), ["aaa bbb ", "ccc"]);
+        assert_eq!(lines("aaa bbb ccc", 60.0), ["aaa ", "bbb ", "ccc"]);
+        // After a hyphen; a word too wide, between two characters.
+        assert_eq!(lines("well-known", 60.0), ["well-", "known"]);
+        assert_eq!(lines("abcdefghij", 40.0), ["abcd", "efgh", "ij"]);
+        // Unicode: no break before a slash, one after it.
+        assert_eq!(lines("see /usr/share/fonts", 70.0), ["see /", "usr/", "share/", "fonts"]);
+        // The line breaks of the text; an empty paragraph is a line.
+        assert_eq!(lines("ab\n\ncd", 100.0), ["ab", "", "cd"]);
+        assert_eq!(lines("ab\r\ncd", 100.0), ["ab", "cd"]);
+        // Not broken without a width; `none` and `anywhere`.
+        assert_eq!(lines("aaa bbb", 0.0), ["aaa bbb"]);
+        assert_eq!(broken("aaa bbb", 40.0, Wrap::None, 0, Elide::None).0, ["aaa bbb"]);
+        assert_eq!(broken("aaa bbb", 50.0, Wrap::Anywhere, 0, Elide::None).0, ["aaa b", "bb"]);
+    }
+
+    #[test]
+    fn max_lines_keeps_the_first_lines() {
+        assert_eq!(broken("aaa bbb ccc", 40.0, Wrap::Word, 2, Elide::None), (vec!["aaa ".into(), "bbb ".into()], true));
+        // The last one ends with an ellipsis, with what fits of the rest.
+        assert_eq!(broken("aaa bbb ccc", 40.0, Wrap::Word, 2, Elide::Right), (vec!["aaa ".into(), "bbb…".into()], true));
+        assert_eq!(broken("aaa bbb ccc", 50.0, Wrap::Word, 2, Elide::Right), (vec!["aaa ".into(), "bbb…".into()], true));
+        assert_eq!(broken("aaa bbbbbbbbb", 50.0, Wrap::Word, 2, Elide::Right), (vec!["aaa ".into(), "bbbb…".into()], true));
+        // Another paragraph left out: the ellipsis too.
+        assert_eq!(broken("aa\nbb", 100.0, Wrap::Word, 1, Elide::Right), (vec!["aa…".into()], true));
+        assert_eq!(broken("aa\nbb", 100.0, Wrap::Word, 1, Elide::None), (vec!["aa".into()], true));
+        // All fits: nothing left out.
+        assert_eq!(broken("aaa bbb", 100.0, Wrap::Word, 2, Elide::Right), (vec!["aaa bbb".into()], false));
+        // `elide` alone: one line, its line breaks spaces.
+        assert_eq!(broken("ab\ncd", 100.0, Wrap::Word, 0, Elide::Right), (vec!["ab cd".into()], false));
+        assert_eq!(broken("abcdefghij", 50.0, Wrap::Word, 0, Elide::Middle), (vec!["ab…ij".into()], true));
+    }
+
+    #[test]
+    fn lines_are_aligned_in_their_text() {
+        let advances = vec![10.0; 11];
+        let breaking = |align| Breaking { width: 100.0, box_width: 100.0, wrap: Wrap::Word, max_lines: 0, elide: Elide::None, align, line_height: 0.0 };
+        let place = |align, width: f32| {
+            let (mut lines, _) = break_text("aaa bbb ccc", &advances, &[], 10.0, &Breaking { width, ..breaking(align) });
+            align_lines(&mut lines, align, 100.0);
+            lines.into_iter().map(|l| (l.x, l.width)).collect::<Vec<_>>()
+        };
+        assert_eq!(place(Align::Left, 80.0), [(0.0, 70.0), (0.0, 30.0)]);
+        assert_eq!(place(Align::Right, 80.0), [(30.0, 70.0), (70.0, 30.0)]);
+        assert_eq!(place(Align::Center, 80.0), [(15.0, 70.0), (35.0, 30.0)]);
+        // Justified: as wide as the text, but the last line.
+        assert_eq!(place(Align::Justify, 80.0), [(0.0, 100.0), (0.0, 30.0)]);
     }
 
     #[test]

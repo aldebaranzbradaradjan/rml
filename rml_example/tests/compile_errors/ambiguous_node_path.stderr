@@ -1,0 +1,5 @@
+error: `status` names several nodes: write the path of the one you mean (`$.p.status`, `$.q.status`)
+  --> tests/compile_errors/ambiguous_node_path.rs:10:23
+   |
+10 |             number v: $.status.value
+   |                       ^

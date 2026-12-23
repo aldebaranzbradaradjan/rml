@@ -139,7 +139,7 @@ for; it is shown when the step fails.
 | `"add_btn"` | the node with that id: the center of the part of it shown |
 | `[120, 40]` | that point of the window, in pixels |
 | `{ id = "row_*_label" }` | `*` stands for any characters |
-| `{ text = "Save" }`, `{ text = "Total: *" }` | a Text or TextInput showing that text |
+| `{ text = "Save" }`, `{ text = "Total: *" }` | a Text or TextEdit showing that text |
 | `{ type = "MouseArea" }` | by type |
 | `index = 2`, `index = -1` | among the nodes found, in drawing order, the third; the last (on top) |
 | `up = 1` | the parent of the node found (`{ text = "OK", up = 1 }`: the button around the text) |
@@ -148,7 +148,7 @@ for; it is shown when the step fails.
 | `{ at = [120, 40] }`, `{ rect = [x, y, w, h] }` | a point; a region (for `mask` and `region`) |
 
 Only the nodes shown count: drawn, with a size, not clipped out (a TextField has a hidden
-TextInput with its text). A target finding several nodes aims at the first one drawn; a
+TextEdit with its text). A target finding several nodes aims at the first one drawn; a
 mask covers them all, unless `index` chooses one. The ids of components are prefixed by the id of their instance:
 the caret of `name_input` is `name_input_cursor`. The nodes of virtual lists are reused:
 `vec_row_3` is the fourth row shown, not the fourth item.

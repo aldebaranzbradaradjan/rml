@@ -16,6 +16,11 @@ path = "tests/compile_error_tests.rs"
 name = "regression_tests"
 path = "tests/regression_tests.rs"
 
+# ThreadRunner and `mutex` properties (docs/THREADS.md).
+[[test]]
+name = "thread_tests"
+path = "tests/thread_tests.rs"
+
 # The scenarios of tests/scenarios/, played when RML_SCENARIOS is set (docs/SCENARIOS.md).
 [[test]]
 name = "scenarios"
@@ -98,6 +103,14 @@ name = "text_rendering"
 path = "src/text_rendering_test.rs"
 
 [[bin]]
+name = "text_area"
+path = "src/text_area.rs"
+
+[[bin]]
+name = "text_styles"
+path = "src/text_styles.rs"
+
+[[bin]]
 name = "gallery"
 path = "src/gallery.rs"
 
@@ -105,16 +118,30 @@ path = "src/gallery.rs"
 name = "animations"
 path = "src/animations.rs"
 
+[[bin]]
+name = "graph"
+path = "src/graph_example.rs"
+
+# ThreadRunner and `mutex` properties: a computation in a thread, two threads that talk.
+[[bin]]
+name = "threads"
+path = "src/threads_example.rs"
+
 [features]
 # The time of each step of a frame, printed by 7guis_cells:
 # cargo run --release --bin 7guis_cells --features timing
 timing = ["rml_core/timing"]
 
 [dependencies]
-rml_core = { path = "../rml_core" }
+# `borderless`: the gallery draws the frame of its window (BorderlessWindow, the fork of
+# miniquad of `[patch.crates-io]` in the workspace).
+rml_core = { path = "../rml_core", features = ["borderless"] }
 rml_macros = { path = "../rml_macros" }
 macroquad = { version = "0.4.16" }
 
 [dev-dependencies]
 trybuild = { version = "1", features = ["diff"] }
 rml_drive = { path = "../rml_drive" }
+[[bin]]
+name = "fancy"
+path = "src/fancy_button.rs"
