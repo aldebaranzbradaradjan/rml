@@ -3,9 +3,10 @@ members = ["system_look", "rml_types", "rml_core", "rml_macros", "rml_example", 
 resolver = "2"
 
 # The fork of miniquad which can remove the frame of the system, for the feature `borderless`
-# of rml_core (the timetracker).
+# of rml_core (the timetracker). To build with a local copy of it:
+# `cargo --config 'patch.crates-io.miniquad.path="../miniquad"' build`
 [patch.crates-io]
-miniquad = { path = "../miniquad" }
+miniquad = { git = "https://github.com/aldebaranzbradaradjan/miniquad", branch = "borderless" }
 
 # Release: small binaries (link-time optimization over all the crates, one code unit,
 # without the symbols), slower to build. Not `panic = "abort"`: a ThreadRunner turns the
