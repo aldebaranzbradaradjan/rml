@@ -57,8 +57,8 @@ async fn main() {
 
             Row {
                 id: btn_bar
-                number x: 10
-                number y: 10
+                x: 10
+                y: 10
                 spacing: 8
 
                 Button {
@@ -90,10 +90,10 @@ async fn main() {
 
             Node {
                 id: canvas_node
-                number x: 10
-                number y: 52
-                number width: 560
-                number height: 390
+                x: 10
+                y: 52
+                width: 560
+                height: 390
 
                 MouseArea {
                     id: canvas_ma
@@ -110,10 +110,10 @@ async fn main() {
             Rectangle {
                 id: adj_dialog
                 visible: $.root.adj_active
-                number x: 150
-                number y: 170
-                number width: 280
-                number height: 170
+                x: 150
+                y: 170
+                width: 280
+                height: 170
                 color: rgba(240, 240, 250, 255)
                 border_width: 1
                 border_color: rgba(100, 100, 180, 255)
@@ -145,19 +145,19 @@ async fn main() {
 
                 Rectangle {
                     id: adj_track
-                    number x: 20
-                    number y: 72
-                    number width: 240
-                    number height: 10
+                    x: 20
+                    y: 72
+                    width: 240
+                    height: 10
                     color: rgba(200, 200, 200, 255)
                     radius: 5
 
                     Rectangle {
                         id: adj_fill
-                        number x: 0
-                        number y: 0
-                        number height: 10
-                        number width: ($.root.adj_radius / 100.0_f32) * 240.0_f32
+                        x: 0
+                        y: 0
+                        height: 10
+                        width: ($.root.adj_radius / 100.0_f32) * 240.0_f32
                         color: rgba(70, 130, 180, 255)
                         radius: 5
                     }
@@ -189,7 +189,7 @@ async fn main() {
         }
     );
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 

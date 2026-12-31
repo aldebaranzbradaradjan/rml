@@ -3,7 +3,6 @@
 # ctrl+x emptying a field, Escape doing nothing (the TextField's cancel has no handler here).
 app = "7guis_temperature"
 description = "Arrows, BackSpace, Delete, selection, copy, cut and paste across the fields, Escape"
-mask = [{ id = "*_cursor" }]
 
 steps = [
   { click = "celsius_input" },

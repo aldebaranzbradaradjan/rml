@@ -46,6 +46,7 @@ fn the_scenarios_play_as_their_references() {
         app_dir: Some(PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
         out: Path::new(env!("CARGO_TARGET_TMPDIR")).join("scenarios"),
         verbose: false,
+        watch: None,
     };
     let mode = Mode::References { refs: None, bless: mode == "bless" };
     let files = scenario_files(&[scenarios_dir()]).unwrap();

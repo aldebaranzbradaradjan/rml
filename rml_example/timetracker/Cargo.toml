@@ -13,3 +13,11 @@ macroquad = "0.4.16"
 chrono = "0.4"
 # The keys in the order they are given, that of the roles.
 toml = { version = "0.9", features = ["preserve_order"] }
+
+[dev-dependencies]
+rml_drive = { path = "../../rml_drive" }
+
+[features]
+# Measure the time of the frames and of the bindings: `RML_FRAME_STATS=1` prints it every 60
+# frames (see `rml_core::BindingStats`).
+timing = ["rml_core/timing"]

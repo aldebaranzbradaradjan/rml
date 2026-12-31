@@ -1,4 +1,6 @@
-
+// A view that scrolls its children: the wheel and the scrollbars move `content_x` and
+// `content_y`. The size of what it shows is given by `content_width` and `content_height`; each
+// scrollbar is shown when the content is larger than the view.
 Rectangle {
     id: flickable_root
     clip: true

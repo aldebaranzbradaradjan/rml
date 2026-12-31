@@ -3,7 +3,6 @@
 # after it: what is cut through it converts, as with ctrl+x.
 app = "7guis_temperature"
 description = "Context menu: open, dismiss by a click outside, copy and cut through it"
-mask = [{ id = "*_cursor" }]
 
 steps = [
   { click = "celsius_input" },

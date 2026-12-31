@@ -4,6 +4,9 @@ A lightweight QML-like toolkit written in Rust
 ## Version
 0.1.3
 
+## Documentation
+The guide, in French, through the examples: [docs/GUIDE.md](docs/GUIDE.md). The components: [docs/COMPONENTS.md](docs/COMPONENTS.md); the examples: [docs/EXAMPLES.md](docs/EXAMPLES.md); the `$` syntax: [docs/DOLLAR_SYNTAX.md](docs/DOLLAR_SYNTAX.md). `cargo run -p rml_doc` regenerates the components, the examples and the code of the guide.
+
 ## About
 RML is a simple DSL for creating 2D GUIs in Rust.
 It rely on macroquad for rendering and input handling.
@@ -50,7 +53,7 @@ async fn main() {
             anchors: fill
             
             // Color properties expect a Color return type
-            color color: DARKGRAY // color properties expect a Color return type
+            color: DARKGRAY // color properties expect a Color return type
 
             // A simple counter stored in the root node it's a typed property
             number counter: 0
@@ -79,7 +82,7 @@ async fn main() {
                 anchors: fill
                 margins: 20
                 // color shifts slightly as counter increases
-                color color: Color::new(0.52, 0.0, ($.root.counter/20.0).min(1.0), 1.0)
+                color: Color::new(0.52, 0.0, ($.root.counter/20.0).min(1.0), 1.0)
 
                 // Wow such a beautiful texture
                 Texture {
@@ -96,7 +99,7 @@ async fn main() {
                 id: label
                 anchors: center
                 // Text property is typed as string
-                string text: format!("Counter: {}", $.root.counter)
+                text: format!("Counter: {}", $.root.counter)
                 // Font is not typed as string
                 font: "noto_sans"
 
@@ -105,8 +108,8 @@ async fn main() {
                 // in other case, the engine will just use the property as needed without type checking.
                 // Because internally, properties are stored as AbstractValue enum, and can be retyped at runtime.
                 
-                color color: invert_color($.background_panel.color, 1.0)
-                number font_size: compute_font_size() // <= a binding: evaluated now, and again whenever
+                color: invert_color($.background_panel.color, 1.0)
+                font_size: compute_font_size() // <= a binding: evaluated now, and again whenever
                 // a property it read changes, including the ones read by the functions it calls
             }
 

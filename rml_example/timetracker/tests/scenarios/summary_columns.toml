@@ -1,0 +1,28 @@
+# The columns of the summary: dragged by their edges, fitted again, and with a larger text the
+# titles and the lines as high as it needs.
+app = "timetracker"
+files = "data"
+description = "Drag a column, fit them again, a text of 16 points"
+
+steps = [
+  { click = "reports_page_item_times_0" },
+  { click = "times_page_summary_btn" },
+  { drag = { from = { id = "summary_page_sessions_title", point = [1, 0.5], offset = [10, 0] }, to = { id = "summary_page_sessions_title", point = [1, 0.5], offset = [70, 0] } } },
+  { move = [5, 5] },
+  { capture = "column_dragged" },
+  { click = "summary_page_fit" },
+  { move = [5, 5] },
+  { capture = "fitted_again" },
+  { click = "summary_page_back_btn" },
+  { click = "times_page_back_btn" },
+  { click = "reports_page_settings_btn" },
+  { click = "settings_page_size" },
+  { scroll = { text = "8 pt" }, lines = 20 },
+  { click = { text = "16 pt" } },
+  { capture = "text_of_16_points" },
+  { click = "settings_page_back_btn" },
+  { click = "reports_page_item_times_0" },
+  { capture = "times_of_16_points" },
+  { click = "times_page_summary_btn" },
+  { capture = "summary_of_16_points" },
+]

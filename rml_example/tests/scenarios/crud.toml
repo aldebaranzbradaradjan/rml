@@ -1,7 +1,6 @@
 # 7GUIs 5, CRUD: create, filter, update and delete names.
 app = "7guis_crud"
 description = "Create a name, filter by a prefix, update and delete a row"
-mask = [{ id = "*_cursor" }]
 
 steps = [
   { capture = "start" },

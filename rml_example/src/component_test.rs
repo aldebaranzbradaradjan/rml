@@ -45,7 +45,7 @@ async fn main() {
         Node {
             id: root
             anchors: fill
-            color color: DARKGRAY
+            color: DARKGRAY
             string info: "Component Test"
 
             // Use the imported Button component
@@ -140,9 +140,7 @@ async fn main() {
     println!("RML Component Test initialized");
     //println!("node from macro:\n {:#?}", engine.get_arena());
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf")
-        .await
-        .unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 

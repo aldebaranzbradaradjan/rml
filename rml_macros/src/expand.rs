@@ -131,7 +131,7 @@ impl Expander {
         }
         if !props.iter().any(|(_, k, _)| k.to_string() == "id") {
             let id = Value::Lit(Lit::Str(LitStr::new(&n_id, Span::call_site())));
-            props.push((PropertyType::String, PropertyKey::Simple(Ident::new("id", Span::call_site())), id));
+            props.push((PropertyType::Unknown, PropertyKey::Simple(Ident::new("id", Span::call_site())), id));
         }
 
         // The component's ids, renamed for this instance. Its own `$` assignments keep the
@@ -184,14 +184,17 @@ impl Expander {
             }
             match root.properties.iter_mut().find(|(_, k, _)| k.to_string() == prop_key.to_string()) {
                 Some(existing) => {
-                    if let (Some(given), Some(declared)) = (prop_type.keyword(), existing.0.keyword()) {
-                        if given != declared {
-                            let msg = format!(
-                                "`{}` is declared `{}` by the component `{}`: give it no type here, or the same",
-                                prop_key, declared, def.name
-                            );
-                            return Err(syn::Error::new(prop_key.span(), msg));
-                        }
+                    // The component has it already: the instance gives it a value, not a type.
+                    if prop_type.keyword().is_some() {
+                        let what = match existing.0.keyword() {
+                            Some(declared) => format!("declared `{declared}`"),
+                            None => "given".to_string(),
+                        };
+                        let msg = format!(
+                            "`{prop_key}` is {what} by the component `{}`: give it no type here, `{prop_key}: …`",
+                            def.name
+                        );
+                        return Err(syn::Error::new(prop_key.span(), msg));
                     }
                     existing.2 = match (&existing.2, prop_value) {
                         (Value::Block(own), Value::Block(given)) if prop_key.to_string().starts_with("on_") => {
@@ -541,6 +544,25 @@ fn model_name(props: &[(PropertyType, PropertyKey, Value)]) -> Option<String> {
     })
 }
 
+/// The model a ProxyModel shows: its `source: name` (or `source: "name"`).
+pub fn proxy_source(props: &[(PropertyType, PropertyKey, Value)]) -> Option<String> {
+    props.iter().rev().find_map(|(_, k, v)| match (k, v) {
+        (PropertyKey::Simple(key), Value::Ident(name)) if key == "source" => Some(name.to_string()),
+        // A word is parsed as an expression of one token (`source` of a Texture is one).
+        (PropertyKey::Simple(key), Value::Block(ts)) if key == "source" => {
+            let tokens: Vec<TokenTree> = ts.clone().into_iter().collect();
+            match tokens.as_slice() {
+                [TokenTree::Ident(name)] => Some(name.to_string()),
+                _ => None,
+            }
+        }
+        (PropertyKey::Simple(key), Value::Lit(Lit::Str(name))) if key == "source" && !name.value().is_empty() => {
+            Some(name.value())
+        }
+        _ => None,
+    })
+}
+
 /// A component instance declaring model roles, whose first child (with an id) is the
 /// delegate of an inner Repeater: `$.instance.model.role` reads that delegate's roles.
 fn delegate_of(props: &[(PropertyType, PropertyKey, Value)], user_children: &[RmlNode]) -> Option<Delegate> {
@@ -642,6 +664,23 @@ pub fn type_map(node: &ENode, impure: &HashSet<String>) -> PreGenerated {
         types.entry(format!("{}.row", first_child_id)).or_insert(AbstractValue::Number(0.0));
         for (role, t) in model_roles(&node.properties) {
             types.insert(format!("{}.{}", first_child_id, role), t);
+        }
+    }
+
+    // A ProxyModel: its source, the types of the roles its `filter` and `sort` read
+    // (`$.view.model.role`), and those of `$.view.get(row, "role")`.
+    if node.kind == ItemTypeEnum::ProxyModel {
+        if let Some(source) = proxy_source(&node.properties) {
+            types.insert(format!("__proxy.{id}"), AbstractValue::String(source));
+        }
+        let source = proxy_source(&node.properties);
+        for (role, t) in model_roles(&node.properties) {
+            types.insert(format!("__proxy_role.{id}.{role}"), t.clone());
+            types.entry(format!("__model.{id}.{role}")).or_insert(t.clone());
+            // They are the roles of the source: `$.source.get(row, "role")`.
+            if let Some(source) = &source {
+                types.entry(format!("__model.{source}.{role}")).or_insert(t);
+            }
         }
     }
 
@@ -856,9 +895,21 @@ pub fn check_props(root: &ENode) -> syn::Result<()> {
                     }
                 }
             }
+            // A property the node's type has is given a value, not declared again.
+            if prop_type.keyword().is_some() {
+                if name == "id" || (name == "model" && node.kind == ItemTypeEnum::Repeater) || node.kind.knows(&name) {
+                    let msg = format!(
+                        "{} `{}` has the property `{name}` already: give it no type, `{name}: …`",
+                        node.kind.name(),
+                        node.id
+                    );
+                    errors.push(syn::Error::new(ident.span(), msg));
+                }
+                continue;
+            }
             let mut declared_names =
                 node.properties.iter().filter(|(t, _, _)| t.keyword().is_some()).map(|(_, k, _)| k.to_string());
-            let declared = prop_type.keyword().is_some() || declared_names.any(|n| n == name);
+            let declared = declared_names.any(|n| n == name);
             if declared || name == "id" || name == "model" || name.starts_with("on_") || node.kind.knows(&name) {
                 continue;
             }
@@ -1145,14 +1196,29 @@ mod tests {
     }
 
     #[test]
-    fn an_instance_cannot_retype_a_property_of_its_component() {
-        let component = "Rectangle { id: c  number size: 1 }";
-        assert!(expand_with_component(component, "Node { id: root  Comp { id: a  number size: 2 } }").is_ok());
-        let Err(err) = expand_with_component(component, "Node { id: root  Comp { id: a  string size: \"2\" } }") else {
-            panic!("a retyped property is an error");
-        };
-        assert!(err.to_string().contains("`size` is declared `number` by the component `Comp`"), "{err}");
+    fn an_instance_gives_no_type_to_a_property_of_its_component() {
+        let component = "Rectangle { id: c  number size: 1  width: 10 }";
+        assert!(expand_with_component(component, "Node { id: root  Comp { id: a  size: 2 } }").is_ok());
+        for (given, what) in [("number size: 2", "declared `number`"), ("string size: \"2\"", "declared `number`"), ("number width: 2", "given")] {
+            let src = format!("Node {{ id: root  Comp {{ id: a  {given} }} }}");
+            let Err(err) = expand_with_component(component, &src) else {
+                panic!("`{given}`: a typed property of the component is an error");
+            };
+            assert!(err.to_string().contains(&format!("is {what} by the component `Comp`")), "{err}");
+        }
     }
+
+    #[test]
+    fn a_property_of_the_type_is_given_no_type() {
+        let err = check("Node { id: root  Rectangle { id: r  number radius: 4  color color: \"red\"  number size: 2 } }").unwrap_err();
+        let messages: Vec<&str> = err.lines().collect();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages[0].contains("Rectangle `r` has the property `radius` already: give it no type"), "{err}");
+        assert!(messages[1].contains("Rectangle `r` has the property `color` already"), "{err}");
+        // `model` is a property of a Repeater only: elsewhere a component declares it.
+        check("Node { id: root  Rectangle { id: r  string model: \"m\" } }").unwrap();
+    }
+
 }
 
 /// The code of two handlers of the same event, the component's then its instance's: each in

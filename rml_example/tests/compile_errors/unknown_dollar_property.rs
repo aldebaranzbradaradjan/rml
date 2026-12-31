@@ -7,7 +7,7 @@ fn main() {
         Node {
             id: root
             number counter: 0
-            Text { id: label  string text: { format!("{}", $.root.countr) } }
+            Text { id: label  text: { format!("{}", $.root.countr) } }
         }
     );
 }

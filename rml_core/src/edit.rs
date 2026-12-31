@@ -551,6 +551,7 @@ impl RmlEngine {
         if self.models.get(name).is_some_and(|m| m.kind.is_some()) {
             self.model_views_follow(name);
         }
+        self.proxies_follow(name);
     }
 
     // ── Layout ─────────────────────────────────────────────────────────────
@@ -1202,6 +1203,16 @@ impl RmlEngine {
 
     // ── Clipboard ──────────────────────────────────────────────────────────
 
+    /// Put `text` in the clipboard of the system (and of the engine, without a window).
+    pub fn set_clipboard(&mut self, text: &str) {
+        self.clipboard_write(text.to_string());
+    }
+
+    /// The text of the clipboard of the system, else the last one the engine put there.
+    pub fn clipboard_text(&self) -> String {
+        self.clipboard_read()
+    }
+
     fn clipboard_write(&mut self, text: String) {
         if self.has_window {
             macroquad::miniquad::window::clipboard_set(&text);
@@ -1415,7 +1426,8 @@ impl RmlEngine {
             line += 1;
         }
         let cursor = st.editor.cursor;
-        let blink_on = ((self.now - st.blink_start) / 0.53) as i64 % 2 == 0;
+        // Steady for a test driver: the captures don't depend on the time.
+        let blink_on = self.drive.is_some() || ((self.now - st.blink_start) / 0.53) as i64 % 2 == 0;
         if focused && blink_on {
             if let Some(layout) = st.hot.get(&cursor.line) {
                 let r = layout.row_of(cursor.col, st.row_end);

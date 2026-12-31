@@ -1,0 +1,5 @@
+error: `$.view.model.role` is the row the ProxyModel `view` tests, in its `filter` and its `sort`: elsewhere, read its rows with `$.view.get(i, "role")`
+  --> tests/compile_errors/proxy_row_outside.rs:16:37
+   |
+16 |             Text { id: label  text: $.view.model.name.clone() }
+   |                                     ^

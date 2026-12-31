@@ -171,6 +171,8 @@ pub(crate) struct StoredModel {
     /// that keeps rows of its own (TextEdit) reads to follow the model.
     pub generation: u64,
     pub history: std::collections::VecDeque<(u64, ModelChange)>,
+    /// The model, shared with the proxies on it (`kind` reads it then).
+    pub cell: Option<crate::proxy::SourceCell>,
 }
 
 /// How many changes a model keeps: a view further behind starts again from the whole model.
@@ -178,7 +180,7 @@ const HISTORY: usize = 1024;
 
 impl StoredModel {
     pub fn new_pending() -> Self {
-        Self { kind: None, views: Vec::new(), keys: Vec::new(), next_key: 0, generation: 0, history: Default::default() }
+        Self { kind: None, views: Vec::new(), keys: Vec::new(), next_key: 0, generation: 0, history: Default::default(), cell: None }
     }
 
     /// Note a change: its number.

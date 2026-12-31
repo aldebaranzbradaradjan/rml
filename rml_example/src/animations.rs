@@ -76,6 +76,7 @@ async fn main() {
                     anchors: top
                     spacing: 20
 
+                    // doc:begin animate
                     Button {
                         anchors: left
                         text: if $.panel.open { "Close" } else { "Open" }
@@ -93,6 +94,7 @@ async fn main() {
                         color: if $.panel.open { $.palette.accent } else { $.palette.success }
                         animate color: 400 linear
                     }
+                    // doc:end animate
 
                     // Some components have their own animations.
                     Button {

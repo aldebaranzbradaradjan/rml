@@ -1,0 +1,5 @@
+error: Rectangle `r` has the property `width` already: give it no type, `width: …`
+ --> tests/compile_errors/typed_known_property.rs:9:39
+  |
+9 |             Rectangle { id: r  number width: 10  number size: 4 }
+  |                                       ^^^^^

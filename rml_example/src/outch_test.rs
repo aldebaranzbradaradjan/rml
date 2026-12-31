@@ -25,7 +25,7 @@ async fn main() {
             id: root
             anchors: fill
             string text: "Please don't hit my button!"
-            color color: DARKGRAY
+            color: DARKGRAY
 
             signal click
 
@@ -34,13 +34,13 @@ async fn main() {
             Rectangle {
                 anchors: fill
                 margins: 10
-                color color: GRAY
+                color: GRAY
             }
             
             Text {
                 anchors: center
-                string text: $.root.text
-                color color: WHITE
+                text: $.root.text
+                color: WHITE
                 font_size: test_returns_number()
 
                 Node {

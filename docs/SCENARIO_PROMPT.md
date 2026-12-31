@@ -42,15 +42,15 @@ frame 2
 window 540 460 1
 node	root		Node	0	0 0 540 460	0 0 540 460	
 node	name_input	root	Rectangle	0	20 118 200 32	20 118 200 32	
-node	name_input_input	name_input	TextEdit	1	20 118 0 0	20 118 0 0	
-node	name_input_display	name_input_clip_area	Text	0	28 125 75 19	28 125 75 19	First name
+node	name_input_input	name_input	TextEdit	1	28 118 184 32	28 118 184 32	First name
 node	name_input_focus_area	name_input	MouseArea	1	20 118 200 32	20 118 200 32	
 node	crud_row_0	crud_list	Rectangle	0	20 165 500 32	20 165 500 32	
 node	crud_row_text_0	crud_row_0	Text	0	30 172 74 19	30 172 74 19	Hans, Emil
 node	crud_row_ma_0	crud_row_0	MouseArea	1	20 165 500 32	20 165 500 32	
 node	create_btn	btn_row	Rectangle	0	110 400 100 36	110 400 100 36	
-node	generated_id_21	create_btn	Text	0	137 409 46 19	137 409 46 19	Create
-node	generated_id_22	create_btn	MouseArea	1	110 400 100 36	110 400 100 36	
+node	generated_id_21	create_btn	Row	0	137 409 46 19	137 409 46 19	
+node	generated_id_22	generated_id_21	Text	0	137 409 46 19	137 409 46 19	Create
+node	generated_id_24	create_btn	MouseArea	1	110 400 100 36	110 400 100 36	
 ```
 
 - `window`: the window's width and height, and its scale.
@@ -65,9 +65,10 @@ node	generated_id_22	create_btn	MouseArea	1	110 400 100 36	110 400 100 36
   what a click does: a button that looks disabled may take the click and ignore it (its
   handler checks a condition).
 - The part shown is the box clipped by the ancestors (a list, a scroll view). When it is
-  empty (a width or a height of 0), the node can't be a target: `name_input_input` above,
-  the hidden TextEdit of a TextField, never is.
-- The text is the one of a Text or a TextEdit (empty for the other types), with `\t`, `\n`,
+  empty (a width or a height of 0), the node can't be a target: a row scrolled out of its
+  list.
+- The text is the one of a Text or a TextEdit, the placeholder for an empty TextEdit
+  (nothing for the other types), with `\t`, `\n`,
   `\r` and `\\` escaped.
 
 You may also get what `rml_drive inspect` prints of the same screen: the same nodes in
@@ -83,11 +84,11 @@ the same syntax.
   scenarios aim at.
 - A node without an id gets one from the macro, `generated_id_<n>`, which changes when the
   code changes: **never aim at one**. Aim at the nearest node with an id and the same box
-  (`create_btn` rather than its MouseArea `generated_id_22`), or at a text.
+  (`create_btn` rather than its MouseArea `generated_id_24`), or at a text.
 - A component instance (`TextField { id: name_input }`) is the component's tree, the
-  component's root id replaced by the instance's at the start of all its ids: the caret of
-  `TextField.rml` is `text_field_root_cursor`, so the caret of `name_input` is
-  `name_input_cursor`. The instance's id is the component's root node: aim at it to click
+  component's root id replaced by the instance's at the start of all its ids: the text edited
+  of `TextField.rml` is `text_field_root_input`, so the one of `name_input` is
+  `name_input_input`. The instance's id is the component's root node: aim at it to click
   the component. An instance without an id has generated ids in all its parts: aim at them
   by text.
 - In a `Repeater`, the ids of each delegate end with the index of its item: `id: crud_row`
@@ -112,7 +113,7 @@ given, they are the truth):
 | component | aim at |
 |---|---|
 | Button | `x`; its label and its MouseArea have no ids |
-| TextField | `x`, to give it the focus before typing; `x_display`, the text shown (the `placeholder` when empty); `x_cursor`, the caret, which blinks: mask it; a right click opens `x_ctx_menu`, with `x_ctx_menu_cut`, `x_ctx_menu_copy`, `x_ctx_menu_paste` |
+| TextField | `x`, to give it the focus before typing; `x_input`, the TextEdit in it, with its text (the `placeholder` when empty); a right click opens `x_ctx_menu`, with `x_ctx_menu_cut`, `x_ctx_menu_copy`, `x_ctx_menu_paste` |
 | CheckBox | `x`, `x_box` |
 | ComboBox | `x`, to open it; `x_lbl`, the choice shown; `x_item_<i>`, the choices, once open |
 | Slider | `x_thumb`, to drag to `{ id = "x", point = [0.75, 0.5] }` |
@@ -128,7 +129,6 @@ given, they are the truth):
 # What the scenario covers, and what it relies on, for whoever reads it.
 app = "7guis_crud"                   # the app's binary
 description = "Create a name, select it, delete it"
-mask = [{ id = "*_cursor" }]         # left out of every capture: a caret blinks
 
 steps = [
   { capture = "start" },
@@ -146,7 +146,8 @@ steps = [
 ```
 
 The keys, all optional but `app` and `steps`: `description`; `args`, the app's arguments
-(`[]`); `mask`, the regions left out of every capture (targets, below); `threshold`, the
+(`[]`); `files`, a directory beside the scenario whose copy the app runs in, for an app that
+reads and writes files; `mask`, the regions left out of every capture (targets, below); `threshold`, the
 difference of a channel above which a pixel differs (`2`, out of 255); `tolerance`, the
 percentage of the pixels that may differ (`0`); `settle_frames`, the frames waited after
 each step (`3`); `start_frames`, before the first one (`10`). Keep the defaults unless a
@@ -193,7 +194,7 @@ A target `T`:
 
 A table finds nodes by `id`, `text` and `type` (one or several), or is an `at` or a `rect`.
 A target finding several nodes aims at the first one drawn: add `index`, or a field, when it
-matters which. A mask covers all the nodes it finds (each caret of `{ id = "*_cursor" }`),
+matters which. A mask covers all the nodes it finds (each clock of `{ id = "clock_*" }`),
 unless `index` chooses one; when it finds none, it masks nothing.
 
 ## Writing good scenarios
@@ -229,8 +230,9 @@ window, last. Never a `generated_id_*`, never a delegate's index for a given ite
 
 **Make each capture the same at each run.**
 - Mask what changes by itself: a frame rate (`{ text = "FPS: *", up = 1 }`), a clock, a
-  time elapsed, a caret (`{ id = "*_cursor" }`), an animation made with a Timer, anything random
-  (`animate` is off in a scenario: the values change at once).
+  time elapsed, an animation made with a Timer, anything random. Not the caret of a text
+  field, which doesn't blink in a scenario, nor what `animate` moves (the values change at
+  once).
 - Wait for what comes later, a text a timer writes, a dialog shown after a delay:
   `{ wait_for = { text = "Saved" } }`, then the capture. A `wait_for` is also a check: it
   fails when its target never shows.
@@ -238,8 +240,9 @@ window, last. Never a `generated_id_*`, never a delegate's index for a given ite
   is the same at each run; `{ move = [5, 5] }` first when the hover would hide what the
   capture is for.
 - Rely on nothing outside the app: the clipboard is empty at the start (copy before
-  pasting), there is no other window and no window manager (no resizing), and the date and
-  the time are the machine's (mask what shows them).
+  pasting), there is no other window and no window manager (no resizing), and the time is
+  the machine's (mask what shows it). `today()` of RML is 2026-12-15 at each run; a date the
+  app reads otherwise is the machine's.
 
 **Say why.** A comment at the top: what the scenario covers, and what it assumes of the app
 (the data at the start, the month a calendar opens on). A `note` on a step whose purpose
@@ -277,7 +280,7 @@ Button { id: delete_btn  text: "Delete"  on_click: if $.root.has_selection { $.r
 What it says: the buttons have ids, their labels and MouseAreas don't. Update and Delete
 take the click but check `has_selection`, and the loop refuses an empty surname: refusals
 to test. The rows come from a Repeater filtered by the prefix, so their indexes change: aim
-at them by text. The carets of the fields blink: mask them.
+at them by text.
 
 A scenario of the refusals (another one covers creating, updating and deleting):
 
@@ -287,7 +290,6 @@ A scenario of the refusals (another one covers creating, updating and deleting):
 # Max, Mustermann / Roman, Tisch.
 app = "7guis_crud"
 description = "Create, Update and Delete refused: no surname, no row selected"
-mask = [{ id = "*_cursor" }]
 
 steps = [
   { click = "update_btn", note = "no row selected" },

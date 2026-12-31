@@ -1,0 +1,42 @@
+# The tasks of a report: their order (a title clicked, the ComboBox), the filters, one edited,
+# one deleted once confirmed.
+app = "timetracker"
+files = "data"
+description = "Sort, filter, choose, edit and delete the tasks"
+
+steps = [
+  { click = { text = "Coopérative Verger" } },
+  { capture = "most_used_first" },
+  { click = { text = "Activité", index = -1 }, note = "the title of the column" },
+  { capture = "by_activity" },
+  { click = { text = "Activité ▲" } },
+  { capture = "by_activity_from_z" },
+  { click = "tracker_page_order" },
+  { click = { text = "Utilisées récemment" } },
+  { capture = "last_used_first" },
+
+  { click = "tracker_page_filter_category" },
+  { type = "DÉVEL" },
+  { capture = "filtered_whatever_the_case" },
+  { click = "tracker_page_filter_tag" },
+  { type = "zzz" },
+  { capture = "nothing_passes_the_filters" },
+  { click = "tracker_page_clear_btn" },
+
+  { click = { text = "Spécifications" } },
+  { capture = "chosen" },
+  { click = "tracker_page_item_edit_4", note = "the last task shown, the one chosen: used the longest ago" },
+  { key = "ctrl+a" },
+  { type = "Cahier des charges" },
+  { capture = "editing" },
+  { click = "tracker_page_edit_popup_confirm_bg" },
+  { capture = "edited" },
+
+  { click = "tracker_page_item_edit_0" },
+  { click = "tracker_page_edit_delete" },
+  { capture = "asked_before_deleting" },
+  { click = "tracker_page_delete_popup_cancel_bg" },
+  { click = "tracker_page_edit_delete" },
+  { click = "tracker_page_delete_popup_confirm_bg" },
+  { capture = "deleted" },
+]

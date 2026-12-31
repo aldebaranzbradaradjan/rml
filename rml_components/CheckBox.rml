@@ -1,3 +1,7 @@
+// A box to check. A click, or Space while it has the focus, emits `change`: the application
+// sets `checked` (it may refuse the change).
+//
+//     CheckBox { id: done  on_change: $.done.checked = !$.done.checked }
 Rectangle {
     id: root_checkbox
     width: $.root_checkbox.size

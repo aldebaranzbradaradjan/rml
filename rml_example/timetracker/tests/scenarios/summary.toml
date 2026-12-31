@@ -1,0 +1,33 @@
+# The summary: the period, the groups, the filter, the descriptions, the hours of a day.
+app = "timetracker"
+files = "data"
+description = "The time by category then activity, by task, filtered, over all the months; days of 8 h"
+
+steps = [
+  { click = "reports_page_item_times_0" },
+  { click = "times_page_summary_btn" },
+  { capture = "the_last_month" },
+  { click = "summary_page_descriptions" },
+  { capture = "without_the_descriptions" },
+  { click = "summary_page_group" },
+  { move = { text = "Par tâche" }, note = "over the lines of the list: they stay unhovered" },
+  { capture = "groups_open_over_the_list" },
+  { click = { text = "Par tâche" } },
+  { click = "summary_page_period" },
+  { click = { text = "Toute la période" } },
+  { capture = "by_task_over_all_the_months" },
+  { click = "summary_page_filter" },
+  { type = "facturable" },
+  { capture = "filtered" },
+  { click = "summary_page_day_hours" },
+  { key = "ctrl+a" },
+  { type = "8" },
+  { capture = "days_of_8_hours" },
+  { key = "ctrl+a" },
+  { type = "x", note = "no number: the days stay" },
+  { capture = "not_a_number_of_hours" },
+  { click = "summary_page_filter" },
+  { key = "ctrl+a" },
+  { type = "zzz" },
+  { capture = "nothing_found" },
+]

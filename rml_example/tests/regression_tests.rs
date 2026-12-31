@@ -892,6 +892,85 @@ fn a_model_from_rml_by_its_name() {
     assert_eq!(engine.get_number_property_of_node("root", "count", 0.0), 3.0);
 }
 
+/// A ProxyModel between a model and a Repeater: its rows filtered and sorted, its items
+/// following the source and what the filter reads, writes through it going to the source.
+#[test]
+fn a_proxy_model_filters_and_sorts_its_source() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            string prefix: ""
+            bool reversed: false
+            string first: ""
+            number source_row: -1
+            signal edit
+            on_edit: {
+                $.root.first = $.names_view.get(0, "name");
+                $.root.source_row = $.names_view.source_row(0);
+                // To the source, shown if accepted.
+                $.names_view.add("name", "bob");
+                $.names_view.add("name", "zed");
+            }
+            signal rename
+            on_rename: {
+                // Row 0 of the proxy, in the source: it moves.
+                $.names_view.set(0, "name", "bz");
+                $.names_view.notify(0);
+            }
+            ProxyModel {
+                id: names_view
+                source: names_model
+                model.name: string
+                sort_descending: $.root.reversed
+                filter: $.names_view.model.name.starts_with(&$.root.prefix)
+                sort: $.names_view.model.name.clone()
+            }
+            Repeater {
+                id: names
+                model: names_view
+                model.name: string
+                Rectangle {
+                    id: row
+                    Text {
+                        id: row_label
+                        text: { $.names.model.name.clone() }
+                    }
+                }
+            }
+        }
+    );
+    let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    engine.attach_table_model("names_model", Box::new(Names(names(&["carl", "bea", "anna", "ben"]))));
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["anna", "bea", "ben", "carl"]));
+    assert_eq!(engine.get_number_property_of_node("names_view", "count", 0.0), 4.0);
+
+    engine.set_property_of_node("root", "prefix", "b".into());
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["bea", "ben"]));
+    engine.set_property_of_node("root", "reversed", true.into());
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["ben", "bea"]));
+    engine.set_property_of_node("root", "reversed", false.into());
+    engine.run_callbacks();
+
+    emit(&mut engine, "root", "edit");
+    engine.run_callbacks();
+    assert_eq!(engine.get_string_property_of_node("root", "first", String::new()), "bea");
+    assert_eq!(engine.get_number_property_of_node("root", "source_row", 0.0), 1.0);
+    assert_eq!(shown_names(&engine), names(&["bea", "ben", "bob"]));
+    assert_eq!(engine.model_row_count("names_model"), 6);
+
+    emit(&mut engine, "root", "rename");
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["ben", "bob", "bz"]));
+    assert_eq!(engine.model_get_cell("names_model", 1, 0, "name"), AbstractValue::String("bz".into()));
+
+    engine.set_property_of_node("root", "prefix", "".into());
+    engine.run_callbacks();
+    assert_eq!(shown_names(&engine), names(&["anna", "ben", "bob", "bz", "carl", "zed"]));
+}
+
 #[test]
 fn binding_waits_for_a_node_created_later() {
     // `names_0` (the first row) doesn't exist when the binding is created: the binding is
@@ -2592,6 +2671,7 @@ fn paths_into_component_instances() {
     assert_eq!(engine.get_number_property_of_node("b2_icon", "size", -1.0), 30.0);
 }
 
+// doc:begin test-engine
 /// `$.n.x = 5` takes the numbers of Rust (integers too), a `string` property text of any
 /// kind; `$.form.send()` calls the fn written in `form`.
 #[test]
@@ -2624,4 +2704,144 @@ fn assigned_values_of_any_number_type_and_text() {
     assert_eq!(engine.get_number_property_of_node("root", "m", -1.0), 3.0);
     assert_eq!(engine.get_string_property_of_node("root", "s", String::new()), "xyab");
     assert_eq!(engine.get_number_property_of_node("form", "sent", -1.0), 1.0);
+}
+// doc:end test-engine
+
+/// A component in a delegate: its functions act on the nodes of the item they are called in.
+#[test]
+fn component_functions_in_a_delegate_act_on_their_item() {
+    let mut engine = rml!(
+        import "tests/delegate_components"
+        Node {
+            id: root
+            Repeater {
+                id: rep
+                model: names_model
+                model.name: string
+                Node {
+                    id: cell
+                    number got: 0
+                    signal hit
+                    on_hit: { $.cell_counter.bump(); $.cell.got = $.cell_counter.add(10.0); }
+                    Counter { id: cell_counter }
+                    Repeater {
+                        id: inner
+                        model: names_model
+                        model.name: string
+                        Node {
+                            id: dot
+                            signal hit
+                            on_hit: { $.dot_counter.bump(); $.cell_counter.bump(); }
+                            Counter { id: dot_counter  step: 5 }
+                        }
+                    }
+                }
+            }
+        }
+    );
+    engine.attach_table_model("names_model", Box::new(Names(vec!["a".to_string(), "b".to_string()])));
+    engine.run_callbacks();
+    let count = |engine: &RmlEngine, id: &str| engine.get_number_property_of_node(id, "count", -1.0);
+
+    emit(&mut engine, "cell_1", "hit");
+    engine.run_callbacks();
+    assert_eq!(count(&engine, "cell_counter_1"), 11.0);
+    assert_eq!(engine.get_number_property_of_node("cell_1", "got", -1.0), 11.0);
+    assert_eq!(count(&engine, "cell_counter_0"), 0.0);
+
+    // The component's own handler calls its function.
+    emit(&mut engine, "cell_counter_0", "hit");
+    engine.run_callbacks();
+    assert_eq!(count(&engine, "cell_counter_0"), 1.0);
+
+    // Nested: the inner item's counter, and the counter of the outer item around it.
+    emit(&mut engine, "dot_0_1", "hit");
+    engine.run_callbacks();
+    assert_eq!(count(&engine, "dot_counter_0_1"), 5.0);
+    assert_eq!(count(&engine, "dot_counter_0_0"), 0.0);
+    assert_eq!(count(&engine, "dot_counter_1_1"), 0.0);
+    assert_eq!(count(&engine, "cell_counter_0"), 2.0);
+    assert_eq!(count(&engine, "cell_counter_1"), 11.0);
+}
+
+/// Outside a delegate, an item is read by its place: `$.rep.childrens[i].prop`.
+#[test]
+fn items_of_a_delegate_read_from_outside_by_their_place() {
+    let mut engine = rml!(
+        Node {
+            id: root
+            number second: $.rep.childrens[1].size
+            Repeater {
+                id: rep
+                model: names_model
+                model.name: string
+                Node { id: cell  number size: $.cell.index * 10.0 + 1.0 }
+            }
+        }
+    );
+    engine.attach_table_model("names_model", Box::new(Names(vec!["a".to_string(), "b".to_string()])));
+    engine.run_callbacks();
+    assert_eq!(engine.get_number_property_of_node("root", "second", -1.0), 11.0);
+}
+
+#[test]
+fn what_opens_over_a_list_view_hides_the_mouse_from_its_rows() {
+    // The rows behind the list of a ComboBox were hovered: its panel let the moves through,
+    // and the area of the ListView for the wheel, with a z_index, was over it.
+    let mut engine = rml!(
+        import "../rml_components"
+
+        Node {
+            id: root
+            width: 400
+            height: 400
+            number entered: 0
+            number item_entered: 0
+
+            Rectangle {
+                id: panel
+                z_index: 1
+                visible: false
+                width: 200
+                height: 200
+                MouseShield { anchors: fill }
+                MouseArea { anchors: fill  on_mouse_enter: $.root.item_entered += 1.0 }
+            }
+            ListView {
+                id: list
+                width: 400
+                height: 300
+                model: "rows"
+                model.label: string
+                item_height: 30
+                Rectangle {
+                    id: row_box
+                    width: 400
+                    height: 30
+                    MouseArea { anchors: fill  on_mouse_enter: $.root.entered += 1.0 }
+                }
+            }
+        }
+    );
+    let labels = (0..50).map(|i| format!("item {i}")).collect();
+    engine.attach_table_model("rows", Box::new(rml_core::LabelModel(labels)));
+    let show = |engine: &mut RmlEngine, shown: bool| {
+        engine.set_property_of_node("panel", "visible", AbstractValue::Bool(shown));
+        for _ in 0..3 {
+            engine.run_callbacks();
+            engine.layout((400.0, 400.0));
+        }
+    };
+    let hovered = |engine: &RmlEngine| engine.get_number_property_of_node("list", "hovered", 0.0);
+
+    show(&mut engine, true);
+    move_to(&mut engine, 50.0, 100.0);
+    assert_eq!((num(&engine, "entered"), hovered(&engine)), (0.0, -1.0));
+    assert_eq!(num(&engine, "item_entered"), 1.0, "what the panel shows is hovered");
+    // Beside it, then once it is hidden.
+    move_to(&mut engine, 300.0, 100.0);
+    assert_eq!((num(&engine, "entered"), hovered(&engine)), (1.0, 3.0));
+    show(&mut engine, false);
+    move_to(&mut engine, 50.0, 130.0);
+    assert_eq!((num(&engine, "entered"), hovered(&engine)), (2.0, 4.0));
 }

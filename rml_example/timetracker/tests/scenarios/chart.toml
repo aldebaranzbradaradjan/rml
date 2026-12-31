@@ -1,0 +1,27 @@
+# The chart of the times of a report.
+app = "timetracker"
+files = "data"
+description = "The chart by week and category, by month and activity, as lines, then all of the days"
+
+steps = [
+  { click = "reports_page_item_times_0" },
+  { click = "times_page_chart_btn" },
+  { capture = "weeks_by_category" },
+  { move = { id = "chart_page_graph", point = [0.9, 0.7] } },
+  { capture = "the_week_under_the_mouse" },
+  { click = "chart_page_period" },
+  { click = { text = "Mois" } },
+  { click = "chart_page_group" },
+  { click = { text = "Par activité" } },
+  { capture = "months_by_activity" },
+  { click = "chart_page_period" },
+  { click = { text = "Jour" } },
+  { click = "chart_page_group" },
+  { click = { text = "Total" } },
+  { click = "chart_page_kind" },
+  { click = { text = "Courbes" } },
+  { click = "chart_page_all_btn" },
+  { capture = "all_the_days_as_a_line" },
+  { click = "chart_page_back_btn" },
+  { capture = "back_to_the_times" },
+]

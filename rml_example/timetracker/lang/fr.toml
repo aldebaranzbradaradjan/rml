@@ -1,2 +1,3 @@
 # The code is written in French: only its plurals are here.
 "{n} lignes" = { one = "{n} ligne", other = "{n} lignes" }
+"Total : {time} · {hours} h · {n} sessions · du {first} au {last}" = { one = "Total : {time} · {hours} h · {n} session · du {first} au {last}", other = "Total : {time} · {hours} h · {n} sessions · du {first} au {last}" }

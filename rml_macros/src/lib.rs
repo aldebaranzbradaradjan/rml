@@ -52,6 +52,19 @@ fn expand_rml(input: proc_macro2::TokenStream) -> syn::Result<proc_macro2::Token
         properties_mapping.insert(format!("__clocal.{id}"), AbstractValue::String(local));
     }
 
+    // The nodes of a Repeater's delegate (one per item): `__in_delegate.{id}` is the nearest
+    // Repeater around them.
+    fn mark_delegates(node: &ENode, repeater: Option<&str>, pm: &mut std::collections::HashMap<String, AbstractValue>) {
+        if let Some(r) = repeater {
+            pm.insert(format!("__in_delegate.{}", node.id), AbstractValue::String(r.to_string()));
+        }
+        let inner = if node.kind == rml_types::ItemTypeEnum::Repeater { Some(node.id.as_str()) } else { repeater };
+        for child in &node.children {
+            mark_delegates(child, inner, pm);
+        }
+    }
+    mark_delegates(&tree, None, &mut properties_mapping);
+
     let generated = codegen::generate(&tree, &properties_mapping, &node_hierarchy, &impure, "", false, false, 0);
     let generated = NodeCode {
         node: format::strip_id_markers(generated.node),

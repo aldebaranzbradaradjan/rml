@@ -1,0 +1,28 @@
+# The files of the times in a sheet: the end follows the minutes, a line added, one deleted,
+# another file, and a file with a line of titles.
+app = "timetracker"
+files = "data"
+description = "Edit, add and delete lines of the times, change of file"
+
+steps = [
+  { click = "reports_page_item_times_0" },
+  { capture = "the_file_of_the_month" },
+  { double_click = { text = "75" } },
+  { key = "ctrl+a" },
+  { type = "120" },
+  { key = "Return" },
+  { capture = "the_end_follows_the_minutes" },
+  { click = "times_page_add_btn" },
+  { type = "Support" },
+  { key = "Return" },
+  { capture = "line_added" },
+  { click = { text = "Réunion coopérative" } },
+  { click = "times_page_delete_btn" },
+  { capture = "line_deleted" },
+  { click = "times_page_files" },
+  { click = { text = "verger_2026-11.csv" } },
+  { capture = "the_month_before" },
+  { click = "times_page_back_btn" },
+  { click = "reports_page_item_times_1" },
+  { capture = "a_file_with_titles" },
+]

@@ -1,0 +1,47 @@
+import "../../../rml_components"
+
+// The title of a column with a box to check, on the `right` of its column or on the left: a
+// click on either emits `change`, and the page sets `checked`. On the right, `inset` leaves a
+// place for a child, and a line shows the left edge of the column.
+Node {
+    id: root_title
+
+    string text: ""
+    bool checked: true
+    bool right: true
+    number inset: 0
+    // The width of the column that shows the text whole, 10 pixels from the lines on both sides.
+    number wanted: (engine.text_width(&$.root_title.text, "", $.palette.font_size_md) + $.root_title.inset + 40.0).ceil()
+    signal change
+
+    // Not under the child: its clicks are its own.
+    MouseArea {
+        width: $.root_title.computed_width - $.root_title.inset
+        height: $.root_title.computed_height
+        on_click: emit(engine, $.root_title.id, "change")
+    }
+
+    Row {
+        id: root_title_row
+        anchors: vertical_center
+        x: if $.root_title.right { $.root_title.computed_width - $.root_title.inset - $.root_title_row.computed_width } else { 0.0 }
+        spacing: 4
+
+        CheckBox { id: root_title_box  size: 14  checked: $.root_title.checked  on_change: emit(engine, $.root_title.id, "change") }
+        Text {
+            max_width: ($.root_title.computed_width - $.root_title.inset - 18.0).max(1.0)
+            elide: right
+            font_size: $.palette.font_size_md
+            color: if $.root_title.checked { $.palette.text } else { $.palette.text_muted }
+            text: $.root_title.text
+        }
+    }
+
+    Rectangle {
+        visible: $.root_title.right
+        anchors: left | vertical_center
+        width: 1
+        height: 16
+        color: $.palette.border
+    }
+}

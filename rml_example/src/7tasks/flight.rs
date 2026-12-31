@@ -88,31 +88,31 @@ async fn main() {
             Text {
                 id: t1_lbl
                 text: "Date de départ :"
-                number x: 60
-                number y: 103
+                x: 60
+                y: 103
                 font_size: 15
                 color: rgba(60, 60, 60, 255)
             }
 
             DatePicker {
                 id: t1_input
-                number x: 60
-                number y: 123
+                x: 60
+                y: 123
             }
 
             Text {
                 id: t2_lbl
                 text: "Date de retour :"
-                number x: 60
-                number y: 405
+                x: 60
+                y: 405
                 font_size: 15
                 color: if $.root.is_return { Color::from_rgba(60, 60, 60, 255) } else { Color::from_rgba(160, 160, 160, 255) }
             }
 
             DatePicker {
                 id: t2_input
-                number x: 60
-                number y: 425
+                x: 60
+                y: 425
                 enabled: $.root.is_return
             }
 
@@ -123,7 +123,7 @@ async fn main() {
                 radius: 6
 
                 text: "Book"
-                bool enabled: {
+                enabled: {
                     let t1 = $.t1_input.text;
                     let t2 = $.t2_input.text;
                     let is_ret = $.root.is_return;
@@ -158,7 +158,7 @@ async fn main() {
         }
     );
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 

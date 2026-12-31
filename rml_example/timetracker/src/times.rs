@@ -211,4 +211,24 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn sessions_are_added_at_the_end_and_lines_added_or_removed_are_written() {
+        let dir = std::env::temp_dir().join(format!("timetracker_sessions_{}", std::process::id()));
+        // In the folder of the year, made with the first session.
+        let path = dir.join("2026/t_12.csv").to_str().unwrap().to_string();
+        let session = |activity: &str| [activity, "2026-12-01 10:00:00", "2026-12-01 10:30:00", "30", "c", "d", ""].map(String::from);
+        add_session(&path, session("Dev")).unwrap();
+        add_session(&path, session("Tests")).unwrap();
+        let mut sheet = TimesSheet::load(&path);
+        assert_eq!((sheet.titles(), sheet.row_count()), (None, 2));
+        sheet.insert_row(2, &[]);
+        sheet.set_data(2, 0, "value", AbstractValue::String("Revue".into()));
+        sheet.remove_row(0);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "Tests\t2026-12-01 10:00:00\t2026-12-01 10:30:00\t30\tc\td\t\nRevue\t\t\t\t\t\t\n"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

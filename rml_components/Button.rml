@@ -1,10 +1,13 @@
-
+// A button: a text, an icon before it (`icon`), or both, on the accent color (`base_color`).
+// A click, or Enter or Space while it has the focus (Tab), emits `click`.
+//
+//     Button { text: "Save"  icon: "document-save"  on_click: $.root.save() }
 Rectangle {
     id: root_btn_template
     // As wide as its content, unless given a width.
     width: $.root_btn_template.content_width.max(40.0)
     height: $.palette_number("button_height", 40.0)
-    number radius: $.palette_number("radius_md", 8.0)
+    radius: $.palette_number("radius_md", 8.0)
     color: if !$.root_btn_template.enabled {
             $.palette_color("surface_hover", Color::from_rgba(230, 230, 232, 255))
         } else if $.root_btn_template.pushed { darker_color($.root_btn_template.base_color, 0.1) }

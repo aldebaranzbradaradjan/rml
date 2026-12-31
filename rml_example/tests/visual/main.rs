@@ -176,11 +176,11 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: rect
-                    number x: 50
-                    number y: 50
-                    number width: 300
-                    number height: 200
-                    color color: { BLUE }
+                    x: 50
+                    y: 50
+                    width: 300
+                    height: 200
+                    color: { BLUE }
                 }
             }
         );
@@ -201,27 +201,27 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: r1
-                    number x: 10
-                    number y: 100
-                    number width: 110
-                    number height: 100
-                    color color: { RED }
+                    x: 10
+                    y: 100
+                    width: 110
+                    height: 100
+                    color: { RED }
                 }
                 Rectangle {
                     id: r2
-                    number x: 145
-                    number y: 100
-                    number width: 110
-                    number height: 100
-                    color color: { GREEN }
+                    x: 145
+                    y: 100
+                    width: 110
+                    height: 100
+                    color: { GREEN }
                 }
                 Rectangle {
                     id: r3
-                    number x: 280
-                    number y: 100
-                    number width: 110
-                    number height: 100
-                    color color: { BLUE }
+                    x: 280
+                    y: 100
+                    width: 110
+                    height: 100
+                    color: { BLUE }
                 }
             }
         );
@@ -242,10 +242,10 @@ async fn main() {
                 id: scene
                 Text {
                     id: lbl
-                    number x: 20
-                    number y: 80
-                    string text: "Hello, RML!"
-                    number font_size: 36
+                    x: 20
+                    y: 80
+                    text: "Hello, RML!"
+                    font_size: 36
                 }
             }
         );
@@ -267,18 +267,18 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: box1
-                    number x: 50
-                    number y: 80
-                    number width: 300
-                    number height: 80
+                    x: 50
+                    y: 80
+                    width: 300
+                    height: 80
                     number counter: 0
-                    color color: { DARKGRAY }
+                    color: { DARKGRAY }
                     Text {
                         id: lbl
                         anchors: center
-                        string text: { $.box1.counter }
-                        number font_size: 40
-                        color color: { WHITE }
+                        text: { $.box1.counter }
+                        font_size: 40
+                        color: { WHITE }
                     }
                 }
             }
@@ -301,18 +301,18 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: box2
-                    number x: 50
-                    number y: 80
-                    number width: 300
-                    number height: 80
+                    x: 50
+                    y: 80
+                    width: 300
+                    height: 80
                     number counter: 0
-                    color color: { DARKGRAY }
+                    color: { DARKGRAY }
                     Text {
                         id: lbl2
                         anchors: center
-                        string text: { $.box2.counter }
-                        number font_size: 40
-                        color color: { WHITE }
+                        text: { $.box2.counter }
+                        font_size: 40
+                        color: { WHITE }
                     }
                     MouseArea {
                         id: ma
@@ -342,18 +342,18 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: box3
-                    number x: 50
-                    number y: 80
-                    number width: 300
-                    number height: 80
+                    x: 50
+                    y: 80
+                    width: 300
+                    height: 80
                     number counter: 0
-                    color color: { DARKBLUE }
+                    color: { DARKBLUE }
                     Text {
                         id: lbl3
                         anchors: center
-                        string text: { $.box3.counter }
-                        number font_size: 40
-                        color color: { WHITE }
+                        text: { $.box3.counter }
+                        font_size: 40
+                        color: { WHITE }
                     }
                     MouseArea {
                         id: ma3
@@ -385,21 +385,21 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: shown
-                    number x: 50
-                    number y: 100
-                    number width: 130
-                    number height: 100
-                    color color: { GREEN }
-                    bool visible: true
+                    x: 50
+                    y: 100
+                    width: 130
+                    height: 100
+                    color: { GREEN }
+                    visible: true
                 }
                 Rectangle {
                     id: hidden
-                    number x: 220
-                    number y: 100
-                    number width: 130
-                    number height: 100
-                    color color: { RED }
-                    bool visible: false
+                    x: 220
+                    y: 100
+                    width: 130
+                    height: 100
+                    color: { RED }
+                    visible: false
                 }
             }
         );
@@ -421,29 +421,29 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: src
-                    number x: 10
-                    number y: 100
-                    number width: 100
-                    number height: 100
+                    x: 10
+                    y: 100
+                    width: 100
+                    height: 100
                     bool flag: false
-                    color color: { GRAY }
+                    color: { GRAY }
                 }
                 Rectangle {
                     id: dst
-                    number x: 130
-                    number y: 100
-                    number width: 100
-                    number height: 100
-                    color color: {
+                    x: 130
+                    y: 100
+                    width: 100
+                    height: 100
+                    color: {
                         if $.src.flag { YELLOW } else { PURPLE }
                     }
                 }
                 MouseArea {
                     id: toggle_ma
-                    number x: 10
-                    number y: 100
-                    number width: 100
-                    number height: 100
+                    x: 10
+                    y: 100
+                    width: 100
+                    height: 100
                     on_click: { $.src.flag = true }
                 }
             }
@@ -477,25 +477,25 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: outer
-                    number x: 40
-                    number y: 40
-                    number width: 320
-                    number height: 220
-                    color color: { DARKBLUE }
+                    x: 40
+                    y: 40
+                    width: 320
+                    height: 220
+                    color: { DARKBLUE }
                     Rectangle {
                         id: inner
-                        number x: 40
-                        number y: 40
-                        number width: 240
-                        number height: 140
-                        color color: { SKYBLUE }
+                        x: 40
+                        y: 40
+                        width: 240
+                        height: 140
+                        color: { SKYBLUE }
                         Rectangle {
                             id: core
-                            number x: 40
-                            number y: 40
-                            number width: 160
-                            number height: 60
-                            color color: { WHITE }
+                            x: 40
+                            y: 40
+                            width: 160
+                            height: 60
+                            color: { WHITE }
                         }
                     }
                 }
@@ -519,18 +519,18 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: bg
-                    number x: 50
-                    number y: 100
-                    number width: 300
-                    number height: 80
-                    color color: { DARKGRAY }
+                    x: 50
+                    y: 100
+                    width: 300
+                    height: 80
+                    color: { DARKGRAY }
                     string label: "initial"
                     Text {
                         id: msg
                         anchors: center
-                        string text: { $.bg.label }
-                        number font_size: 24
-                        color color: { WHITE }
+                        text: { $.bg.label }
+                        font_size: 24
+                        color: { WHITE }
                     }
                     MouseArea {
                         id: click_ma
@@ -573,11 +573,11 @@ async fn main() {
 
                 Rectangle {
                     id: color_box
-                    number x: 100
-                    number y: 100
-                    number width: 200
-                    number height: 100
-                    color color: { GRAY }
+                    x: 100
+                    y: 100
+                    width: 200
+                    height: 100
+                    color: { GRAY }
                     MouseArea {
                         id: fn_ma
                         anchors: fill
@@ -612,21 +612,21 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: rr1
-                    number x: 30
-                    number y: 30
-                    number width: 340
-                    number height: 110
-                    number radius: 30
-                    color color: rgba(255, 255, 255, 128)
+                    x: 30
+                    y: 30
+                    width: 340
+                    height: 110
+                    radius: 30
+                    color: rgba(255, 255, 255, 128)
                 }
                 Rectangle {
                     id: rr2
-                    number x: 30
-                    number y: 170
-                    number width: 340
-                    number height: 100
-                    number radius: 200
-                    color color: rgba(80, 160, 255, 255)
+                    x: 30
+                    y: 170
+                    width: 340
+                    height: 100
+                    radius: 200
+                    color: rgba(80, 160, 255, 255)
                 }
             }
         );
@@ -650,44 +650,44 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: behind
-                    number x: 20
-                    number y: 20
-                    number width: 360
-                    number height: 40
-                    color color: rgba(200, 40, 40, 255)
+                    x: 20
+                    y: 20
+                    width: 360
+                    height: 40
+                    color: rgba(200, 40, 40, 255)
                 }
                 Rectangle {
                     id: outline
-                    number x: 40
-                    number y: 30
-                    number width: 200
-                    number height: 100
-                    number radius: 16
-                    number border_width: 3
-                    color border_color: rgba(255, 200, 0, 255)
-                    color color: rgba(255, 255, 255, 0)
+                    x: 40
+                    y: 30
+                    width: 200
+                    height: 100
+                    radius: 16
+                    border_width: 3
+                    border_color: rgba(255, 200, 0, 255)
+                    color: rgba(255, 255, 255, 0)
                 }
                 Rectangle {
                     id: circle
-                    number x: 270
-                    number y: 40
-                    number width: 90
-                    number height: 90
-                    number radius: 45
-                    number border_width: 2
-                    color border_color: rgba(255, 255, 255, 255)
-                    color color: rgba(60, 120, 220, 255)
+                    x: 270
+                    y: 40
+                    width: 90
+                    height: 90
+                    radius: 45
+                    border_width: 2
+                    border_color: rgba(255, 255, 255, 255)
+                    color: rgba(60, 120, 220, 255)
                 }
                 Rectangle {
                     id: half_pixels
-                    number x: 40.5
-                    number y: 170.5
-                    number width: 320
-                    number height: 90
-                    number radius: 12
-                    number border_width: 1
-                    color border_color: rgba(0, 0, 0, 255)
-                    color color: rgba(255, 255, 255, 160)
+                    x: 40.5
+                    y: 170.5
+                    width: 320
+                    height: 90
+                    radius: 12
+                    border_width: 1
+                    border_color: rgba(0, 0, 0, 255)
+                    color: rgba(255, 255, 255, 160)
                 }
             }
         );
@@ -772,36 +772,36 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: outer
-                    number x: 50
-                    number y: 50
-                    number width: 300
-                    number height: 150
-                    bool clip: true
-                    color color: rgba(60, 60, 60, 255)
+                    x: 50
+                    y: 50
+                    width: 300
+                    height: 150
+                    clip: true
+                    color: rgba(60, 60, 60, 255)
                     Rectangle {
                         id: inner
-                        number x: 20
-                        number y: 20
-                        number width: 100
-                        number height: 60
-                        bool clip: true
-                        color color: rgba(0, 120, 0, 255)
+                        x: 20
+                        y: 20
+                        width: 100
+                        height: 60
+                        clip: true
+                        color: rgba(0, 120, 0, 255)
                         Rectangle {
                             id: inner_child
-                            number x: 50
-                            number y: 30
-                            number width: 400
-                            number height: 400
-                            color color: rgba(0, 220, 0, 255)
+                            x: 50
+                            y: 30
+                            width: 400
+                            height: 400
+                            color: rgba(0, 220, 0, 255)
                         }
                     }
                     Rectangle {
                         id: after_inner
-                        number x: 200
-                        number y: 100
-                        number width: 400
-                        number height: 400
-                        color color: rgba(220, 60, 60, 255)
+                        x: 200
+                        y: 100
+                        width: 400
+                        height: 400
+                        color: rgba(220, 60, 60, 255)
                     }
                 }
             }
@@ -823,18 +823,18 @@ async fn main() {
                 id: scene
                 Text {
                     id: t1
-                    number x: 20
-                    number y: 20
-                    number width: 360
+                    x: 20
+                    y: 20
+                    width: 360
                     text: "first line\nsecond line"
                     font_size: 20
                     color: WHITE
                 }
                 Text {
                     id: t2
-                    number x: 20
-                    number y: 120
-                    number width: 200
+                    x: 20
+                    y: 120
+                    width: 200
                     text: "a longer sentence that has to wrap on several lines"
                     font_size: 20
                     color: WHITE
@@ -860,13 +860,13 @@ async fn main() {
                 id: scene
                 Rectangle {
                     id: popup
-                    number x: 50
-                    number y: 100
-                    number width: 300
-                    number height: 100
-                    number z_index: 1
-                    bool visible: false
-                    color color: rgba(230, 230, 230, 255)
+                    x: 50
+                    y: 100
+                    width: 300
+                    height: 100
+                    z_index: 1
+                    visible: false
+                    color: rgba(230, 230, 230, 255)
                     Text {
                         anchors: center
                         font_size: 24

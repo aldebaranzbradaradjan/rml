@@ -1,3 +1,8 @@
+// A choice among the labels of a model (`model_name`, the name given to
+// `engine.attach_table_model`): a field that opens the list below it. Choosing sets `selected`
+// (the label) and `selected_index` (the row), then emits `change`.
+//
+//     ComboBox { id: lang  model_name: "languages"  on_change: $.root.set_language($.lang.selected) }
 Rectangle {
     id: root_combo
     width: 160
@@ -131,17 +136,7 @@ Rectangle {
         }
     }
 
-    MouseArea {
-        anchors: fill
-        enabled: $.root_combo.visible
-        consume_mouse_enter: true
-        consume_mouse_down: true
-        consume_mouse_up: true
-        consume_mouse_move: true
-        consume_mouse_wheel: true
-        consume_mouse_leave: true
-        consume_mouse_click: true
-    }
+    MouseShield { anchors: fill  enabled: $.root_combo.visible }
 
     Text {
         id: root_combo_lbl
@@ -197,6 +192,9 @@ Rectangle {
         radius: $.palette_number("radius_sm", 4.0)
         shadow_blur: 14
         shadow_y: 5
+
+        // The list is over other nodes: they don't see the mouse through it.
+        MouseShield { anchors: fill }
 
         Repeater {
             id: root_combo_rep

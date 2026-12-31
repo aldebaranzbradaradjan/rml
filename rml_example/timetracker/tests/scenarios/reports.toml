@@ -1,0 +1,21 @@
+# The list of the reports: edit one, give it up, remove one (its files stay).
+app = "timetracker"
+files = "data"
+description = "Edit a report, cancel, remove one"
+
+steps = [
+  { capture = "start" },
+  { click = "reports_page_item_edit_0" },
+  { capture = "edited_fields" },
+  { key = "ctrl+a" },
+  { type = "Verger" },
+  { click = "reports_page_popup_confirm_bg" },
+  { capture = "renamed" },
+  { click = "reports_page_item_edit_1" },
+  { key = "ctrl+a" },
+  { type = "Rien" },
+  { click = "reports_page_popup_cancel_bg" },
+  { capture = "cancelled" },
+  { click = "reports_page_item_delete_1" },
+  { capture = "removed" },
+]

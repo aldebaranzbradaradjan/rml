@@ -16,7 +16,7 @@ pub mod scenario;
 pub mod state;
 mod x11;
 
-pub use run::{inspect, run_all, run_one, Mode, Options, Report};
+pub use run::{inspect, run_all, run_one, Mode, Options, Report, FILES_DIR};
 pub use scenario::Scenario;
 use std::path::PathBuf;
 
@@ -45,8 +45,14 @@ pub fn scenario_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 
 /// The tools a scenario needs which are missing.
 pub fn missing_tools() -> Vec<&'static str> {
+    tools_missing(false)
+}
+
+/// The tools missing, with Xephyr instead of Xvfb when the scenarios are watched.
+pub fn tools_missing(watch: bool) -> Vec<&'static str> {
     let found = |tool: &str| {
         std::env::var_os("PATH").is_some_and(|dirs| std::env::split_paths(&dirs).any(|dir| dir.join(tool).is_file()))
     };
-    ["Xvfb", "xdotool", "xwd"].into_iter().filter(|tool| !found(tool)).collect()
+    let server = if watch { "Xephyr" } else { "Xvfb" };
+    [server, "xdotool", "xwd"].into_iter().filter(|tool| !found(tool)).collect()
 }

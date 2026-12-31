@@ -1,6 +1,7 @@
 //! The times of the sessions, and the fields of a date in the paths of the files.
 
-use chrono::{Local, NaiveDateTime};
+use chrono::NaiveDateTime;
+use rml_core::local_now;
 
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
@@ -15,7 +16,7 @@ pub fn time_text(time: NaiveDateTime) -> String {
 }
 
 pub fn now_text() -> String {
-    time_text(Local::now().naive_local())
+    time_text(local_now())
 }
 
 /// 0 if the end comes first, or if one of them is no time.
@@ -58,7 +59,7 @@ fn dated_path(path: &str, now: NaiveDateTime) -> String {
 
 /// [`dated_path`] with the fields of this moment.
 pub fn dated_now(path: &str) -> String {
-    dated_path(path, Local::now().naive_local())
+    dated_path(path, local_now())
 }
 
 /// The width of the digits of each field of a date: `{yyyy}` 4, the others 2.
@@ -159,5 +160,22 @@ mod tests {
             names,
             ["/2026/t_12.csv", "/2026/t_01.csv", "/2025/t_11.csv"]
         );
+    }
+
+    #[test]
+    fn times_are_read_and_the_time_between_them_is_never_negative() {
+        assert_eq!(parse_time(" 2026-12-01 14:00 "), parse_time("2026-12-01 14:00:00"));
+        for text in ["", "midi", "2026-13-01 10:00:00", "2026-12-01"] {
+            assert_eq!(parse_time(text), None, "{text:?}");
+        }
+        let between = |start, end| (seconds_between(start, end), minutes_between(start, end));
+        // To the nearest minute; past midnight.
+        assert_eq!(between("2026-12-01 10:00:00", "2026-12-01 10:01:29"), (89, 1));
+        assert_eq!(between("2026-12-01 10:00:00", "2026-12-01 10:01:30"), (90, 2));
+        assert_eq!(between("2026-12-31 23:50:00", "2027-01-01 00:10:00"), (1200, 20));
+        assert_eq!(between("2026-12-01 10:00:00", "2026-12-01 09:00:00"), (0, 0));
+        assert_eq!(between("2026-12-01 10:00:00", ""), (0, 0));
+        assert_eq!(clock_text(0), "00:00:00");
+        assert_eq!(clock_text(100 * 3600 + 62), "100:01:02");
     }
 }

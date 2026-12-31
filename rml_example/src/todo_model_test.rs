@@ -604,9 +604,7 @@ async fn main() {
     engine.attach_table_model("vec_model", Box::new(VecTodoModel::new(10_000)));
     engine.attach_table_model("lazy_model", Box::new(LazyTodoModel::new()));
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf")
-        .await
-        .unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 

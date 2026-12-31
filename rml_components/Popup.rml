@@ -1,11 +1,12 @@
-
+// A dialog over the window: a dark backdrop, a box with a title, its children, and two
+// buttons that emit `confirm` and `cancel`. Shown by `visible: true`; the application hides it.
 Rectangle {
     id: popup_root
     z_index: 1
     tab_scope: true
     anchors: fill
     color: $.palette_color("overlay", Color::from_rgba(0, 0, 0, 90))
-    bool visible: false
+    visible: false
     // Fades in; hidden at once.
     opacity: if $.popup_root.visible { 1.0 } else { 0.0 }
     animate opacity: 150
@@ -18,16 +19,7 @@ Rectangle {
     signal confirm
     signal cancel
 
-    MouseArea {
-        anchors: fill
-        consume_mouse_enter: true
-        consume_mouse_down: true
-        consume_mouse_up: true
-        consume_mouse_move: true
-        consume_mouse_wheel: true
-        consume_mouse_leave: true
-        consume_mouse_click: true
-    }
+    MouseShield { anchors: fill }
 
     Rectangle {
         id: popup_root_box

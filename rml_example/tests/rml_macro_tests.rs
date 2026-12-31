@@ -16,8 +16,8 @@ fn test_number_property() {
     let engine = rml!(
         Rectangle {
             id: rect
-            number width: 150
-            number height: 75
+            width: 150
+            height: 75
         }
     );
     assert_eq!(engine.get_number_property_of_node("rect", "width", 0.0), 150.0);
@@ -118,10 +118,10 @@ fn test_dollar_getter_number_binding() {
     let engine = rml!(
         Node {
             id: source
-            number width: 200
+            width: 200
             Node {
                 id: child
-                number width: { $.source.width }
+                width: { $.source.width }
             }
         }
     );
@@ -487,10 +487,10 @@ fn test_cross_node_read_write_in_callback() {
     let mut engine = rml!(
         Node {
             id: src
-            number x: 7
+            x: 7
             Node {
                 id: dst
-                number x: 0
+                x: 0
                 MouseArea {
                     id: ma
                     on_click: {

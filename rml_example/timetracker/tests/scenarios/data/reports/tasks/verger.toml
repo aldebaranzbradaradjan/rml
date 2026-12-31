@@ -1,0 +1,24 @@
+[[task]]
+activity = "Spécifications"
+category = "Analyse"
+tag = "facturable"
+
+[[task]]
+activity = "API"
+category = "Développement"
+tag = "facturable"
+
+[[task]]
+activity = "Application"
+category = "Développement"
+tag = "facturable"
+
+[[task]]
+activity = "Réunion coopérative"
+category = "Réunions"
+tag = ""
+
+[[task]]
+activity = "Tests"
+category = "Tests"
+tag = "facturable"

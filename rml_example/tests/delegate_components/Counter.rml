@@ -1,0 +1,9 @@
+Node {
+    id: root_counter
+    number count: 0
+    number step: 1
+    fn bump() { $.root_counter.count += $.root_counter.step; }
+    fn add(n: f32) -> f32 { $.root_counter.count += n; $.root_counter.count }
+    signal hit
+    on_hit: $.root_counter.bump()
+}

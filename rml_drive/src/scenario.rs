@@ -33,6 +33,10 @@ pub struct Scenario {
     /// Arguments given to the app.
     #[serde(default)]
     pub args: Vec<String>,
+    /// A directory of files the app reads and writes, beside the scenario: the app runs in a
+    /// new copy of it. Without it, in the directory of its crate.
+    #[serde(default)]
+    pub files: Option<String>,
     /// Regions left out of every capture: what changes by itself (a frame rate, a clock).
     #[serde(default)]
     pub mask: Vec<Target>,
@@ -75,7 +79,7 @@ fn default_start_frames() -> u32 {
     10
 }
 fn default_start_ms() -> u64 {
-    2000
+    10_000
 }
 fn default_screen() -> [u32; 2] {
     [1920, 1200]
@@ -419,6 +423,7 @@ impl Scenario {
             app: app.to_string(),
             description: String::new(),
             args: Vec::new(),
+            files: None,
             mask: Vec::new(),
             tolerance: 0.0,
             threshold: default_threshold(),

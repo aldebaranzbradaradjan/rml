@@ -1,3 +1,8 @@
+// A value between `min` and `max`, set by dragging the thumb, clicking the track or with the
+// keyboard. Each change by the user emits `change`.
+//
+//     Slider { id: volume  min: 0  max: 100  on_change: $.root.volume = $.volume.value }
+// doc:begin slider-head
 Rectangle {
     id: root_slider
     width: 200
@@ -22,6 +27,7 @@ Rectangle {
     fn focus() {
         engine.set_focused_node($.root_slider.id);
     }
+// doc:end slider-head
 
     on_key_down: {
         use ::macroquad::prelude::KeyCode;

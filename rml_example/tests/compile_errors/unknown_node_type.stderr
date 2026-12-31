@@ -1,4 +1,4 @@
-error: Unknown RML node type 'UnknownNode'. Valid built-in types: Node, Rectangle, Text, MouseArea, Texture, Repeater, Column, Row, TextEdit, Timer, Loader, Polyline, ThreadRunner
+error: Unknown RML node type 'UnknownNode'. Valid built-in types: Node, Rectangle, Text, MouseArea, Texture, Repeater, Column, Row, TextEdit, Timer, Loader, Polyline, ThreadRunner, ProxyModel
  --> tests/compile_errors/unknown_node_type.rs:7:9
   |
 7 |         UnknownNode { id: n }

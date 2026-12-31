@@ -1,0 +1,9 @@
+[package]
+name = "rml_doc"
+version = "0.1.0"
+edition = "2021"
+description = "Generates the documentation of RML from its components and examples"
+
+[dependencies]
+toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde"] }
+rml_types = { path = "../rml_types" }

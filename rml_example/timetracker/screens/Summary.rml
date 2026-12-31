@@ -1,0 +1,437 @@
+import "../../../rml_components"
+
+// doc:begin summary-screen
+// The time spent by project, for the invoices (the model `time_summary`): the sessions of all the
+// files of the times of a report, over all of them or a month, added up by category, by
+// activity, by both (a line per group, then one per part of it) or by task; those whose
+// activity, category or tag holds the text of the filter ("facturable"). "Copier" puts the
+// table in the clipboard, the columns checked in their titles, fields separated by tabs, for
+// a spreadsheet; the button of a line, only the descriptions of its sessions. With
+// "Descriptions", they are under each line, for the detail of the invoice.
+Node {
+    id: page
+    anchors: fill
+
+    string title: ""
+    // The name of the report, the files of its times (separated by new lines) and the months
+    // of their sessions ("2026-12", the most recent first).
+    string report: ""
+    string files: ""
+    string months: ""
+    // The total shown under the list, its minutes, and what was just
+    // copied.
+    string total: ""
+    number minutes: 0
+    string notice: ""
+    // Under each line, the descriptions of its sessions.
+    bool descriptions: true
+    on_descriptions_changed: $.page.load()
+    // The columns copied, checked in their titles.
+    bool copy_names: true
+    bool copy_sessions: true
+    bool copy_time: true
+    bool copy_hours: true
+    bool copy_days: true
+    bool copy_share: false
+    // The widths of the columns, as those of a Sheet: the names take what the others leave;
+    // "": each as wide as its title and its texts, else those the user gave.
+    string column_widths: ""
+    string widths: $.page.shown_widths()
+    // As high as the size of the texts needs.
+    number line_height: ($.palette.font_size_md * engine.text_scale() * 1.4).ceil()
+    number title_height: ($.page.line_height + 8.0).max(30.0)
+    number row_height: ($.page.line_height + 10.0).max(32.0)
+    signal close
+// doc:end summary-screen
+
+    // The summary of report `row`: the files its name gives (fields of a date), and
+    // `current`, the one it writes now.
+    fn open(row: f32, current: String) {
+        let mut files = dated_files(&report_file("times", &$.reports.get(row, "times")));
+        if !files.contains(&current) && std::path::Path::new(&current).is_file() {
+            files.insert(0, current);
+        }
+        let months = months_of(&files);
+        $.page.files = files.join("\n");
+        $.page.months = months.join("\n");
+        $.page.report = $.reports.get(row, "name");
+        $.page.title = tr("Récapitulatif : {report}", report: $.page.report);
+        let mut periods = vec![tr("Toute la période")];
+        periods.extend(months.iter().map(|month| month_label(month)));
+        engine.attach_table_model("summary_periods", Box::new(Labels(periods)));
+        engine.attach_table_model("summary_groups", Box::new(Labels(vec![
+            tr("Par catégorie"), tr("Par activité"), tr("Par catégorie, puis activité"),
+            tr("Par activité, puis catégorie"), tr("Par tâche"),
+        ])));
+        // The month of the last session: what is invoiced.
+        let (period, index) = match months.first() {
+            Some(month) => (month_label(month), 1.0),
+            None => (tr("Toute la période"), 0.0),
+        };
+        $.page_period.selected = period;
+        $.page_period.selected_index = index;
+        $.page_group.selected = tr("Par catégorie, puis activité");
+        $.page_group.selected_index = 2.0;
+        $.page_day_hours.text = $.page.day_text();
+        $.page.load();
+    }
+
+    // The decimal separator of the numbers.
+    fn decimal() -> char {
+        if engine.language().starts_with("fr") { ',' } else { '.' }
+    }
+
+    // The hours of a day, as typed: "7,5".
+    fn day_text() -> String {
+        $.settings.hours_per_day.to_string().replace('.', &$.page.decimal().to_string())
+    }
+
+    // The hours of a day typed, once they are a number ("7", "7,5").
+    fn set_day_hours() {
+        if let Some(hours) = day_hours(&$.page_day_hours.text) {
+            if $.settings.hours_per_day != hours {
+                $.settings.hours_per_day = hours;
+                $.page.notice = "";
+            }
+        }
+    }
+
+    // The summary for the period, the groups and the filter chosen.
+    fn build(descriptions: bool) -> TimeSummary {
+        let files: Vec<String> = $.page.files.lines().map(String::from).collect();
+        let index = $.page_period.selected_index.max(0.0) as usize;
+        let month = if index == 0 { String::new() } else { $.page.months.lines().nth(index - 1).unwrap_or("").to_string() };
+        let filter = $.page_filter.text;
+        let none = tr("(vide)");
+        let decimal = $.page.decimal();
+        let group = SummaryGroup::from_index($.page_group.selected_index);
+        let no_description = tr("(sans description)");
+        TimeSummary::load(&SummaryQuery {
+            files: &files, month: &month, filter: &filter, group, descriptions,
+            none: &none, no_description: &no_description, decimal,
+        })
+    }
+
+    fn load() {
+        let summary = $.page.build($.page.descriptions);
+        let decimal = $.page.decimal();
+        $.page.total = if summary.sessions == 0 { String::new() } else {
+            tr("Total : {time} · {hours} h · {n} sessions · du {first} au {last}",
+                time: hours_text(summary.minutes), hours: decimal_hours(summary.minutes, decimal),
+                n: summary.sessions, first: day_label(&summary.first), last: day_label(&summary.last))
+        };
+        $.page.notice = "";
+        $.page.minutes = summary.minutes as f32;
+        engine.attach_table_model("time_summary", Box::new(summary));
+    }
+
+    // The title of the column of the names, for the groups chosen.
+    fn group_title() -> String {
+        match $.page_group.selected_index as i32 {
+            1 => tr("Activité"),
+            2 => tr("Catégorie / activité"),
+            3 => tr("Activité / catégorie"),
+            4 => tr("Tâche"),
+            _ => tr("Catégorie"),
+        }
+    }
+
+    // The width of column `col`: the names, the sessions, the time, the hours, the days, the
+    // share.
+    fn width(col: usize) -> f32 {
+        GridColumns::new(&$.page.widths, 80.0).width(col)
+    }
+
+    // The widest text of a role, with the space before the next column.
+    fn role_width(role: &str, size: f32) -> f32 {
+        engine.model_text_width("time_summary", 0, role, "", size) + 20.0
+    }
+
+    fn shown_widths() -> String {
+        let size = $.palette.font_size_md;
+        let days = days_text($.page.minutes as f64, $.settings.hours_per_day as f64, $.page.decimal());
+        let wanted = [
+            0.0, // the names
+            $.page_sessions_title.wanted.max($.page.role_width("sessions", size)),
+            // In bold for a group: wider.
+            $.page_time_title.wanted.max($.page.role_width("time", size) + size * 0.5),
+            $.page_hours_title.wanted.max($.page.role_width("hours", size)),
+            $.page_days_title.wanted.max(engine.text_width(&days, "", size) + 20.0),
+            $.page_share_title.wanted.max($.page.role_width("share", $.palette.font_size_sm)),
+        ];
+        let wanted = wanted.map(|width| width.ceil().to_string()).join(",");
+        GridColumns::new(&$.page.column_widths, 80.0)
+            .fitted(&GridColumns::new(&wanted, 80.0), 6, 0, $.page_titles.computed_width)
+            .to_string()
+    }
+
+    // Whether a column is checked.
+    fn copies() -> bool {
+        $.page.copy_names || $.page.copy_sessions || $.page.copy_time || $.page.copy_hours || $.page.copy_days || $.page.copy_share
+    }
+
+    // doc:begin summary-copy
+    // The table in the clipboard: the report, the period and the filter, the titles, the
+    // lines (a part of a group in the second column), the total; the columns checked only.
+    fn copy() {
+        let summary = $.page.build($.page.descriptions);
+        let filter = $.page_filter.text.trim().to_string();
+        let mut heading = format!("{} — {}", $.page.report, $.page_period.selected);
+        if !filter.is_empty() {
+            heading += &format!(" — {}", tr("filtre : {text}", text: filter));
+        }
+        // A column per level: the group, its part, the description.
+        let mut names = match $.page_group.selected_index as i32 {
+            1 => vec![tr("Activité")],
+            2 => vec![tr("Catégorie"), tr("Activité")],
+            3 => vec![tr("Activité"), tr("Catégorie")],
+            4 => vec![tr("Tâche")],
+            _ => vec![tr("Catégorie")],
+        };
+        if $.page.descriptions {
+            names.push(tr("Description"));
+        }
+        if !$.page.copy_names {
+            names.clear();
+        }
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let numbers = [
+            $.page.copy_sessions.then(|| tr("Sessions")),
+            $.page.copy_time.then(|| tr("Temps")),
+            $.page.copy_hours.then(|| tr("Heures")),
+            $.page.copy_days.then(|| tr("Jours")),
+            $.page.copy_share.then(|| tr("Part")),
+        ];
+        let text = summary.text(&heading, &names, numbers.each_ref().map(|n| n.as_deref()), &tr("Total"), $.settings.hours_per_day as f64);
+        engine.set_clipboard(&text);
+        $.page.notice = tr("Copié : à coller dans un tableur ou une facture (champs séparés par des tabulations).");
+    }
+    // doc:end summary-copy
+
+    // The descriptions of the sessions of line `row` in the clipboard, one per line, shown in
+    // the list or not.
+    fn copy_descriptions(row: f32) {
+        let path = $.page.build($.page.descriptions).path(row as usize);
+        let descriptions = $.page.build(true).descriptions(&path, &tr("(sans description)"));
+        let name = path.join(" / ");
+        if descriptions.is_empty() {
+            $.page.notice = tr("Aucune description à copier : {name}", name);
+            return;
+        }
+        engine.set_clipboard(&descriptions.join("\n"));
+        $.page.notice = tr("Descriptions copiées : {name}", name);
+    }
+
+    fn close() {
+        engine.set_focused_node("");
+        emit(engine, $.page.id, "close");
+    }
+
+    Column {
+        anchors: fill
+        margins: 20
+        top_margin: 12
+        bottom_margin: 12
+        spacing: 12
+
+        Row {
+            anchors: left | right
+            spacing: 12
+
+            Button { id: page_back_btn  width: 40  height: 32  icon: "go-previous"  on_click: $.page.close() }
+            Text { stretch: 1  elide: right  font_size: $.palette.font_size_lg  color: $.palette.text  text: $.page.title }
+            CheckBox { id: page_descriptions  anchors: vertical_center  checked: $.page.descriptions  on_change: $.page.descriptions = !$.page.descriptions }
+            Text {
+                anchors: vertical_center
+                font_size: $.palette.font_size_md
+                color: $.palette.text
+                text: tr("Descriptions")
+                MouseArea { anchors: fill  on_click: $.page.descriptions = !$.page.descriptions }
+            }
+            Button { id: page_copy_btn  height: 32  icon: "edit-copy"  text: tr("Copier")  enabled: { $.page.copies() && $.time_summary.row_count() > 0 }  on_click: $.page.copy() }
+        }
+
+        // doc:begin summary-choices
+        Row {
+            anchors: left | right
+            spacing: 8
+
+            ComboBox { id: page_period  width: 170  model_name: "summary_periods"  on_change: $.page.load() }
+            ComboBox { id: page_group  width: 210  model_name: "summary_groups"  on_change: $.page.load() }
+            TextField { id: page_filter  stretch: 1  min_width: 80  placeholder: tr("Filtrer : facturable…")  on_text_changed: $.page.load() }
+            Button {
+                id: page_clear_btn
+                width: 36
+                height: 36
+                icon: "edit-clear"
+                enabled: !$.page_filter.text.is_empty()
+                on_click: $.page_filter.text = ""
+            }
+        }
+        // doc:end summary-choices
+
+        Card {
+            id: page_frame
+            anchors: left | right
+            stretch: 1
+
+            // The titles of the columns, a box checked for those copied. 10 pixels before the line between the
+            // columns; on the right, the place of the scroll bar.
+            Node {
+                id: page_titles
+                anchors: left | right | top
+                left_margin: 4
+                right_margin: 32
+                height: $.page.title_height
+
+                Row {
+                    x: 12
+                    height: $.page.title_height
+                    spacing: 10
+
+                    ColumnTitle { id: page_names_title  right: false  width: $.page.width(0) - 22.0  height: $.page.title_height  text: $.page.group_title()  checked: $.page.copy_names  on_change: { $.page.copy_names = !$.page.copy_names; $.page.notice = ""; } }
+                    ColumnTitle { id: page_sessions_title  width: $.page.width(1) - 10.0  height: $.page.title_height  text: tr("Sessions")  checked: $.page.copy_sessions  on_change: { $.page.copy_sessions = !$.page.copy_sessions; $.page.notice = ""; } }
+                    ColumnTitle { id: page_time_title  width: $.page.width(2) - 10.0  height: $.page.title_height  text: tr("Temps")  checked: $.page.copy_time  on_change: { $.page.copy_time = !$.page.copy_time; $.page.notice = ""; } }
+                    ColumnTitle { id: page_hours_title  width: $.page.width(3) - 10.0  height: $.page.title_height  text: tr("Heures")  checked: $.page.copy_hours  on_change: { $.page.copy_hours = !$.page.copy_hours; $.page.notice = ""; } }
+                    ColumnTitle { id: page_days_title  width: $.page.width(4) - 10.0  height: $.page.title_height  text: tr("Jours")  checked: $.page.copy_days  inset: $.page_day_hours.width + 6.0  on_change: { $.page.copy_days = !$.page.copy_days; $.page.notice = ""; }
+
+                        // The hours of a day, kept in the settings.
+                        TextField {
+                            id: page_day_hours
+                            anchors: right | vertical_center
+                            width: (engine.text_width("88,8", "", $.palette.font_size_sm) + 14.0).ceil()
+                            height: $.page.title_height - 6.0
+                            padding: 5
+                            font_size: $.palette.font_size_sm
+                            on_text_changed: $.page.set_day_hours()
+                        }
+                    }
+                    ColumnTitle { id: page_share_title  width: $.page.width(5) - 10.0  height: $.page.title_height  text: tr("Part")  checked: $.page.copy_share  on_change: { $.page.copy_share = !$.page.copy_share; $.page.notice = ""; } }
+                }
+
+                ColumnEdges {
+                    id: page_edges
+                    anchors: fill
+                    clicks_through: true
+                    widths: $.page.widths
+                    columns: 6
+                    fit: true
+                    fill_column: 0
+                    // The room of the hours of a day and of its box.
+                    least: $.page_day_hours.width + 34.0
+                    on_resize: $.page.column_widths = $.page_edges.resized
+                }
+            }
+
+            // The widths found again from the texts, or kept as they are.
+            FitButton {
+                id: page_fit
+                anchors: right | top
+                right_margin: 4
+                top_margin: 4
+                height: $.page.title_height - 8.0
+                fitted: $.page.column_widths.is_empty()
+                on_click: $.page.column_widths = if $.page.column_widths.is_empty() { $.page.widths } else { String::new() }
+            }
+
+            Text {
+                visible: { $.time_summary.row_count() == 0 }
+                anchors: center
+                font_size: $.palette.font_size_md
+                color: $.palette.text_muted
+                text: tr("Aucune session pour cette période et ce filtre.")
+            }
+
+            // doc:begin summary-list
+            // A line with lines under it in bold, on a tint for a group; the lines under it set
+            // in, the descriptions in italics.
+            ListView {
+                id: page_list
+                anchors: fill
+                margins: 4 // inside the rounded corners
+                top_margin: $.page.title_height + 4.0 // under the titles
+                model: time_summary
+                model.level: number
+                model.has_lines: bool
+                model.description: bool
+                model.name: string
+                model.sessions: string
+                model.time: string
+                model.minutes: number
+                model.hours: string
+                model.share: string
+                item_height: $.page.row_height
+                tab_stop: true
+                pool_size: ($.page_frame.computed_height / $.page.row_height).ceil() + 2.0
+
+                Rectangle {
+                    id: page_item
+                    width: $.page_list.computed_width
+                    height: $.page.row_height
+                    color: if $.page_list.model.has_lines && $.page_list.model.level == 0.0 {
+                            let c = $.palette.accent; Color::new(c.r, c.g, c.b, 0.12)
+                        }
+                        else { Color::from_rgba(0, 0, 0, 0) }
+
+                    Row {
+                        anchors: fill
+                        left_margin: 12.0 + 20.0 * $.page_list.model.level
+                        spacing: 10
+
+                        Node {
+                            width: $.page.width(0) - 22.0 - 20.0 * $.page_list.model.level
+                            height: $.page.row_height
+
+                            Text {
+                                anchors: left | right | vertical_center
+                                right_margin: if $.page_list.model.description { 0.0 } else { 34.0 }
+                                elide: right
+                                bold: $.page_list.model.has_lines
+                                italic: $.page_list.model.description
+                                font_size: $.palette.font_size_md
+                                color: if $.page_list.model.description { $.palette.text_muted } else { $.palette.text }
+                                text: $.page_list.model.name
+                            }
+                            // Its descriptions only. Tab stops at that of the current row.
+                            Button {
+                                id: page_item_copy
+                                visible: !$.page_list.model.description
+                                tab_stop: $.page_list.current == $.page_item.row
+                                anchors: right | vertical_center
+                                width: 28
+                                height: 24
+                                icon: "edit-copy"
+                                on_click: $.page.copy_descriptions($.page_item.row)
+                            }
+                        }
+                        Text { width: $.page.width(1) - 10.0  anchors: vertical_center  align: right  elide: right  font_size: $.palette.font_size_md  color: $.palette.text_muted  text: $.page_list.model.sessions }
+                        Text { width: $.page.width(2) - 10.0  anchors: vertical_center  align: right  elide: right  bold: $.page_list.model.has_lines  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.time }
+                        Text { width: $.page.width(3) - 10.0  anchors: vertical_center  align: right  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.hours }
+                        Text { width: $.page.width(4) - 10.0  anchors: vertical_center  align: right  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: days_text($.page_list.model.minutes as f64, $.settings.hours_per_day as f64, $.page.decimal()) }
+                        Text { width: $.page.width(5) - 10.0  anchors: vertical_center  align: right  elide: right  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page_list.model.share }
+                    }
+                }
+            }
+            // doc:end summary-list
+        }
+
+        Text {
+            anchors: left | right
+            elide: right
+            font_size: $.palette.font_size_md
+            color: $.palette.text
+            text: if $.page.total.is_empty() { String::new() } else {
+                format!("{} · {}", $.page.total, tr("{days} jours", days: days_text($.page.minutes as f64, $.settings.hours_per_day as f64, $.page.decimal())))
+            }
+        }
+
+        Text {
+            anchors: left | right
+            elide: right
+            font_size: $.palette.font_size_sm
+            color: $.palette.text_muted
+            text: if !$.page.notice.is_empty() { $.page.notice }
+                else { tr("Coches : colonnes à copier. Heures : en décimales. Jours : de {hours} h (à régler dans le titre). Part : du total.", hours: $.page.day_text()) }
+        }
+    }
+}

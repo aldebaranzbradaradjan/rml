@@ -1,0 +1,5 @@
+error: `$.rep.model.name` is the role of the item the code is in, and this code is outside the delegate of `rep`: read a row of the model with `$.model_name.get(i, "name")`, or what item i shows with `$.rep.childrens[i].name`
+ --> tests/compile_errors/model_role_outside.rs:9:27
+  |
+9 |             string first: $.rep.model.name
+  |                           ^

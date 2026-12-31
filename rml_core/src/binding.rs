@@ -5,6 +5,20 @@
 //! node, and the string ids it looked up without finding a node. The binding is evaluated
 //! again when one of these changes. The dependencies are those of the code that actually
 //! ran: the functions it calls, `childrens[i]`, the branch taken, nodes created later.
+//!
+//! The order (push-pull): a change queues the bindings that read it ("dirty") and marks,
+//! without evaluating anything, those that read their targets, and so on ("to check"). A
+//! binding is then brought up to date its sources first: the bindings it read last time that
+//! are dirty or to check are brought up to date before it, and it is evaluated only if it is
+//! dirty by then. A binding never sees a source of the old value and another of the new one
+//! (`a` changed with `b`, read through a binding), and is evaluated once. A source read for
+//! the first time (a branch not taken before) is brought up to date after the evaluation,
+//! and the binding evaluated again before its target is written if it changed. Not covered:
+//! what a model gives (`model_track`), read through no property.
+//!
+//! The handlers (`on_x_changed`, signals) run once the bindings have settled: they see the
+//! properties up to date, never halfway through a change. What they write is a new change,
+//! settled before the next handlers.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -36,7 +50,7 @@ impl<F: Fn(&mut RmlEngine) -> AbstractValue + Send + Sync> Eval for F {
 
 /// Something a binding read during its last evaluation.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Dep {
+pub(crate) enum Dep {
     /// The value of a property: it changes, or the property is removed.
     Prop(PropertyId),
     /// A node: its children or its set of properties change, or it is removed.
@@ -58,8 +72,14 @@ struct Binding {
     /// Subscribe again after the next evaluation even if `deps` don't change (a name list
     /// it was in has been consumed).
     resubscribe: bool,
-    /// Waiting in the job queue (a binding is queued at most once).
+    /// Waiting in the job queue (a binding is queued at most once): something it read
+    /// changed, it is to be evaluated again ("dirty").
     queued: bool,
+    /// Something one of its sources read changed: a source may change, this binding with it
+    /// ("to check"). Evaluated once its sources are up to date, if one of them changed.
+    check: bool,
+    /// Its sources being brought up to date (a binding loop when met again).
+    visiting: bool,
 }
 
 /// Work queued by changes, done by [`RmlEngine::run_callbacks`].
@@ -88,6 +108,8 @@ pub(crate) struct Bindings {
     /// when a binding creates nodes whose bindings evaluate in turn.
     frames: RefCell<Vec<Vec<Dep>>>,
     depth: Cell<u32>,
+    /// The bindings marked "to check", cleared once the queue is empty.
+    checked: Vec<BindingId>,
 }
 
 fn is_live(store: &SlotMap<BindingId, Binding>, (id, epoch): Subscription) -> bool {
@@ -138,6 +160,11 @@ impl Bindings {
         }
     }
 
+    /// Whether binding `id` is still there.
+    pub(crate) fn contains(&self, id: BindingId) -> bool {
+        self.store.contains_key(id)
+    }
+
     /// Whether a binding is being evaluated.
     pub(crate) fn evaluating(&self) -> bool {
         self.depth.get() > 0
@@ -155,12 +182,13 @@ impl Bindings {
         }
     }
 
-    fn begin(&self) {
+    /// Start recording reads (a frame of their own: those of a caller are kept apart).
+    pub(crate) fn begin(&self) {
         self.frames.borrow_mut().push(Vec::new());
         self.depth.set(self.depth.get() + 1);
     }
 
-    fn end(&self) -> Vec<Dep> {
+    pub(crate) fn end(&self) -> Vec<Dep> {
         self.depth.set(self.depth.get() - 1);
         self.frames.borrow_mut().pop().unwrap_or_default()
     }
@@ -168,16 +196,56 @@ impl Bindings {
     // ── Notifications (queue the bindings that read what changed) ──────────────────
 
     pub(crate) fn notify_prop(&mut self, id: PropertyId, jobs: &mut Vec<Job>) {
+        let start = jobs.len();
         if let Some(subs) = self.on_prop.get_mut(id) {
             queue(subs, &mut self.store, jobs);
         }
+        self.mark_downstream(&jobs[start..]);
     }
 
     pub(crate) fn notify_node(&mut self, id: NodeId, jobs: &mut Vec<Job>) {
+        let start = jobs.len();
         if let Some(subs) = self.on_node.get_mut(id) {
             queue(subs, &mut self.store, jobs);
         }
+        self.mark_downstream(&jobs[start..]);
     }
+
+    /// The bindings of `queued`, just queued, may change their targets: those that read them
+    /// are "to check", and those that read these in turn. Stops at a binding marked already
+    /// (its own were marked with it). Nothing is evaluated.
+    fn mark_downstream(&mut self, queued: &[Job]) {
+        let Self { store, on_prop, checked, .. } = self;
+        let mut targets: Vec<PropertyId> = (queued.iter())
+            .filter_map(|job| match job {
+                Job::Binding(id) => store.get(*id).map(|b| b.target),
+                Job::Callback(_) => None,
+            })
+            .collect();
+        while let Some(target) = targets.pop() {
+            let Some(subs) = on_prop.get(target) else { continue };
+            for &(id, epoch) in subs {
+                match store.get_mut(id) {
+                    Some(binding) if binding.epoch == epoch && !binding.queued && !binding.check => {
+                        binding.check = true;
+                        checked.push(id);
+                        targets.push(binding.target);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// The bindings "to check" that none of their sources changed: up to date.
+    pub(crate) fn clear_checks(&mut self) {
+        for id in std::mem::take(&mut self.checked) {
+            if let Some(binding) = self.store.get_mut(id) {
+                binding.check = false;
+            }
+        }
+    }
+
 
     /// Whether some binding waits for a node id to appear.
     pub(crate) fn waits_for_names(&self) -> bool {
@@ -190,6 +258,7 @@ impl Bindings {
         let Some(subs) = self.on_name.remove(name) else {
             return;
         };
+        let start = jobs.len();
         for (id, epoch) in subs {
             if let Some(binding) = self.store.get_mut(id).filter(|b| b.epoch == epoch) {
                 binding.resubscribe = true;
@@ -199,6 +268,7 @@ impl Bindings {
                 }
             }
         }
+        self.mark_downstream(&jobs[start..]);
     }
 
     // ── Removal ─────────────────────────────────────────────────────────────────────
@@ -306,9 +376,16 @@ impl RmlEngine {
             epoch: 0,
             resubscribe: true,
             queued: false,
+            check: false,
+            visiting: false,
         });
         self.binds.by_target.insert(target, id);
+        self.binding_stats.created += 1;
+        let before = self.binding_stats.time_ns;
         self.evaluate_binding(id);
+        if !self.binds.evaluating() {
+            self.binding_stats.created_ns += self.binding_stats.time_ns - before;
+        }
         Some(id)
     }
 
@@ -377,18 +454,107 @@ impl RmlEngine {
         self.binds.len()
     }
 
-    /// Evaluate a binding, record what it read and write its target.
-    pub(crate) fn evaluate_binding(&mut self, id: BindingId) {
-        let Some(binding) = self.binds.store.get_mut(id) else {
-            return;
+    /// Bring binding `id` up to date, its sources first: those of the bindings it read last
+    /// time that are to be evaluated ("dirty") or checked are brought up to date, which may
+    /// make it dirty (a source changed); then it is evaluated if it is dirty. A binding it
+    /// meets again on the way (a loop) is left for the next pass, as before.
+    pub(crate) fn update_binding(&mut self, id: BindingId) {
+        let sources: Vec<BindingId> = {
+            let Bindings { store, by_target, .. } = &mut self.binds;
+            let Some(binding) = store.get_mut(id) else { return };
+            if binding.visiting || !(binding.queued || binding.check) {
+                return;
+            }
+            binding.visiting = true;
+            let binding = &store[id];
+            (binding.deps.iter())
+                .filter_map(|dep| match dep {
+                    Dep::Prop(prop) => by_target.get(*prop).copied(),
+                    Dep::Node(_) | Dep::Name(_) => None,
+                })
+                .filter(|source| store.get(*source).is_some_and(|s| s.queued || s.check))
+                .collect()
         };
+        for source in sources {
+            self.update_binding(source);
+        }
+        let Some(binding) = self.binds.store.get_mut(id) else { return };
+        binding.visiting = false;
+        binding.check = false;
+        if binding.queued {
+            self.evaluate_binding(id);
+        }
+    }
+
+    /// Evaluate a binding, record what it read and write its target. If it read a source
+    /// not up to date (a binding still to evaluate or to check, read for the first time: a
+    /// branch not taken before), the source is brought up to date and, if it changed, the
+    /// binding evaluated again before its target is written: the value of a stale source is
+    /// never written.
+    pub(crate) fn evaluate_binding(&mut self, id: BindingId) {
+        // A source that keeps changing as it is read again (a loop through the sources) is
+        // left to the next pass.
+        const RETRIES: u32 = 4;
+        for attempt in 0.. {
+            let Some((node, name, value)) = self.evaluate_once(id) else { return };
+            let stale = self.stale_sources(id);
+            if stale.is_empty() || attempt == RETRIES {
+                self.set_prop_nid(node, name.as_str(), value);
+                return;
+            }
+            self.binds.store[id].visiting = true;
+            for source in stale {
+                self.update_binding(source);
+            }
+            let Some(binding) = self.binds.store.get_mut(id) else { return };
+            binding.visiting = false;
+            // Queued again by a source that changed: evaluated again, the job left in the
+            // queue finds it up to date. Otherwise the sources didn't change: the value holds.
+            if !binding.queued {
+                self.set_prop_nid(node, name.as_str(), value);
+                return;
+            }
+        }
+    }
+
+    /// The bindings that `id` read last time and are still to evaluate or to check (not
+    /// those whose sources are being brought up to date: a loop).
+    fn stale_sources(&self, id: BindingId) -> Vec<BindingId> {
+        let Bindings { store, by_target, .. } = &self.binds;
+        (store[id].deps.iter())
+            .filter_map(|dep| match dep {
+                Dep::Prop(prop) => by_target.get(*prop).copied(),
+                Dep::Node(_) | Dep::Name(_) => None,
+            })
+            .filter(|&source| {
+                source != id && store.get(source).is_some_and(|s| (s.queued || s.check) && !s.visiting)
+            })
+            .collect()
+    }
+
+    /// Evaluate binding `id` and record what it read; its node, its property and the value
+    /// to write. `None` if the binding is gone (removed by its own evaluation).
+    fn evaluate_once(&mut self, id: BindingId) -> Option<(NodeId, PropName, AbstractValue)> {
+        let binding = self.binds.store.get_mut(id)?;
         binding.queued = false;
         let (eval, node, name, target) =
             (binding.eval.clone(), binding.node, binding.name, binding.target);
 
+        let outer = !self.binds.evaluating();
+        let clock = crate::timing::Stopwatch::start();
         self.binds.begin();
         let value = eval.eval(self);
         let mut deps = self.binds.end();
+        self.binding_stats.evaluations += 1;
+        if outer {
+            let before = self.binding_stats.time_ns;
+            clock.add_ns_to(&mut self.binding_stats.time_ns);
+            let took = self.binding_stats.time_ns - before;
+            if took > self.binding_stats.slowest.as_ref().map_or(0, |s| s.1) {
+                let node = self.arena.get_node(node).map_or("?", |n| n.id.as_str());
+                self.binding_stats.slowest = Some((format!("{node}.{name}"), took));
+            }
+        }
 
         deps.sort_unstable();
         deps.dedup();
@@ -396,10 +562,70 @@ impl RmlEngine {
         deps.retain(|dep| *dep != Dep::Prop(target));
         // The evaluation may have removed the binding (or its node): then nothing to do.
         if !self.binds.store.contains_key(id) {
-            return;
+            return None;
         }
         self.binds.set_deps(id, deps);
-        self.set_prop_nid(node, name.as_str(), value);
+        Some((node, name, value))
+    }
+
+    /// A loop among the bindings of `jobs`, by what each read last time: "a.x → b.y → a.x".
+    /// `None` when they read each other through handlers, not through bindings alone.
+    pub(crate) fn binding_cycle(&self, jobs: &[Job]) -> Option<String> {
+        let Bindings { store, by_target, .. } = &self.binds;
+        let sources = |id: BindingId| -> Vec<BindingId> {
+            (store[id].deps.iter())
+                .filter_map(|dep| match dep {
+                    Dep::Prop(prop) => by_target.get(*prop).copied(),
+                    _ => None,
+                })
+                .filter(|source| store.contains_key(*source))
+                .collect()
+        };
+        // Depth-first, from each binding of `jobs`: a binding met again on the path closes
+        // a loop. 0 not seen, 1 on the path, 2 done.
+        let mut state: HashMap<BindingId, u8> = HashMap::new();
+        for start in jobs.iter().filter_map(|job| match job {
+            Job::Binding(id) if store.contains_key(*id) => Some(*id),
+            _ => None,
+        }) {
+            if state.contains_key(&start) {
+                continue;
+            }
+            let mut path = vec![start];
+            let mut todo = vec![sources(start)];
+            state.insert(start, 1);
+            while let Some(next) = todo.last_mut() {
+                let Some(source) = next.pop() else {
+                    todo.pop();
+                    if let Some(done) = path.pop() {
+                        state.insert(done, 2);
+                    }
+                    continue;
+                };
+                match state.get(&source) {
+                    Some(1) => {
+                        // `path` from `source` on reads in turn: each reads the next one,
+                        // shown the other way (a source before what reads it).
+                        let from = path.iter().position(|&b| b == source).unwrap_or(0);
+                        let name = |id: BindingId| {
+                            let b = &store[id];
+                            let node = self.arena.get_node(b.node).map_or("?", |n| n.id.as_str());
+                            format!("{node}.{}", b.name)
+                        };
+                        let mut names: Vec<String> = path[from..].iter().rev().map(|&b| name(b)).collect();
+                        names.push(name(path[path.len() - 1]));
+                        return Some(names.join(" → "));
+                    }
+                    Some(_) => {}
+                    None => {
+                        state.insert(source, 1);
+                        path.push(source);
+                        todo.push(sources(source));
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// "node.property" for each live binding of `jobs`, sorted, for diagnostics.
@@ -440,6 +666,142 @@ mod tests {
     fn set(engine: &mut RmlEngine, node: &str, prop: &str, value: f32) {
         engine.set_property_of_node(node, prop, AbstractValue::Number(value));
         engine.run_callbacks();
+    }
+
+    #[test]
+    fn counts_the_evaluations_and_their_waves() {
+        // a ← root.n, b ← a, c ← a: a wave of 1 (a), then one of 2 (b and c).
+        let mut engine = RmlEngine::new();
+        let root = node(&mut engine, "root", None);
+        engine.create_property(root, "n", AbstractValue::Number(1.0));
+        engine.bind_property(root, "a", |e| AbstractValue::Number(num(e, "root", "n") + 1.0));
+        engine.bind_property(root, "b", |e| AbstractValue::Number(num(e, "root", "a") * 2.0));
+        engine.bind_property(root, "c", |e| AbstractValue::Number(num(e, "root", "a") * 3.0));
+        let created = engine.take_binding_stats();
+        assert_eq!((created.evaluations, created.created, created.waves), (3, 3, 0));
+        set(&mut engine, "root", "n", 5.0);
+        assert_eq!((num(&engine, "root", "b"), num(&engine, "root", "c")), (12.0, 18.0));
+        let stats = engine.take_binding_stats();
+        assert_eq!((stats.evaluations, stats.created, stats.waves, stats.largest_wave), (3, 0, 2, 2));
+        assert_eq!(stats.wave_sizes, [1, 1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_binding_sees_its_sources_up_to_date() {
+        // `key` reads `by` directly and `desc` through `down` (a binding): `by` and `desc`
+        // changed together, `key` is evaluated once, `down` first, never with the new `by`
+        // and the old `down` (the sort of a ProxyModel by a click on a column title).
+        use std::sync::{Arc, Mutex};
+        let mut engine = RmlEngine::new();
+        let root = node(&mut engine, "root", None);
+        engine.create_property(root, "by", AbstractValue::Number(1.0));
+        engine.create_property(root, "desc", AbstractValue::Number(0.0));
+        engine.bind_property(root, "down", |e| AbstractValue::Number(num(e, "root", "desc")));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        engine.bind_property(root, "key", move |e| {
+            let state = (num(e, "root", "by"), num(e, "root", "down"));
+            log.lock().unwrap().push(state);
+            AbstractValue::Number(state.0 * 10.0 + state.1)
+        });
+        seen.lock().unwrap().clear();
+        engine.set_property_of_node("root", "by", AbstractValue::Number(2.0));
+        engine.set_property_of_node("root", "desc", AbstractValue::Number(1.0));
+        engine.run_callbacks();
+        assert_eq!(*seen.lock().unwrap(), [(2.0, 1.0)]);
+        assert_eq!(num(&engine, "root", "key"), 21.0);
+
+        // Deeper: `key` reads `by` and `top`, `top` reads `down`. Only `desc` changes, back
+        // to what `down` was: `down` changes, `top` follows, `key` once.
+        engine.bind_property(root, "top", |e| AbstractValue::Number(num(e, "root", "down") + 100.0));
+        let log = seen.clone();
+        engine.bind_property(root, "key", move |e| {
+            let state = (num(e, "root", "by"), num(e, "root", "top"));
+            log.lock().unwrap().push(state);
+            AbstractValue::Number(state.0 + state.1)
+        });
+        seen.lock().unwrap().clear();
+        engine.set_property_of_node("root", "by", AbstractValue::Number(3.0));
+        engine.set_property_of_node("root", "desc", AbstractValue::Number(0.0));
+        engine.run_callbacks();
+        assert_eq!(*seen.lock().unwrap(), [(3.0, 100.0)]);
+    }
+
+    #[test]
+    fn a_source_read_for_the_first_time_is_brought_up_to_date_first() {
+        // `v` reads `mid` only when `flag` is set; `flag` and `n` change together, `v` queued
+        // before `mid`: its first evaluation reads the old `mid`, a value never written. The
+        // handler of `v` is called once, for the final value.
+        use std::sync::{Arc, Mutex};
+        let mut engine = RmlEngine::new();
+        let root = node(&mut engine, "root", None);
+        engine.create_property(root, "n", AbstractValue::Number(1.0));
+        engine.create_property(root, "flag", AbstractValue::Bool(false));
+        engine.bind_property(root, "mid", |e| AbstractValue::Number(num(e, "root", "n") * 2.0));
+        engine.bind_property(root, "v", |e| {
+            let on = e.get_bool_property_of_node("root", "flag", false);
+            AbstractValue::Number(if on { num(e, "root", "mid") } else { -1.0 })
+        });
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let callback = engine.add_callback(move |e| log.lock().unwrap().push(num(e, "root", "v")));
+        engine.bind_node_property_to_callback("root", "v", callback);
+        engine.set_property_of_node("root", "flag", AbstractValue::Bool(true));
+        engine.set_property_of_node("root", "n", AbstractValue::Number(5.0));
+        engine.run_callbacks();
+        assert_eq!(*seen.lock().unwrap(), [10.0]);
+    }
+
+    #[test]
+    fn a_handler_sees_the_bindings_settled() {
+        // `b` is bound to `a`; the handler of `a` reads `b`: it runs after `b` follows.
+        use std::sync::{Arc, Mutex};
+        let mut engine = RmlEngine::new();
+        let root = node(&mut engine, "root", None);
+        engine.create_property(root, "a", AbstractValue::Number(1.0));
+        engine.bind_property(root, "b", |e| AbstractValue::Number(num(e, "root", "a") * 2.0));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let callback = engine.add_callback(move |e| log.lock().unwrap().push(num(e, "root", "b")));
+        engine.bind_node_property_to_callback("root", "a", callback);
+        set(&mut engine, "root", "a", 3.0);
+        assert_eq!(*seen.lock().unwrap(), [6.0]);
+        // What a handler writes is settled before the handlers it queues.
+        engine.create_property(root, "c", AbstractValue::Number(0.0));
+        engine.bind_property(root, "d", |e| AbstractValue::Number(num(e, "root", "c") + 1.0));
+        let writer = engine.add_callback(|e| {
+            let b = num(e, "root", "b");
+            e.set_property_of_node("root", "c", AbstractValue::Number(b));
+        });
+        engine.bind_node_property_to_callback("root", "b", writer);
+        let log = seen.clone();
+        let reader = engine.add_callback(move |e| log.lock().unwrap().push(num(e, "root", "d")));
+        engine.bind_node_property_to_callback("root", "c", reader);
+        seen.lock().unwrap().clear();
+        set(&mut engine, "root", "a", 4.0);
+        assert_eq!(*seen.lock().unwrap(), [8.0, 9.0]);
+    }
+
+    #[test]
+    fn a_binding_whose_sources_come_back_to_their_value_is_not_evaluated() {
+        // `even` is the parity of `n`; `label` reads `even`. From 2 to 4, `even` stays true:
+        // `label`, only to check, is left as it is.
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+        let mut engine = RmlEngine::new();
+        let root = node(&mut engine, "root", None);
+        engine.create_property(root, "n", AbstractValue::Number(2.0));
+        engine.bind_property(root, "even", |e| AbstractValue::Bool(num(e, "root", "n") % 2.0 == 0.0));
+        let count = Arc::new(AtomicU32::new(0));
+        let counted = count.clone();
+        engine.bind_property(root, "label", move |e| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            AbstractValue::Bool(e.get_bool_property_of_node("root", "even", false))
+        });
+        set(&mut engine, "root", "n", 4.0);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        set(&mut engine, "root", "n", 5.0);
+        assert_eq!(count.load(Ordering::Relaxed), 2);
     }
 
     #[test]
@@ -590,5 +952,7 @@ mod tests {
         engine.run_callbacks();
         let report = engine.binding_loop().expect("loop reported");
         assert!(report.contains("root.a") && report.contains("root.b"), "{report}");
+        // The path of the loop, closed: each reads the one before it.
+        assert!(report.contains("root.a → root.b → root.a") || report.contains("root.b → root.a → root.b"), "{report}");
     }
 }

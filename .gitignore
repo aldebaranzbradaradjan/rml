@@ -13,6 +13,7 @@ target/
 rml_example/tests/snapshots/
 # The references of the scenarios, the same (docs/SCENARIOS.md)
 rml_example/tests/scenarios/snapshots/
+rml_example/timetracker/tests/scenarios/snapshots/
 # The files of the time tracker, written in the directory it is run in
 rml_example/timetracker/*.csv
 rml_example/timetracker/parametres.toml

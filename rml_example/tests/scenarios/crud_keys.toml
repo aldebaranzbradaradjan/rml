@@ -1,7 +1,6 @@
 # 7GUIs 5, CRUD: the keyboard shortcuts of a text field.
 app = "7guis_crud"
 description = "Shift+Left, Ctrl+A, Ctrl+C, Ctrl+V in a field, then a row of the list selected"
-mask = [{ id = "*_cursor" }]
 
 steps = [
   { click = "surname_input" },

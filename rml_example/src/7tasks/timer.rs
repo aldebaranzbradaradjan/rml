@@ -40,6 +40,7 @@ async fn main() {
                 color: rgba(50, 50, 50, 255)
             }
 
+            // doc:begin timer-bindings
             Text {
                 id: elapsed_lbl
                 x: 20
@@ -71,16 +72,18 @@ async fn main() {
                     color: rgba(70, 180, 100, 255)
                 }
             }
+            // doc:end timer-bindings
 
             Text {
                 id: dur_lbl
-                number x: 20
-                number y: 132
+                x: 20
+                y: 132
                 font_size: 15
                 color: rgba(60, 60, 60, 255)
                 text: format!("Duration: {:.0} s", $.root.duration)
             }
 
+            // doc:begin timer-handlers
             Slider {
                 id: dur_slider
                 x: 20
@@ -102,19 +105,22 @@ async fn main() {
                 base_color: rgba(70, 130, 180, 255)
                 on_click: $.root.elapsed = 0.0
             }
+            // doc:end timer-handlers
 
+            // doc:begin timer-timer
             Timer {
                 id: tick
-                bool running: $.root.elapsed < $.root.duration
+                running: $.root.elapsed < $.root.duration
                 on_tick: {
                     let dt = $.tick.frame_time;
                     $.root.elapsed = ($.root.elapsed + dt).min($.root.duration);
                 }
             }
+            // doc:end timer-timer
         }
     );
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 

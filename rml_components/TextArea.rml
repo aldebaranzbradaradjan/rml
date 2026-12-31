@@ -180,6 +180,8 @@ Rectangle {
         y: -9000
         width: 18000
         height: 18000
+        consume_mouse_enter: true
+        consume_mouse_move: true
         consume_mouse_wheel: true
         accepted_buttons: all
         on_click: $.text_area_root_ctx_menu.visible = false

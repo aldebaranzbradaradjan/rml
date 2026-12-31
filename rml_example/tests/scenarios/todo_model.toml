@@ -3,7 +3,7 @@
 # at the bottom is written by a Timer every 0.5 s: a capture waits for what it must show.
 app = "todo_model"
 description = "Hover, check, the field's menu, add, scroll, edit a todo of the Vec list"
-mask = [{ text = "FPS: *", up = 1 }, { id = "*_cursor" }]
+mask = [{ text = "FPS: *", up = 1 }]
 
 steps = [
   { wait_for = { text = "Vec: 10000 items*" } },

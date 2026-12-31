@@ -1,0 +1,5 @@
+error: `cell` is in the delegate of the Repeater `rep` (or of a ListView, a TableView): there is one per item, and this code is outside it. Read an item with `$.rep.childrens[i].prop`, or the model with `$.model_name.get(i, "role")`
+ --> tests/compile_errors/delegate_node_outside.rs:9:23
+  |
+9 |             number w: $.cell.width
+  |                       ^

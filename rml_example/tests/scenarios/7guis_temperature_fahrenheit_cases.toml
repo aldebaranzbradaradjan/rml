@@ -3,7 +3,6 @@
 # "Temperature Converter". Then Celsius, holding a converted value, is edited in turn.
 app = "7guis_temperature"
 description = "Fahrenheit to Celsius: repeating decimals, 212, then editing the converted Celsius"
-mask = [{ id = "*_cursor" }]
 
 steps = [
   { click = "fahrenheit_input" },

@@ -2,7 +2,7 @@
 # menu of a TextField (copy, paste), a selection dragged out of the field, the Popup.
 app = "gallery"
 description = "The gallery's components, one after the other"
-mask = [{ text = "FPS: *", up = 1 }, { id = "*_cursor" }]
+mask = [{ text = "FPS: *", up = 1 }]
 
 steps = [
   { move = "btn_normal" },

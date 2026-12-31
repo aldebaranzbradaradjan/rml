@@ -203,3 +203,77 @@ impl RmlTableModel for Labels {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory of its own for a test, removed at its end.
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("timetracker_{name}_{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            Folder(folder)
+        }
+
+        fn file(&self, name: &str) -> String {
+            self.0.join(name).to_str().unwrap().to_string()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn text(value: &str) -> AbstractValue {
+        AbstractValue::String(value.into())
+    }
+
+    #[test]
+    fn the_rows_of_a_toml_file_are_kept_at_each_change() {
+        let folder = Folder::new("toml");
+        // In a folder that isn't there yet.
+        let path = folder.file("tasks/t.toml");
+        let mut file = TabFile::load(&path, &TASK);
+        assert_eq!(file.row_count(), 0);
+        file.insert_row(0, &[("activity", text("Dev \"x\"\\y")), ("tag", text("web"))]);
+        file.insert_row(1, &[("activity", text("Tests"))]);
+        assert!(file.set_data(1, 0, "category", text("Qualité")));
+        assert!(!file.set_data(1, 0, "colour", text("red")), "no such role");
+        let rows = |file: &TabFile| file.rows.clone();
+        assert_eq!(rows(&file), [["Dev \"x\"\\y", "", "web"], ["Tests", "Qualité", ""]]);
+        assert_eq!(rows(&TabFile::load(&path, &TASK)), rows(&file));
+        file.remove_row(0);
+        assert_eq!(rows(&TabFile::load(&path, &TASK)), [["Tests", "Qualité", ""]]);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_written() {
+        let folder = Folder::new("broken");
+        for broken in ["[[task]\nactivity = ", "task = 3", "task = [1, 2]"] {
+            let path = folder.file("t.toml");
+            std::fs::write(&path, broken).unwrap();
+            let mut file = TabFile::load(&path, &TASK);
+            assert_eq!(file.row_count(), 0);
+            file.insert_row(0, &[("activity", text("Dev"))]);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        }
+    }
+
+    #[test]
+    fn a_short_line_is_filled_and_the_files_of_a_report_are_in_its_folders() {
+        let folder = Folder::new("lines");
+        let path = folder.file("t.csv");
+        std::fs::write(&path, "Dev\n\nTests\tQualité\tweb\n").unwrap();
+        assert_eq!(TabFile::load(&path, &TASK).rows, [["Dev", "", ""], ["Tests", "Qualité", "web"]]);
+
+        assert_eq!(report_file("times", "a/t.csv"), "reports/times/a/t.csv");
+        assert_eq!(report_file("times", "/data/t.csv"), "/data/t.csv");
+        assert_eq!(report_file_name("times", "reports/times/a/t.csv"), "a/t.csv");
+        assert_eq!(report_file_name("times", "/data/t.csv"), "/data/t.csv");
+    }
+}

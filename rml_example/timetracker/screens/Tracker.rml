@@ -3,6 +3,8 @@ import "../../../rml_components"
 // The report open: a task (activité, catégorie, étiquette) is chosen in the list, START starts
 // the clock, STOP asks what was done and adds the session to the file of the times. The
 // session and the task chosen are in the node `session` of the app: they outlive the page.
+// The list shows the tasks through a ProxyModel: filtered by the fields at its top, sorted by
+// the order chosen or by a click on the title of a column.
 Node {
     id: page
     anchors: fill
@@ -14,9 +16,27 @@ Node {
     signal close
     signal open_times
 
-    // The fields of the task chosen, separated by tabs, and the task in the popup.
+    // The fields of the task chosen, separated by tabs, and the task in the popup (a row of
+    // `tasks`), and whether its deletion is being confirmed.
     string task: ""
     number edited: -1
+    bool deleting: false
+
+    // The order of the list: a role ("sessions", "last", "activity", "category", "tag"), or
+    // "created" (that of the file); the other way when `sort_desc`.
+    string sort_by: "sessions"
+    bool sort_desc: true
+
+    // The row of the list that shows the task chosen (-1: none, or filtered out): the
+    // current row of the list follows it when the filters or the order change, at once (the
+    // task moved, not the user). Read again here: the list may have changed again since.
+    number shown: $.page_tasks.row_of($.session.selected)
+    on_shown_changed: {
+        let row = $.page_tasks.row_of($.session.selected);
+        if row >= 0.0 && $.page_list.current != row {
+            $.page_list.jump_to(row);
+        }
+    }
 
     // The session's end, once STOP was clicked.
     bool stopping: false
@@ -24,8 +44,14 @@ Node {
     string elapsed: "00:00:00"
 
     fn open(report: f32, times: String) {
-        let tasks = TabFile::load(&report_file("tasks", &$.reports.get(report, "tasks")), &TASK);
+        let tasks = TaskList::load(
+            &report_file("tasks", &$.reports.get(report, "tasks")),
+            &report_file("times", &$.reports.get(report, "times")),
+        );
         engine.attach_table_model("tasks", Box::new(tasks));
+        let orders = [tr("Plus utilisées"), tr("Utilisées récemment"), tr("Alphabétique"), tr("Ordre de création")];
+        engine.attach_table_model("task_orders", Box::new(Labels(orders.to_vec())));
+        $.page.show_order();
         let selected = $.session.selected;
         $.page.select(selected);
         $.page.tick();
@@ -41,10 +67,69 @@ Node {
     }
 
     // ── Tasks ─────────────────────────────────────────────────────────────────
+    // `row`: a row of `tasks` (-1: none); the list shows it at `$.page.shown`.
     fn select(row: f32) {
-        $.page_list.current = row;
         $.session.selected = row;
         $.page.task = [$.tasks.get(row, "activity"), $.tasks.get(row, "category"), $.tasks.get(row, "tag")].join("\t");
+    }
+
+    // ── Order and filters ─────────────────────────────────────────────────────
+    // The orders of the ComboBox: a role, and whether the list starts with the greatest.
+    fn order(index: f32) -> (&'static str, bool) {
+        match index as i32 {
+            0 => ("sessions", true),
+            1 => ("last", true),
+            2 => ("activity", false),
+            _ => ("created", false),
+        }
+    }
+
+    fn order_by(index: f32) {
+        let (role, descending) = $.page.order(index);
+        $.page.sort_by = role;
+        $.page.sort_desc = descending;
+    }
+
+    // A click on the title of a column: sorted by it, the other way at the second click.
+    fn sort_on(role: &str) {
+        if $.page.sort_by == role {
+            $.page.sort_desc = !$.page.sort_desc;
+        } else {
+            $.page.sort_by = role;
+            // The most used first; the names from A.
+            $.page.sort_desc = role == "sessions" || role == "last";
+        }
+        $.page.show_order();
+    }
+
+    // The ComboBox shows the order of the list when it is one of its own.
+    fn show_order() {
+        let index = (0..4).find(|&i| $.page.order(i as f32).0 == $.page.sort_by);
+        match index {
+            Some(i) => {
+                $.page_order.selected_index = i as f32;
+                $.page_order.selected = engine.model_get_cell("task_orders", i, 0, "label").to_string();
+            }
+            None => {
+                $.page_order.selected_index = -1.0;
+                $.page_order.selected = String::new();
+            }
+        }
+    }
+
+    // The title of a column, with an arrow when the list is sorted by it.
+    fn title(text: String, role: &str) -> String {
+        match ($.page.sort_by == role, $.page.sort_desc) {
+            (true, true) => format!("{text} ▼"),
+            (true, false) => format!("{text} ▲"),
+            _ => text,
+        }
+    }
+
+    fn clear_filters() {
+        $.page_filter_activity.text = "";
+        $.page_filter_category.text = "";
+        $.page_filter_tag.text = "";
     }
 
     fn label(task: String) -> String {
@@ -87,10 +172,15 @@ Node {
 
     fn close_task() {
         $.page.edited = -1.0;
+        $.page.deleting = false;
         $.page_list.focus();
     }
 
-    fn delete_task(row: f32) {
+    // The deletion of the task edited, once confirmed.
+    fn delete_task() {
+        let row = $.page.edited;
+        $.page.edited = -1.0;
+        $.page.deleting = false;
         $.tasks.remove(row);
         let selected = $.session.selected;
         if selected == row {
@@ -130,11 +220,17 @@ Node {
         let mut field = || fields.next().unwrap_or_default();
         let (activity, category, tag) = (field(), field(), field());
         let minutes = minutes_between(&start, &end);
-        let session = [activity, start, end, minutes.to_string(), category, $.page_done.text, tag];
+        let session = [activity, start.clone(), end, minutes.to_string(), category, $.page_done.text, tag];
         if let Err(e) = add_session(&file, session) {
             eprintln!("{file}: {e}");
             $.page.status = tr("Impossible d'écrire dans {file}.", file);
             return;
+        }
+        // One session more for the task, if it is still the one chosen.
+        let selected = $.session.selected;
+        if selected >= 0.0 && $.page.task == task {
+            $.tasks.set(selected, "session", format!("{start}\t{minutes}"));
+            $.tasks.notify(selected);
         }
         $.page.status = tr("Ajouté à {file} : {task}, {minutes} min.", file, task: $.page.label(task), minutes);
         $.session.running = false;
@@ -181,65 +277,180 @@ Node {
             Button { id: page_add_btn  stretch: 1  min_width: $.page_add_btn.content_width  height: 36  text: tr("Ajouter")  on_click: $.page.add_task() }
         }
 
+        // doc:begin tracker-filters
+        // The filters, a field per column, and the order.
+        Row {
+            anchors: left | right
+            spacing: 8
+
+            TextField { id: page_filter_activity  stretch: 1  min_width: 70  placeholder: tr("Filtrer : activité") }
+            TextField { id: page_filter_category  stretch: 1  min_width: 70  placeholder: tr("catégorie") }
+            TextField { id: page_filter_tag  stretch: 1  min_width: 70  placeholder: tr("étiquette") }
+            ComboBox {
+                id: page_order
+                width: 170
+                model_name: "task_orders"
+                placeholder: tr("Classement")
+                on_change: $.page.order_by($.page_order.selected_index)
+            }
+            Button {
+                id: page_clear_btn
+                width: 36
+                height: 36
+                icon: "edit-clear"
+                enabled: !($.page_filter_activity.text.is_empty() && $.page_filter_category.text.is_empty() && $.page_filter_tag.text.is_empty())
+                on_click: $.page.clear_filters()
+            }
+        }
+
+        // The tasks the filters let through, in the order chosen; their rows are those of
+        // `tasks` (`$.page_tasks.source_row(i)`).
+        ProxyModel {
+            id: page_tasks
+            source: tasks
+            model.activity: string
+            model.category: string
+            model.tag: string
+            model.sessions: number
+            model.last: string
+            filter: field_matches(&$.page_tasks.model.activity, &$.page_filter_activity.text)
+                && field_matches(&$.page_tasks.model.category, &$.page_filter_category.text)
+                && field_matches(&$.page_tasks.model.tag, &$.page_filter_tag.text)
+            sort: {
+                let (activity, category, tag) = (
+                    $.page_tasks.model.activity.to_lowercase(),
+                    $.page_tasks.model.category.to_lowercase(),
+                    $.page_tasks.model.tag.to_lowercase(),
+                );
+                match $.page.sort_by.as_str() {
+                    "sessions" => ($.page_tasks.model.sessions, $.page_tasks.model.last.clone()).into_sort_key(),
+                    "last" => $.page_tasks.model.last.clone().into_sort_key(),
+                    "activity" => (activity, category, tag).into_sort_key(),
+                    "category" => (category, activity, tag).into_sort_key(),
+                    "tag" => (tag, activity, category).into_sort_key(),
+                    _ => $.page_tasks.model.index.into_sort_key(),
+                }
+            }
+            sort_descending: $.page.sort_desc
+        }
+        // doc:end tracker-filters
+
         Card {
             id: page_frame
             anchors: left | right
             stretch: 1
+
+            // doc:begin tracker-titles
+            // The titles of the columns, over those of the rows: a click sorts by one.
+            Row {
+                id: page_titles
+                anchors: left | right | top
+                height: 30
+                left_margin: 16
+                right_margin: 36 // the scroll bar
+                spacing: 8
+
+                Rectangle {
+                    stretch: 1
+                    height: 30
+                    color: rgba(0, 0, 0, 0)
+                    Text { anchors: left | right | vertical_center  elide: right  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page.title(tr("Activité"), "activity") }
+                    MouseArea { anchors: fill  on_click: $.page.sort_on("activity") }
+                }
+                Rectangle {
+                    stretch: 1
+                    height: 30
+                    color: rgba(0, 0, 0, 0)
+                    Text { anchors: left | right | vertical_center  elide: right  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page.title(tr("Catégorie"), "category") }
+                    MouseArea { anchors: fill  on_click: $.page.sort_on("category") }
+                }
+                Rectangle {
+                    stretch: 1
+                    height: 30
+                    color: rgba(0, 0, 0, 0)
+                    Text { anchors: left | right | vertical_center  elide: right  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page.title(tr("Étiquette"), "tag") }
+                    MouseArea { anchors: fill  on_click: $.page.sort_on("tag") }
+                }
+                Rectangle {
+                    width: 110
+                    height: 30
+                    color: rgba(0, 0, 0, 0)
+                    Text { anchors: left | right | vertical_center  align: right  elide: left  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page.title(tr("Utilisation"), "sessions") }
+                    MouseArea { anchors: fill  on_click: $.page.sort_on("sessions") }
+                }
+                // Over the button of the rows.
+                Node { width: 30  height: 30 }
+            }
+            // doc:end tracker-titles
 
             Text {
                 visible: $.page_list._total_rows == 0.0
                 anchors: center
                 font_size: $.palette.font_size_md
                 color: $.palette.text_muted
-                text: tr("Ajoute une tâche : activité, catégorie, étiquette.")
+                text: if $.tasks.row_count() == 0 { tr("Ajoute une tâche : activité, catégorie, étiquette.") }
+                    else { tr("Aucune tâche ne passe les filtres.") }
             }
 
+            // doc:begin tracker-list
             ListView {
                 id: page_list
                 anchors: fill
                 margins: 4 // inside the rounded corners
-                model: tasks
+                top_margin: 34 // under the titles
+                model: page_tasks
                 model.activity: string
                 model.category: string
                 model.tag: string
+                model.usage: string
                 item_height: 36
                 tab_stop: true
-                on_current_changed: $.page.select($.page_list.current)
+                // A row of the list, a row of `tasks`. Only when the user moved: not when the
+                // list follows the task chosen (it shows it already).
+                on_current_changed: {
+                    let row = $.page_list.current;
+                    if row >= 0.0 && row != $.page_tasks.row_of($.session.selected) {
+                        $.page.select($.page_tasks.source_row(row));
+                    }
+                }
                 pool_size: ($.page_frame.computed_height / 36.0).ceil() + 2.0
 
                 Rectangle {
                     id: page_item
                     width: $.page_list.computed_width
                     height: 36
-                    color: if $.session.selected == $.page_item.row { let c = $.palette.accent; Color::new(c.r, c.g, c.b, 0.2) }
+                    color: if $.session.selected >= 0.0 && $.session.selected == $.page_tasks.source_row($.page_item.row) {
+                            let c = $.palette.accent; Color::new(c.r, c.g, c.b, 0.2)
+                        }
                         else { Color::from_rgba(0, 0, 0, 0) }
 
                     MouseArea { anchors: fill  on_click: $.page_list.choose($.page_item.row) }
 
-                    // The three columns share what the buttons leave.
+                    // The columns share what the button leaves.
                     Row {
                         anchors: fill
                         left_margin: 12
-                        right_margin: 12
+                        right_margin: 32 // the scroll bar, as in the titles
                         spacing: 8
 
                         Text { stretch: 1  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.activity }
                         Text { stretch: 1  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.category }
                         Text { stretch: 1  elide: right  font_size: $.palette.font_size_md  color: $.palette.text  text: $.page_list.model.tag }
-                        // Tab stops at the buttons of the current row only.
-                        Button { id: page_item_edit  tab_stop: $.page_list.current == $.page_item.row  width: 30  height: 26  icon: "document-edit"  on_click: $.page.edit_task($.page_item.row) }
+                        Text { width: 110  align: right  elide: left  font_size: $.palette.font_size_sm  color: $.palette.text_muted  text: $.page_list.model.usage }
+                        // Tab stops at the button of the current row only; deleting is in
+                        // the popup.
                         Button {
-                            id: page_item_delete
+                            id: page_item_edit
                             tab_stop: $.page_list.current == $.page_item.row
                             width: 30
                             height: 26
-                            icon: "edit-delete"
-                            base_color: $.palette.danger
-                            on_click: $.page.delete_task($.page_item.row)
+                            icon: "document-edit"
+                            on_click: $.page.edit_task($.page_tasks.source_row($.page_item.row))
                         }
                     }
                 }
             }
+            // doc:end tracker-list
         }
 
         Card {
@@ -290,9 +501,10 @@ Node {
 
     Popup {
         id: page_edit_popup
-        visible: $.page.edited >= 0.0
+        visible: $.page.edited >= 0.0 && !$.page.deleting
         title: tr("Modifier la tâche")
         box_width: 560
+        box_height: 250
         on_confirm: $.page.save_task()
         on_cancel: $.page.close_task()
 
@@ -305,7 +517,50 @@ Node {
             TextField { id: page_edit_category  width: 168  placeholder: tr("Catégorie")  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
             TextField { id: page_edit_tag  width: 168  placeholder: tr("Étiquette")  on_submit: $.page.save_task()  on_cancel: $.page.close_task() }
         }
+
+        Button {
+            id: page_edit_delete
+            anchors: horizontal_center | top
+            top_margin: $.page_edit_popup.box_top + 124.0
+            height: 32
+            width: $.page_edit_delete.content_width.max(180.0)
+            icon: "edit-delete"
+            text: tr("Supprimer la tâche…")
+            base_color: $.palette.danger
+            on_click: $.page.deleting = true
+        }
     }
+
+    // doc:begin tracker-confirm
+    // Asked before a task is deleted: its sessions stay in the files of the times.
+    Popup {
+        id: page_delete_popup
+        visible: $.page.deleting
+        title: tr("Supprimer la tâche ?")
+        box_width: 460
+        confirm_label: tr("Supprimer")
+        on_confirm: $.page.delete_task()
+        on_cancel: $.page.deleting = false
+
+        Text {
+            anchors: horizontal_center | top
+            top_margin: $.page_delete_popup.box_top + 60.0
+            width: 420
+            align: center
+            elide: right
+            font_size: $.palette.font_size_md
+            color: $.palette.text
+            text: $.page.label([$.page_edit_activity.text, $.page_edit_category.text, $.page_edit_tag.text].join("\t"))
+        }
+        Text {
+            anchors: horizontal_center | top
+            top_margin: $.page_delete_popup.box_top + 88.0
+            font_size: $.palette.font_size_sm
+            color: $.palette.text_muted
+            text: tr("Ses sessions restent dans les fichiers des temps.")
+        }
+    }
+    // doc:end tracker-confirm
 
     Popup {
         id: page_stop_popup

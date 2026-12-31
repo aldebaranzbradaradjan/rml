@@ -1,4 +1,6 @@
-
+// A grid of the cells of a model (rows and columns), one delegate per cell: as ListView, only
+// the cells in sight have one, reused when it scrolls in either direction. The columns are
+// `item_width` wide, or given one by one (`column_widths`).
 Node {
     id: root
     clip: true
@@ -61,7 +63,7 @@ Node {
     MouseArea {
         id: root_wheel_ma
         anchors: fill
-        z_index: 10
+        // Over the cells by its place, not a z_index (see ListView).
         // Wheel only: the clicks go to the delegates below.
         accepted_buttons: none
         on_mouse_wheel: {

@@ -212,12 +212,16 @@ Pour un modèle attaché par `engine.attach_shared_model`, en plus des méthodes
   (passer par `$.modèle.set` puis `notify`).
 - Repeaters imbriqués : `$.row.base` dans le délégué intérieur désigne la ligne extérieure
   qui le contient (items `cell_0_2`, `dot_0_2_1`…).
-- Limites :
-  - depuis l'extérieur du délégué, `$.item.x` désigne le modèle `item`, qui n'existe pas :
-    0, sans erreur ;
-  - une `fn` d'un composant placé dans un délégué agit sur le nœud du modèle, pas sur celui
-    de la ligne : rien, sans erreur ;
-  - un handler d'un délégué ne peut pas capturer une variable locale de `main` (E0434) : le
+- Une `fn` d'un composant placé dans le délégué agit sur l'item où elle est appelée :
+  `$.cell_counter.bump()` dans la ligne 1 change `cell_counter_1` (la `fn` reçoit l'id de
+  l'item). Repeaters imbriqués compris : depuis un item intérieur, `$.cell_counter.bump()`
+  agit sur le compteur de la ligne extérieure qui le contient.
+- Depuis l'extérieur du délégué, un nœud du délégué est une erreur de compilation (il y en
+  a un par item) : lire un item par sa place, `$.rep.childrens[i].prop`, ou le modèle,
+  `$.modèle.get(i, "role")`. Même chose pour appeler une `fn` d'un composant du délégué, et
+  pour `$.rep.model.role` (ListView, TableView comprises), qui n'a de sens que dans le
+  délégué. `$.list.model` seul reste la propriété `model` (le nom du modèle).
+- Limite : un handler d'un délégué ne peut pas capturer une variable locale de `main` (E0434) : le
     code du délégué est une `fn`. Même chose dans un Loader et dans une `fn` RML.
 
 ## 8. Loader
@@ -264,11 +268,9 @@ Voir `docs/THREADS.md`.
 | `engine` ou propriété non `mutex` dans `run` | message qui explique ce que `run` peut faire |
 | texte dans un `number`, nombre dans un `string` | « a `number` property takes a number, not `&str` », « a `string` property takes text… » |
 | `fn` appelée par un autre nœud | « `send` is not a fn of `other`: it is written in `form`… » |
+| nœud d'un délégué lu depuis l'extérieur | « `cell` is in the delegate of the Repeater `rep`… one per item… » |
+| `$.rep.model.role` hors du délégué | « … is the role of the item the code is in… `$.model_name.get(i, "role")` » |
 
-Pièges qui ne donnent pas de message :
-
-- Lire un nœud de délégué depuis l'extérieur, ou une `fn` de composant dans un délégué :
-  aucune erreur, aucun effet (§7).
 
 ## 11. Ce que `$` ne fait pas
 

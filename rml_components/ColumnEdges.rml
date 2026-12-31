@@ -1,0 +1,130 @@
+// The edges between the columns of a table, to drag to resize them: laid over the titles, for
+// Sheet and for the tables that draw their own columns. `widths` are the widths shown, as in
+// Sheet ("200,,90"); a drag emits `resize`, the new ones in `resized`.
+//
+//     ColumnEdges {
+//         id: edges
+//         anchors: fill
+//         widths: $.page.shown_widths
+//         columns: 3
+//         on_resize: $.page.shown_widths = $.edges.resized
+//     }
+Node {
+    id: root_edges
+
+    string widths: ""
+    // The width of the columns without one in `widths`.
+    number cell_width: 100
+    number columns: 0
+    number scroll_x: 0
+    // The columns keep to the width of the table: `fill_column` (-1: the last one) gives or
+    // takes the difference, and the last edge doesn't move.
+    bool fit: false
+    number fill_column: -1
+    // The least width a drag gives to a column.
+    number least: ::rml_core::GridColumns::MIN
+    // Off the edges, the clicks go to the titles under it; else they emit `click`.
+    bool clicks_through: false
+    string resized: ""
+    signal resize
+    signal click
+
+    // The edge dragged, the right one of this column (-1: none), and how far it is from the
+    // mouse.
+    number dragged: -1
+    number _grip: 0
+    bool _over: false
+
+    // The column whose right edge is under the mouse, 5 pixels around (-1: none).
+    fn edge_under_mouse() -> f32 {
+        let x = engine.get_mouse_position().0 - $.root_edges.computed_x + $.root_edges.scroll_x;
+        let columns = ::rml_core::GridColumns::new(&$.root_edges.widths, $.root_edges.cell_width);
+        let col = columns.at(x);
+        let edge = if columns.x(col + 1) - x <= 5.0 { col as f32 }
+            else if x - columns.x(col) <= 5.0 { col as f32 - 1.0 }
+            else { -1.0 };
+        let edges = if $.root_edges.fit { $.root_edges.columns - 1.0 } else { $.root_edges.columns };
+        if edge < edges { edge } else { -1.0 }
+    }
+
+    // Move the right edge of column `col` to `x`, from the left of the first column.
+    fn move_edge(col: f32, x: f32) {
+        let mut columns = ::rml_core::GridColumns::new(&$.root_edges.widths, $.root_edges.cell_width);
+        let (col, least) = (col as usize, $.root_edges.least);
+        if $.root_edges.fit {
+            // The column that fills the table gives or takes the difference: past it, an edge
+            // resizes the column on its right.
+            let last = ($.root_edges.columns - 1.0).max(0.0);
+            let fill = if $.root_edges.fill_column < 0.0 { last } else { $.root_edges.fill_column.min(last) } as usize;
+            let (resized, width) = if col < fill { (col, x - columns.x(col)) } else { (col + 1, columns.x(col + 2) - x) };
+            let most = columns.width(resized) + columns.width(fill) - least;
+            columns.set_width(resized, width.round().min(most).max(least));
+        } else {
+            columns.set_width(col, (x - columns.x(col)).round().max(least));
+        }
+        $.root_edges.resized = columns.to_string();
+        emit(engine, $.root_edges.id, "resize");
+    }
+
+    fn end_resize() {
+        $.root_edges.dragged = -1.0;
+        ::macroquad::miniquad::window::set_mouse_cursor(::macroquad::miniquad::CursorIcon::Default);
+    }
+
+    MouseArea {
+        id: root_edges_area
+        anchors: fill
+        consume_mouse_down: $.root_edges._over || !$.root_edges.clicks_through
+        // While resizing: the focus stays (the engine ends it).
+        bool is_dragging: false
+        on_mouse_move: {
+            use ::macroquad::miniquad::{window::set_mouse_cursor, CursorIcon};
+            let over = $.root_edges.edge_under_mouse() >= 0.0;
+            // Off an edge, the titles under it may have a cursor of their own.
+            if over || $.root_edges._over || !$.root_edges.clicks_through {
+                set_mouse_cursor(if over { CursorIcon::EWResize } else { CursorIcon::Default });
+            }
+            $.root_edges._over = over;
+        }
+        on_mouse_leave: {
+            $.root_edges._over = false;
+            if $.root_edges.dragged < 0.0 { $.root_edges.end_resize() }
+        }
+        on_mouse_down: {
+            let col = $.root_edges.edge_under_mouse();
+            if col >= 0.0 {
+                let columns = ::rml_core::GridColumns::new(&$.root_edges.widths, $.root_edges.cell_width);
+                let edge = $.root_edges.computed_x - $.root_edges.scroll_x + columns.x(col as usize + 1);
+                $.root_edges._grip = edge - engine.get_mouse_position().0;
+                $.root_edges.dragged = col;
+                $.root_edges_area.is_dragging = true;
+            }
+        }
+        on_click: emit(engine, $.root_edges.id, "click")
+    }
+
+    // Over the whole window while a column is resized.
+    MouseArea {
+        id: root_edges_resizing
+        z_index: 100
+        enabled: $.root_edges.dragged >= 0.0
+        // Nothing under it is hovered meanwhile.
+        consume_mouse_enter: true
+        consume_mouse_move: true
+        x: -$.root_edges.computed_x
+        y: -$.root_edges.computed_y
+        width: 20000
+        height: 20000
+        on_mouse_move: {
+            use ::macroquad::input::{is_mouse_button_down, MouseButton};
+            // Released out of the window.
+            if !is_mouse_button_down(MouseButton::Left) {
+                $.root_edges.end_resize();
+                return;
+            }
+            let x = engine.get_mouse_position().0 + $.root_edges._grip - $.root_edges.computed_x + $.root_edges.scroll_x;
+            $.root_edges.move_edge($.root_edges.dragged, x);
+        }
+        on_mouse_up: $.root_edges.end_resize()
+    }
+}

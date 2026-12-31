@@ -26,7 +26,7 @@ pub fn create_smiley_ui() -> RmlEngine {
         Node {
             id: root
             anchors: fill
-            color color: GRAY
+            color: GRAY
 
             on_ready: emit(engine, "sad_btn", "click")
             
@@ -34,15 +34,15 @@ pub fn create_smiley_ui() -> RmlEngine {
             Text {
                 id: title
                 anchors: horizontal_center | top
-                number top_margin: 50
-                string text: "Smiley Mood Controller :)"
-                color color: WHITE
-                number font_size: 24
+                top_margin: 50
+                text: "Smiley Mood Controller :)"
+                color: WHITE
+                font_size: 24
             }
 
             Node {
-                number width: $.root.width / 2.0
-                number height: $.root.height
+                width: $.root.width / 2.0
+                height: $.root.height
                 anchors: left
 
                 UI::Button {
@@ -61,8 +61,8 @@ pub fn create_smiley_ui() -> RmlEngine {
             }
 
             Node {
-                number width: $.root.width / 2.0
-                number height: $.root.height
+                width: $.root.width / 2.0
+                height: $.root.height
                 anchors: right
 
                 UI::Button {
@@ -84,82 +84,82 @@ pub fn create_smiley_ui() -> RmlEngine {
             Rectangle {
                 id: face
                 anchors: center
-                number width: 200
-                number height: 200
-                color color: YELLOW
+                width: 200
+                height: 200
+                color: YELLOW
                 
                 // Left eye
                 Rectangle {
                     id: left_eye
                     anchors: left | top
-                    number left_margin: 50
-                    number top_margin: 63
-                    number width: 25
-                    number height: $.left_eye.width
-                    color color: BLACK
+                    left_margin: 50
+                    top_margin: 63
+                    width: 25
+                    height: $.left_eye.width
+                    color: BLACK
                 }
                 
                 // Right eye
                 Rectangle {
                     id: right_eye
                     anchors: right | top
-                    number right_margin: $.left_eye.left_margin
-                    number top_margin: $.left_eye.top_margin
-                    number width: $.left_eye.width
-                    number height: $.left_eye.width
-                    color color: BLACK
+                    right_margin: $.left_eye.left_margin
+                    top_margin: $.left_eye.top_margin
+                    width: $.left_eye.width
+                    height: $.left_eye.width
+                    color: BLACK
                 }
 
                 Rectangle {
                     id: left_cheek
                     anchors: left | top
-                    number left_margin: 40
-                    number top_margin: 85
-                    number width: 10
-                    number height: $.left_cheek.width
-                    color color: lighter_color(RED, 0.5)
+                    left_margin: 40
+                    top_margin: 85
+                    width: 10
+                    height: $.left_cheek.width
+                    color: lighter_color(RED, 0.5)
                 }
                 
                 // Right eye
                 Rectangle {
                     id: right_cheek
                     anchors: right | top
-                    number right_margin: $.left_cheek.left_margin
-                    number top_margin: $.left_cheek.top_margin
-                    number width: $.left_cheek.width
-                    number height: $.left_cheek.width
-                    color color: $.left_cheek.color
+                    right_margin: $.left_cheek.left_margin
+                    top_margin: $.left_cheek.top_margin
+                    width: $.left_cheek.width
+                    height: $.left_cheek.width
+                    color: $.left_cheek.color
                 }
                 
                 // Mouth (starts happy)
                 Rectangle {
                     id: mouth
                     anchors: center | bottom
-                    number bottom_margin: 40
-                    number width: 100
-                    number height: 10
-                    color color: BLACK
+                    bottom_margin: 40
+                    width: 100
+                    height: 10
+                    color: BLACK
 
                     // corner
                     Rectangle {
                         id: left_corner
                         anchors: top | left
-                        number top_margin: -10
-                        number left_margin: -5
-                        number width: $.mouth.height
-                        number height: $.mouth.height
-                        color color: BLACK
+                        top_margin: -10
+                        left_margin: -5
+                        width: $.mouth.height
+                        height: $.mouth.height
+                        color: BLACK
                     }
 
                     // corner
                     Rectangle {
                         id: right_corner
                         anchors: top | right
-                        number top_margin: $.left_corner.top_margin
-                        number right_margin: $.left_corner.left_margin
-                        number width: $.mouth.height
-                        number height: $.mouth.height
-                        color color: BLACK
+                        top_margin: $.left_corner.top_margin
+                        right_margin: $.left_corner.left_margin
+                        width: $.mouth.height
+                        height: $.mouth.height
+                        color: BLACK
                     }
                 }
             }

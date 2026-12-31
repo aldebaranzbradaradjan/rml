@@ -18,6 +18,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    // doc:begin counter
     let mut engine = rml!(
         import "../rml_components"
 
@@ -32,10 +33,10 @@ async fn main() {
 
             Rectangle {
                 id: count_display
-                number x: 20
-                number y: 40
-                number width: 170
-                number height: 40
+                x: 20
+                y: 40
+                width: 170
+                height: 40
                 color: rgba(255, 255, 255, 255)
                 border_width: 1
                 border_color: rgba(200, 200, 200, 255)
@@ -51,10 +52,10 @@ async fn main() {
 
             Button {
                 id: count_btn
-                number x: 210
-                number y: 40
-                number width: 90
-                number height: 40
+                x: 210
+                y: 40
+                width: 90
+                height: 40
                 text: "Count"
                 base_color: rgba(70, 130, 180, 255)
                 on_click: $.root.count = $.root.count + 1.0
@@ -62,7 +63,7 @@ async fn main() {
         }
     );
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 
@@ -72,4 +73,5 @@ async fn main() {
         rml_core::draw::draw_root(&mut engine);
         next_frame().await
     }
+    // doc:end counter
 }

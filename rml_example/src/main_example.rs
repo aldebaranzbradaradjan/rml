@@ -31,7 +31,7 @@ async fn main() {
             anchors: fill
             
             // Color properties expect a Color return type
-            color color: DARKGRAY // color properties expect a Color return type
+            color: DARKGRAY // color properties expect a Color return type
 
             // A simple counter stored in the root node it's a typed property
             number counter: 0
@@ -60,7 +60,7 @@ async fn main() {
                 anchors: fill
                 margins: 20
                 // color shifts slightly as counter increases
-                color color: Color::new(0.52, 0.0, ($.root.counter/20.0).min(1.0), 1.0)
+                color: Color::new(0.52, 0.0, ($.root.counter/20.0).min(1.0), 1.0)
 
                 // Wow such a beautiful texture
                 Texture {
@@ -77,7 +77,7 @@ async fn main() {
                 id: label
                 anchors: center
                 // Text property is typed as string
-                string text: format!("Counter: {}", $.root.counter)
+                text: format!("Counter: {}", $.root.counter)
                 // Font is not typed as string
                 font: "noto_sans"
 
@@ -86,8 +86,8 @@ async fn main() {
                 // in other case, the engine will just use the property as needed without type checking.
                 // Because internally, properties are stored as AbstractValue enum, and can be retyped at runtime.
                 
-                color color: invert_color($.background_panel.color, 1.0)
-                number font_size: compute_font_size() // <= will generate a callback and an initialiser
+                color: invert_color($.background_panel.color, 1.0)
+                font_size: compute_font_size() // <= will generate a callback and an initialiser
                 // if a property binding is detected in the callback, it is binded and re-evaluated when the property changes
             }
 
@@ -111,7 +111,7 @@ async fn main() {
             Repeater {
                 id: repeater_example
 
-                number item_count: 3
+                item_count: 3
                 anchors: fill
 
                 on_ready: for i in 0 .. $.this.item_count as u32 {
@@ -139,7 +139,7 @@ async fn main() {
 
                 UI::Button {
                     number counter: 0
-                    number top_margin: 0
+                    top_margin: 0
                     text: format!("Counter: {}", $.this.counter)
                     on_click: { $.this.counter += 1.0; println!("Clicked ! {}", $.this.counter); }
                     font: "noto_sans"
@@ -147,7 +147,7 @@ async fn main() {
 
                 UI::Button {
                     number counter: 0
-                    number top_margin: 0
+                    top_margin: 0
                     text: format!("Counter: {}", $.this.counter)
                     on_click: $.this.counter += 1.0
                     font: "noto_sans"
@@ -157,13 +157,11 @@ async fn main() {
     );
 
     // We add a font to use in the RML
-    let font = load_ttf_font("./NotoSans-Regular.ttf")
-        .await
-        .unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
 
     // We add a texture to use in the RML
-    let texture = load_texture("./Adriaen_van_Ostade_006.png").await.unwrap();
+    let texture = Texture2D::from_file_with_format(include_bytes!("../Adriaen_van_Ostade_006.png"), None);
     engine.add_texture("Adriaen".to_string(), texture);
 
     set_default_filter_mode(FilterMode::Nearest);

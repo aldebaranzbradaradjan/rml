@@ -22,7 +22,7 @@ async fn main() {
         Node {
             id: root
             anchors: fill
-            color color: DARKGRAY
+            color: DARKGRAY
 
             Texture {
                 id: background_texture
@@ -38,7 +38,7 @@ async fn main() {
 
                 Components::Button {
                     number counter: 0
-                    number top_margin: 0
+                    top_margin: 0
                     text: format!("Counter: {}", $.this.counter)
                     on_click: { $.this.counter += 1.0; println!("Clicked ! {}", $.this.counter); }
                     font: "noto_sans"
@@ -46,7 +46,7 @@ async fn main() {
 
                 Components::Button {
                     number counter: 0
-                    number top_margin: 0
+                    top_margin: 0
                     text: format!("Counter: {}", $.this.counter)
                     on_click: $.this.counter += 1.0
                     font: "noto_sans"
@@ -55,10 +55,10 @@ async fn main() {
         }
     );
     
-    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
 
-    let texture = load_texture("./Adriaen_van_Ostade_006.png").await.unwrap();
+    let texture = Texture2D::from_file_with_format(include_bytes!("../Adriaen_van_Ostade_006.png"), None);
     engine.add_texture("Adriaen".to_string(), texture);
 
     loop {

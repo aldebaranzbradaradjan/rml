@@ -1,5 +1,5 @@
 [workspace]
-members = ["system_look", "rml_types", "rml_core", "rml_macros", "rml_example", "rml_drive", "rml_example/timetracker", "rml_tr"]
+members = ["system_look", "rml_types", "rml_core", "rml_macros", "rml_example", "rml_drive", "rml_example/timetracker", "rml_tr", "rml_doc"]
 resolver = "2"
 
 # The fork of miniquad which can remove the frame of the system, for the feature `borderless`

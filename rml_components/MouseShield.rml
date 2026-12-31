@@ -1,0 +1,16 @@
+// What is behind it gets nothing of the mouse: neither the clicks, whatever the button, nor
+// the hovering, nor the wheel (a MouseArea alone stops the clicks only). The first child of
+// what opens over the rest: its other children, above it, keep theirs.
+//
+//     Rectangle { id: panel  z_index: 1  MouseShield { anchors: fill } }
+MouseArea {
+    id: root_shield
+    accepted_buttons: all
+    consume_mouse_enter: true
+    consume_mouse_down: true
+    consume_mouse_up: true
+    consume_mouse_move: true
+    consume_mouse_wheel: true
+    consume_mouse_leave: true
+    consume_mouse_click: true
+}

@@ -1,4 +1,6 @@
-
+// A field of one line of text: typing, selecting with the mouse or the keyboard, copy and
+// paste, a menu (right click), a `placeholder` while empty. Enter emits `submit`, Escape
+// `cancel`; `text` follows what is typed (`on_text_changed`).
 Rectangle {
     id: text_field_root
     width: 200
@@ -145,6 +147,8 @@ Rectangle {
         y: -9000
         width: 18000
         height: 18000
+        consume_mouse_enter: true
+        consume_mouse_move: true
         consume_mouse_wheel: true
         // Any button outside the menu dismisses it.
         accepted_buttons: all

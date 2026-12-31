@@ -1,0 +1,20 @@
+# The settings: the language and the theme change at once, and are kept in parametres.toml
+# (tests/scenarios.rs reads it).
+app = "timetracker"
+files = "data"
+description = "English, then the Dracula theme"
+
+steps = [
+  { click = "reports_page_settings_btn" },
+  { capture = "french" },
+  { click = "settings_page_language" },
+  { click = { text = "English" } },
+  { capture = "english" },
+  { click = "settings_page_theme" },
+  { click = { text = "Dracula" } },
+  { capture = "dracula" },
+  { click = "settings_page_back_btn" },
+  { capture = "reports_in_english" },
+  { click = { text = "Interne" } },
+  { capture = "tasks_in_english" },
+]

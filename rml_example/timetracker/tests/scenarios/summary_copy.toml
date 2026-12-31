@@ -1,0 +1,28 @@
+# What the summary copies: the columns checked, or the descriptions of a line, pasted into the
+# filter to be seen (a single description: the filter takes one line).
+app = "timetracker"
+files = "data"
+description = "The columns to copy, the copies, the descriptions of a line"
+
+steps = [
+  { click = "reports_page_item_times_0" },
+  { click = "times_page_summary_btn" },
+  { click = "summary_page_sessions_title_box" },
+  { click = "summary_page_share_title_box" },
+  { capture = "without_the_sessions_with_the_share" },
+  { click = "summary_page_copy_btn" },
+  { capture = "copied" },
+  { click = "summary_page_names_title_box" },
+  { click = "summary_page_time_title_box" },
+  { click = "summary_page_hours_title_box" },
+  { click = "summary_page_days_title_box" },
+  { click = "summary_page_share_title_box" },
+  { capture = "no_column_nothing_to_copy" },
+
+  { scroll = "summary_page_list", lines = 20 },
+  { click = { id = "summary_page_item_copy_*", index = -1 }, note = "the last line with descriptions: Réunions / Réunion coopérative" },
+  { capture = "descriptions_copied" },
+  { click = "summary_page_filter" },
+  { key = "ctrl+v" },
+  { capture = "the_description_pasted" },
+]

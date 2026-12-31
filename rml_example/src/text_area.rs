@@ -202,7 +202,7 @@ async fn main() {
     engine.attach_table_model("doc", Box::new(Lines(doc)));
     engine.attach_shared_model("log", Lines(Vec::new()));
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 

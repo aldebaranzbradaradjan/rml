@@ -78,9 +78,9 @@ async fn main() {
     );
 
     // From its bytes: its characters are known, those it lacks drawn with a font of the system.
-    engine.add_font_bytes("noto", &std::fs::read("./NotoSans-Regular.ttf").unwrap());
+    engine.add_font_bytes("noto", include_bytes!("../NotoSans-Regular.ttf"));
     if !engine.load_system_ui_font("system") && !engine.load_system_font("system", "sans-serif") {
-        engine.add_font("system".to_string(), load_ttf_font("./NotoSans-Regular.ttf").await.unwrap());
+        engine.add_font("system".to_string(), load_ttf_font_from_bytes(include_bytes!("../NotoSans-Regular.ttf")).unwrap());
     }
 
     loop {

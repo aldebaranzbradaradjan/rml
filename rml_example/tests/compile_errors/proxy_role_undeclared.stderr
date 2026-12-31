@@ -1,0 +1,5 @@
+error: `$.view.model.name`: the ProxyModel `view` declares the roles it reads, with their type: `model.name: string`
+  --> tests/compile_errors/proxy_role_undeclared.rs:12:26
+   |
+12 |                 filter: !$.view.model.name.is_empty()
+   |                          ^

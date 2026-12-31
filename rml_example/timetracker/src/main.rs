@@ -1,9 +1,11 @@
 //! The time spent on tasks, by report. A report is a name, a description, a file of the times
-//! and a file of the tasks. Five screens, in `screens/`:
+//! and a file of the tasks. Six screens, in `screens/`:
 //! - `Reports`: the reports (reports/reports.toml), to open, create and edit;
 //! - `Tracker`: the tasks of a report and the clock, which adds sessions to the times;
 //! - `Times`: the files of the times of a report, in a sheet;
 //! - `TimesChart`: those times as a chart, opened from `Times`;
+//! - `Summary`: the time spent by project (category, activity, task), for the invoices,
+//!   opened from `Times`;
 //! - `SettingsPage`: the language, the theme, the version (parametres.toml).
 //!
 //! The files are in the current directory: `parametres.toml` and `reports/` (see
@@ -12,24 +14,30 @@
 mod dates;
 mod series;
 mod settings;
+mod summary;
 mod tab_file;
+mod tasks;
 mod times;
 
 use dates::*;
 use series::*;
 use macroquad::prelude::*;
 use rml_core::prelude::*;
+use rml_core::GridColumns;
 use rml_macros::rml;
 use settings::*;
+use summary::*;
 use tab_file::*;
+use tasks::*;
 use times::*;
 
 fn window_conf() -> Conf {
+    let scale = window_scale();
     // Without the frame of the system: the application draws it (`BorderlessWindow`).
     rml_core::window::conf(Conf {
         window_title: "Suivi du temps".to_owned(),
-        window_width: 640,
-        window_height: 540,
+        window_width: (760.0 * scale) as i32,
+        window_height: (540.0 * scale) as i32,
         ..Default::default()
     })
 }
@@ -37,15 +45,17 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut engine = rml!(
+        // doc:begin tt-imports
         import "../../rml_components"
         import "screens"
+        // doc:end tt-imports
 
         Node {
             id: root
             anchors: fill
             color: $.palette.background
 
-            // The screen shown: "reports", "tracker", "times", "chart" or "settings"; and the one
+            // The screen shown: "reports", "tracker", "times", "chart", "summary" or "settings"; and the one
             // "times" goes back to. Each is created when shown and removed after: what outlives
             // it is here.
             string screen: "reports"
@@ -78,6 +88,8 @@ async fn main() {
                 string icons: ""
                 string font_family: ""
                 string text_size: ""
+                // The hours of a day of work, for the days of the summary.
+                number hours_per_day: 7
 
                 on_ready: {
                     $.settings.apply_theme();
@@ -168,6 +180,7 @@ async fn main() {
                     }
                 }
 
+                // doc:begin tt-loader
                 Loader {
                     id: times_loader
                     anchors: fill
@@ -178,8 +191,10 @@ async fn main() {
                         id: times_page
                         on_close: $.root.screen = $.root.back
                         on_open_chart: $.root.screen = "chart"
+                        on_open_summary: $.root.screen = "summary"
                     }
                 }
+                // doc:end tt-loader
 
                 Loader {
                     id: chart_loader
@@ -188,6 +203,15 @@ async fn main() {
                     on_loaded: $.chart_page.open($.root.report, $.root.times_file)
 
                     TimesChart { id: chart_page  on_close: $.root.screen = "times" }
+                }
+
+                Loader {
+                    id: summary_loader
+                    anchors: fill
+                    active: $.root.screen == "summary"
+                    on_loaded: $.summary_page.open($.root.report, $.root.times_file)
+
+                    Summary { id: summary_page  on_close: $.root.screen = "times" }
                 }
 
                 Loader {
@@ -210,6 +234,7 @@ async fn main() {
     engine.attach_table_model("languages", Box::new(Labels(names)));
 
     // The texts of the code are in French.
+    // doc:begin tt-languages
     for (language, texts) in [
         ("en", include_str!("../../../rml_components/lang/en.toml")),
         ("en", include_str!("../lang/en.toml")),
@@ -219,6 +244,7 @@ async fn main() {
     }
     let saved = engine.get_string_property_of_node("settings", "language", String::new());
     engine.set_language(language(&saved));
+    // doc:end tt-languages
 
     loop {
         engine.process_events();

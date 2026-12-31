@@ -13,11 +13,12 @@ screen shows. Many scenarios cover many screens.
 ## Quick start
 
 Needs Xvfb, xdotool and xwd (Arch: `xorg-server-xvfb xdotool xorg-xwd`; Debian:
-`xvfb xdotool x11-apps`).
+`xvfb xdotool x11-apps`). With xmodmap (`xorg-xmodmap`, `x11-xserver-utils`), accents are
+typed safely on a busy machine.
 
 ```sh
 cargo build --bins          # the apps and rml_drive, in target/debug
-cd rml_example              # the apps load their fonts from here
+cd rml_example              # the scenarios and their references are here
 ../target/debug/rml_drive run tests/scenarios           # play, compare with the references
 ../target/debug/rml_drive run --bless tests/scenarios   # accept the captures (look at them first)
 ../target/debug/rml_drive inspect gallery               # what a scenario can aim at
@@ -46,7 +47,12 @@ test):
 The options: `--bins <dir>` (the apps' binaries, by default the directory of `rml_drive`),
 `--app-dir <dir>` (their working directory, by default the directory of the nearest
 `Cargo.toml` above the scenario), `--refs <dir>`, `--out <dir>`, `-j <n>` (scenarios played
-at the same time, each on its own screen), `-v` (print each step).
+at the same time, each on its own screen), `-v` (print each step), `--watch [ms]` (see below).
+
+To watch a scenario being played, `--watch`: the screen is a window of the desktop (Xephyr,
+`xorg-server-xephyr` or `xserver-xephyr`, which runs under Wayland too), at most 1400 × 900,
+the scenarios one after the other, each step printed and followed by a pause (800 ms, or the
+milliseconds given: `--watch 1500`). The captures are taken and compared as usual.
 
 ## How it works
 
@@ -67,7 +73,7 @@ at the same time, each on its own screen), `-v` (print each step).
   being drawn may have read its events already). One wheel step a frame (macroquad keeps
   the last of a frame), each key held a frame. After each step, `settle_frames` frames.
 - **Capture.** The state is read, a frame drawn, the window captured, the state read
-  again; when it changed (a caret blinking), the capture is taken again.
+  again; when it changed (a frame rate), the capture is taken again.
 - **Comparison.** A pixel differs when a channel differs by more than `threshold`; a
   capture differs when more than `tolerance` percent of the pixels compared differ. The
   regions masked in either capture are not compared.
@@ -78,7 +84,7 @@ at the same time, each on its own screen), `-v` (print each step).
 # What the scenario covers, for whoever reads it.
 app = "7guis_crud"                      # a binary of --bins
 description = "Create a name, then delete it"
-mask = [{ id = "*_cursor" }]            # left out of every capture (a caret blinking)
+mask = [{ text = "FPS: *", up = 1 }]    # left out of every capture (what changes by itself)
 
 steps = [
   { capture = "start" },
@@ -101,12 +107,13 @@ The settings, all optional but `app` and `steps`:
 | `app` | | the binary |
 | `description` | `""` | |
 | `args` | `[]` | arguments of the app |
+| `files` | | a directory beside the scenario, with the files the app reads and writes: the app runs in a new copy of it (`<out>/<scenario>/app_files`), not in its crate |
 | `mask` | `[]` | regions left out of every capture: nodes or `rect`s |
 | `threshold` | `2` | a pixel differs when a channel differs by more (0 to 255) |
 | `tolerance` | `0` | the percentage of pixels that may differ |
 | `settle_frames` | `3` | frames waited after each step |
 | `start_frames` | `10` | frames waited after the window appeared |
-| `settle_ms`, `start_ms` | `300`, `2000` | the same, for an app that doesn't publish its frames |
+| `settle_ms`, `start_ms` | `300`, `10000` | the same, for an app that doesn't publish its frames |
 | `screen` | `[1920, 1200]` | the size of the virtual screen |
 
 ### Steps
@@ -147,10 +154,9 @@ for; it is shown when the step fails.
 | `offset = [10, 0]` | pixels added to the point |
 | `{ at = [120, 40] }`, `{ rect = [x, y, w, h] }` | a point; a region (for `mask` and `region`) |
 
-Only the nodes shown count: drawn, with a size, not clipped out (a TextField has a hidden
-TextEdit with its text). A target finding several nodes aims at the first one drawn; a
+Only the nodes shown count: drawn, with a size, not clipped out (a menu closed is not). A target finding several nodes aims at the first one drawn; a
 mask covers them all, unless `index` chooses one. The ids of components are prefixed by the id of their instance:
-the caret of `name_input` is `name_input_cursor`. The nodes of virtual lists are reused:
+the text edited of `name_input` is `name_input_input`. The nodes of virtual lists are reused:
 `vec_row_3` is the fourth row shown, not the fourth item.
 
 ## Writing scenarios with an LLM
@@ -210,8 +216,14 @@ scenarios aim at points only. The captures go to `target/scenarios/a/` and `b/`.
 ## Deterministic captures
 
 - A frame rate shown, a clock: `mask = [{ text = "FPS: *", up = 1 }]` (the FpsCounter
-  component). A caret blinking: `{ id = "*_cursor" }`. A region masked in a reference or
-  in the capture is not compared.
+  component). A region masked in a reference or in the capture is not compared; it goes a
+  pixel past the node, as the edges of its glyphs can.
+- What depends on the time is fixed in an app driven (`RML_DRIVE_STATE` set): the animations
+  are off, the caret of a text field doesn't blink, a key held doesn't repeat (a slow
+  machine would hold it longer), and `today()` is 2026-12-15 (the runner sets
+  `RML_DRIVE_DATE`). Nothing to mask for these.
+- The files an app reads: `files = "data"`, as in `rml_example/timetracker/tests/scenarios`, whose
+  test also reads what the app wrote (`RML_SCENARIOS=1 cargo test -p timetracker --test scenarios`).
 - What a Timer writes: `{ wait_for = { text = "Vec: 10001 items*" } }` before capturing.
 - After a click the pointer stays over the target: the capture shows it hovered.
 - The edges of glyphs vary by 1 when the glyph atlas is filled in another order (a frame

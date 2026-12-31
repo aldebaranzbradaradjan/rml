@@ -22,17 +22,29 @@ impl Display {
     /// Xvfb chooses a free display number and writes it when it accepts connections
     /// (`-displayfd`): screens started at the same time don't race for a number, as with
     /// `xvfb-run -a`.
-    pub fn start(width: u32, height: u32, log: &Path) -> Result<Display, String> {
+    ///
+    /// `visible`: a screen in a window of the desktop (Xephyr), to watch the scenario.
+    pub fn start(width: u32, height: u32, log: &Path, visible: Option<&str>) -> Result<Display, String> {
         let log_file = std::fs::File::create(log).map_err(|e| format!("{}: {e}", log.display()))?;
-        let mut xvfb = Command::new("Xvfb")
-            // `-noreset`: without it, the server resets when its last client leaves (each
-            // xdotool waiting for the window is one), and an app connecting then fails.
-            .args(["-displayfd", "1", "-screen", "0", &format!("{width}x{height}x24"), "-nolisten", "tcp", "-noreset"])
+        let size = format!("{width}x{height}");
+        // `-noreset`: without it, the server resets when its last client leaves (each
+        // xdotool waiting for the window is one), and an app connecting then fails.
+        let (server, mut args) = match visible {
+            None => ("Xvfb", vec!["-displayfd", "1", "-screen", "0"]),
+            Some(title) => ("Xephyr", vec!["-displayfd", "1", "-title", title, "-screen"]),
+        };
+        let screen = if visible.is_some() { size } else { format!("{size}x24") };
+        args.extend([screen.as_str(), "-nolisten", "tcp", "-noreset"]);
+        let mut xvfb = Command::new(server)
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(log_file)
             .spawn()
-            .map_err(|e| format!("Xvfb: {e} (is it installed? the package is xorg-server-xvfb or xvfb)"))?;
+            .map_err(|e| match visible {
+                None => format!("Xvfb: {e} (is it installed? the package is xorg-server-xvfb or xvfb)"),
+                Some(_) => format!("Xephyr: {e} (is it installed? the package is xorg-server-xephyr or xserver-xephyr)"),
+            })?;
         let stdout = xvfb.stdout.take().expect("piped");
         let (send, receive) = mpsc::channel();
         std::thread::spawn(move || {
@@ -47,7 +59,7 @@ impl Display {
         let Some(number) = number else {
             let _ = xvfb.kill();
             let _ = xvfb.wait();
-            return Err("Xvfb didn't start".into());
+            return Err(format!("{server} didn't start"));
         };
         Ok(Display { xvfb, name: format!(":{number}") })
     }
@@ -85,6 +97,20 @@ impl Display {
         self.run("xdotool", args, None).map(|out| String::from_utf8_lossy(&out).into_owned())
     }
 
+    /// Give a key of the screen's keyboard to each character of `texts` that isn't ASCII.
+    /// xdotool types a character without a key by borrowing one while it presses it: an app
+    /// that reads the keyboard later, busy, loses the character. To call before the app
+    /// starts. Without xmodmap or a free key, xdotool does as it can.
+    pub fn add_keys<'a>(&self, texts: impl Iterator<Item = &'a str>) {
+        let chars: std::collections::BTreeSet<char> = texts.flat_map(str::chars).filter(|c| !c.is_ascii()).collect();
+        if chars.is_empty() {
+            return;
+        }
+        let Ok(keys) = self.run("xmodmap", &["-pke"], None) else { return };
+        let keys = String::from_utf8_lossy(&keys).into_owned();
+        let _ = self.run("xmodmap", &["-"], Some(&key_lines(&keys, &chars)));
+    }
+
     /// The visible top-level windows of a miniquad app (there is no window manager: they
     /// are children of the root).
     pub fn app_windows(&self) -> Result<Vec<String>, String> {
@@ -103,6 +129,13 @@ impl Display {
         let xwd = self.run("xwd", &["-silent", "-id", window], None)?;
         crate::image::Image::from_xwd(&xwd)
     }
+}
+
+/// The lines for xmodmap giving `chars` to the free keys of `keys`, what `xmodmap -pke`
+/// prints. A key is given its character twice, or a capital would need Shift.
+fn key_lines(keys: &str, chars: &std::collections::BTreeSet<char>) -> String {
+    let free = keys.lines().filter_map(|line| line.strip_suffix('=').or_else(|| line.trim_end().strip_suffix('=')));
+    chars.iter().zip(free).map(|(c, key)| format!("{key}= U{0:04X} U{0:04X}\n", *c as u32)).collect()
 }
 
 impl Drop for Display {
@@ -136,4 +169,16 @@ pub fn tail(path: &Path, lines: usize) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_free_keys_take_the_characters_without_one() {
+        let keys = "keycode   8 =\nkeycode   9 = Escape NoSymbol Escape\nkeycode  97 = \nkeycode 120 =\n";
+        let lines = key_lines(keys, &"éÉ".chars().collect());
+        assert_eq!(lines, "keycode   8 = U00C9 U00C9\nkeycode  97 = U00E9 U00E9\n");
+    }
 }

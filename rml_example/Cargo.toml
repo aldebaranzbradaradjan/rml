@@ -26,42 +26,52 @@ path = "tests/thread_tests.rs"
 name = "scenarios"
 path = "tests/scenarios.rs"
 
+# The first example: a texture and a column.
 [[bin]]
 name = "main"
 path = "src/main.rs"
 
+# A tour of the syntax: properties, a signal and its handler, a function, a Repeater, a texture.
 [[bin]]
 name = "main_example"
 path = "src/main_example.rs"
 
+# MouseArea: the mouse wheel, its delta and direction, scrolling and resizing.
 [[bin]]
 name = "mousearea"
 path = "src/mousearea_test.rs"
 
+# Components imported from rml_components: Buttons.
 [[bin]]
 name = "component"
 path = "src/component_test.rs"
 
+# The `$` syntax: counters read and written by clicks.
 [[bin]]
 name = "dollar"
 path = "src/dollar_syntax_test.rs"
 
+# A component imported under an alias: `import "…" as UI`, then `UI::Button`.
 [[bin]]
 name = "outch"
 path = "src/outch_test.rs"
 
+# Rectangles drawn into a face: radius, colors, nesting.
 [[bin]]
 name = "smiley"
 path = "src/smiley_example.rs"
 
+# Repeaters: rows and columns made from a model.
 [[bin]]
 name = "repeater"
 path = "src/repeater_test.rs"
 
+# A to-do list made with a Repeater and MouseAreas, without components.
 [[bin]]
 name = "todo"
 path = "src/todo_test.rs"
 
+# Two ListViews over models written in Rust: a Vec, and a lazy model of many rows; adding, checking, removing.
 [[bin]]
 name = "todo_model"
 path = "src/todo_model_test.rs"
@@ -70,34 +80,42 @@ path = "src/todo_model_test.rs"
 name = "visual_tests"
 path = "tests/visual/main.rs"
 
+# 7GUIs 1, Counter: a property and a button.
 [[bin]]
 name = "7guis_counter"
 path = "src/7tasks/counter.rs"
 
+# 7GUIs 2, Temperature Converter: two fields that update each other.
 [[bin]]
 name = "7guis_temperature"
 path = "src/7tasks/temperature.rs"
 
+# 7GUIs 3, Flight Booker: a choice, dates checked, a button enabled by them.
 [[bin]]
 name = "7guis_flight"
 path = "src/7tasks/flight.rs"
 
+# 7GUIs 4, Timer: a Timer, a gauge bound to it, a Slider.
 [[bin]]
 name = "7guis_timer"
 path = "src/7tasks/timer.rs"
 
+# 7GUIs 5, CRUD: a model filtered, a Repeater, create, update, delete.
 [[bin]]
 name = "7guis_crud"
 path = "src/7tasks/crud.rs"
 
+# 7GUIs 6, Circle Drawer: circles drawn by clicks, undo and redo.
 [[bin]]
 name = "7guis_circles"
 path = "src/7tasks/circles.rs"
 
+# 7GUIs 7, Cells: a sheet of formulas over a large model (Sheet).
 [[bin]]
 name = "7guis_cells"
 path = "src/7tasks/cells.rs"
 
+# Text rendering: sizes, smoothing, alignment, side by side.
 [[bin]]
 name = "text_rendering"
 path = "src/text_rendering_test.rs"
@@ -110,6 +128,7 @@ path = "src/text_area.rs"
 name = "text_styles"
 path = "src/text_styles.rs"
 
+# All the components, in a window whose frame the application draws (BorderlessWindow).
 [[bin]]
 name = "gallery"
 path = "src/gallery.rs"

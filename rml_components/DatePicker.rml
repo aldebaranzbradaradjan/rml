@@ -1,4 +1,5 @@
-
+// A calendar of a month to choose a day: arrows to the other months, the days of the month
+// in a grid, the day chosen in `text` (`dd.mm.yyyy`), with the mouse or the keyboard.
 Rectangle {
     id: dp_root
     width: 280
@@ -20,7 +21,7 @@ Rectangle {
     shadow_y: if $.dp_root.enabled { 5.0 } else { 3.0 }
 
     string text: ""
-    bool enabled: true
+    enabled: true
     // The month shown: at first, that of the day.
     number _year: today().0
     number _month: today().1

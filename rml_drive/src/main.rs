@@ -1,6 +1,6 @@
 //! The command line of rml_drive (see `docs/SCENARIOS.md`).
 
-use rml_drive::{inspect, missing_tools, run_all, scenario_files, Mode, Options, Report, Scenario};
+use rml_drive::{inspect, run_all, tools_missing, scenario_files, Mode, Options, Report, Scenario};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -29,9 +29,11 @@ options:
   --bless          the captures new or different become the references
   -j <n>           scenarios played at the same time, each on its screen
   -v               print each step
+  --watch [ms]     show the scenarios in a window of the desktop (Xephyr) one after the
+                   other, pausing after each step (default 800 ms), and print the steps
 
 The apps are found by their name in --bins: build them first (cargo build --bins).
-Needs Xvfb, xdotool and xwd.";
+Needs Xvfb (Xephyr for --watch), xdotool and xwd.";
 
 struct Args {
     command: String,
@@ -45,6 +47,7 @@ struct Args {
     bless: bool,
     jobs: Option<usize>,
     verbose: bool,
+    watch: Option<u64>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -61,6 +64,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         bless: false,
         jobs: None,
         verbose: false,
+        watch: None,
     };
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -74,6 +78,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--bless" => parsed.bless = true,
             "-j" => parsed.jobs = Some(value(&arg)?.parse().map_err(|e| format!("-j: {e}"))?),
             "-v" => parsed.verbose = true,
+            "--watch" => parsed.watch = Some(800),
+            ms if parsed.watch.is_some() && parsed.paths.is_empty() && ms.parse::<u64>().is_ok() => {
+                parsed.watch = ms.parse().ok();
+            }
             "-h" | "--help" => return Err(String::new()),
             other if other.starts_with('-') => return Err(format!("unknown option {other}")),
             path => parsed.paths.push(path.into()),
@@ -114,13 +122,14 @@ fn command(args: Args) -> Result<bool, String> {
     let bins = args.bins.clone().or_else(|| exe_dir.clone()).unwrap_or_else(|| PathBuf::from("."));
     let target = exe_dir.as_ref().and_then(|dir| dir.parent().map(PathBuf::from));
     let out = args.out.clone().unwrap_or_else(|| target.unwrap_or_else(|| PathBuf::from("target")).join("scenarios"));
-    let options = Options { bins, app_dir: args.app_dir.clone(), out, verbose: args.verbose };
+    let watch = args.watch.map(std::time::Duration::from_millis);
+    let options = Options { bins, app_dir: args.app_dir.clone(), out, verbose: args.verbose, watch };
 
     if args.command == "inspect" {
         let [what] = &args.paths[..] else {
             return Err("inspect: one app or scenario".into());
         };
-        check_tools()?;
+        check_tools(watch.is_some())?;
         println!("{}", inspect(&what.to_string_lossy(), &options)?);
         return Ok(true);
     }
@@ -153,8 +162,9 @@ fn command(args: Args) -> Result<bool, String> {
         }
         other => return Err(format!("unknown command {other}")),
     };
-    check_tools()?;
-    let jobs = args.jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4)));
+    check_tools(watch.is_some())?;
+    // Watched: one window at a time.
+    let jobs = if watch.is_some() { 1 } else { args.jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4))) };
     let reports = run_all(&files, &options, &mode, jobs, |report: &Report| print!("{}", report.summary()));
     let failed: Vec<&str> = reports.iter().filter(|r| !r.passed()).map(|r| r.played.name.as_str()).collect();
     println!(
@@ -167,11 +177,15 @@ fn command(args: Args) -> Result<bool, String> {
     Ok(failed.is_empty())
 }
 
-fn check_tools() -> Result<(), String> {
-    let missing = missing_tools();
+fn check_tools(watch: bool) -> Result<(), String> {
+    let missing = tools_missing(watch);
     if missing.is_empty() {
         Ok(())
     } else {
-        Err(format!("missing tools: {} (Xvfb is in xorg-server-xvfb or xvfb, xwd in xorg-xwd or x11-apps)", missing.join(", ")))
+        Err(format!(
+            "missing tools: {} (Xvfb is in xorg-server-xvfb or xvfb, Xephyr in xorg-server-xephyr or \
+             xserver-xephyr, xwd in xorg-xwd or x11-apps)",
+            missing.join(", ")
+        ))
     }
 }

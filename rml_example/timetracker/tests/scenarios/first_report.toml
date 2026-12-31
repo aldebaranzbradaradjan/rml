@@ -1,0 +1,42 @@
+# The first run, without any file: a report, a task, a session of the clock, and its line in
+# the file of the times. The day is that of rml_drive (2026-12-15), the time that of the
+# machine: masked.
+app = "timetracker"
+files = "data_new"
+description = "From nothing: create a report and a task, time a session, find it in the times"
+mask = [{ text = "00:00:*" }, { text = "* — 00:00:*" }, { text = "depuis *" }, { text = "2026-12-15 *" }]
+
+steps = [
+  { capture = "no_report" },
+  { click = "reports_page_first_btn" },
+  { key = "Return", note = "without a name: refused, the popup stays" },
+  { capture = "a_name_is_needed" },
+  { type = "Potager" },
+  { click = "reports_page_description" },
+  { type = "Le jardin" },
+  { click = "reports_page_times" },
+  { type = "potager_{yyyy}-{mm}.csv" },
+  { key = "Return" },
+  { capture = "report_created" },
+
+  { click = { text = "Potager" } },
+  { capture = "no_task" },
+  { type = "Semis", note = "the field of the activity has the focus" },
+  { click = "tracker_page_category" },
+  { type = "Légumes" },
+  { key = "Return" },
+  { capture = "task_added_and_chosen" },
+
+  { click = "tracker_page_start_btn" },
+  { capture = "running" },
+  { click = "tracker_page_start_btn" },
+  { capture = "what_was_done" },
+  { key = "Escape", note = "the clock goes on" },
+  { wait_for = "tracker_page_start_btn" },
+  { click = "tracker_page_start_btn" },
+  { type = "Tomates" },
+  { key = "Return" },
+  { capture = "session_added" },
+  { click = "tracker_page_times_btn" },
+  { capture = "in_the_times" },
+]

@@ -25,10 +25,13 @@ pub enum ItemTypeEnum {
     /// Runs its `run` block in a thread of its own, from `start()` to its end or `cancel()`:
     /// see `docs/THREADS.md`.
     ThreadRunner,
+    /// A model showing the rows of another one (`source`), those `filter` accepts, in the
+    /// order of `sort`: see `docs/GUIDE.md`. Drawn: nothing.
+    ProxyModel,
 }
 
 impl ItemTypeEnum {
-    pub const ALL: [ItemTypeEnum; 13] = [
+    pub const ALL: [ItemTypeEnum; 14] = [
         ItemTypeEnum::Node,
         ItemTypeEnum::Rectangle,
         ItemTypeEnum::Text,
@@ -42,6 +45,7 @@ impl ItemTypeEnum {
         ItemTypeEnum::Loader,
         ItemTypeEnum::Polyline,
         ItemTypeEnum::ThreadRunner,
+        ItemTypeEnum::ProxyModel,
     ];
 
     /// The type's name in RML (`Rectangle`...), which is also the `node_name` property of
@@ -61,6 +65,7 @@ impl ItemTypeEnum {
             ItemTypeEnum::Loader => "Loader",
             ItemTypeEnum::Polyline => "Polyline",
             ItemTypeEnum::ThreadRunner => "ThreadRunner",
+            ItemTypeEnum::ProxyModel => "ProxyModel",
         }
     }
 
@@ -133,6 +138,8 @@ impl ItemTypeEnum {
             // `running`: from `start()` to the end of `run` (written by the engine); `error`:
             // why the last `run` failed, read by `on_error`.
             ItemTypeEnum::ThreadRunner => &[("running", Bool(false)), ("error", String(""))],
+            // `count`: its rows (written by the engine); `sort_descending`: `sort` the other way.
+            ItemTypeEnum::ProxyModel => &[("count", Number(0.0)), ("sort_descending", Bool(false))],
             ItemTypeEnum::Node | ItemTypeEnum::Texture => &[],
         }
     }
@@ -163,6 +170,9 @@ impl ItemTypeEnum {
             ItemTypeEnum::Repeater => &["model_name"],
             // The code run in the thread (not a property: the macro makes it a function).
             ItemTypeEnum::ThreadRunner => &["run"],
+            // The model shown, whether a row of it is, its sort key: not properties (the macro
+            // makes `filter` and `sort` functions).
+            ItemTypeEnum::ProxyModel => &["source", "filter", "sort"],
             ItemTypeEnum::MouseArea => &[
                 "consume_mouse_down",
                 "consume_mouse_up",

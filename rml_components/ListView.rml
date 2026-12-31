@@ -1,4 +1,12 @@
-
+// A list of the rows of a model, one delegate per row: its child, its roles declared as
+// `model.role: type` and read with `$.list.model.role`. Only the rows in sight have a delegate
+// (`pool_size` of them, reused when it scrolls): a model of a million rows costs as much as one
+// of thirty. The delegate knows its row by `$.its_id.row`.
+//
+//     ListView {
+//         id: list  model: tasks  model.name: string  item_height: 36
+//         Text { id: line  text: $.list.model.name }
+//     }
 Node {
     id: root
     clip: true
@@ -43,7 +51,9 @@ Node {
     fn track_hover() {
         let (mx, my) = engine.get_mouse_position();
         let (x, y) = (mx - $.root.computed_x, my - $.root.computed_y);
-        let inside = x >= 0.0 && x < $.root.computed_width && y >= 0.0 && y < $.root.computed_height;
+        // Not under the scroll bar.
+        let right = if $.root._max_y > 0.0 { $.root_vsb.x } else { $.root.computed_width };
+        let inside = x >= 0.0 && x < right && y >= 0.0 && y < $.root.computed_height;
         let row = ((y + $.root.content_y) / $.root.item_height).floor();
         $.root.hovered = if inside && row < $.root._total_rows { row } else { -1.0 };
     }
@@ -56,6 +66,13 @@ Node {
     fn choose(row: f32) {
         $.root.current = row;
         $.root.focus();
+    }
+
+    // Make `row` current at once, the focus frame with it, without its fade: for the row of
+    // an item that moved (the model sorted or filtered again), not a move of the user.
+    fn jump_to(row: f32) {
+        $.root_focus_frame.row = row;
+        $.root.current = row;
     }
 
     // Scroll as little as needed to show the current row.
@@ -158,14 +175,16 @@ Node {
         border_color: $.palette_color("border_active", Color::from_rgba(74, 144, 217, 255))
     }
 
-    // ── Wheel scroll MouseArea (topmost z so it captures before children) ─────
+    // ── Wheel scroll MouseArea ────────────────────────────────────────────────
+    // Over the delegates by its place: a z_index would put it over what opens above the list
+    // (the list of a ComboBox), which would then let the mouse through.
     MouseArea {
         id: root_wheel_ma
         anchors: fill
-        z_index: 10
         // Wheel only: the clicks go to the delegates below.
         accepted_buttons: none
         on_mouse_move: $.root.track_hover()
+        on_mouse_enter: $.root.track_hover() // what was over it closed
         on_mouse_leave: $.root.hovered = -1.0
         on_mouse_wheel: {
             use ::macroquad::input::KeyCode;

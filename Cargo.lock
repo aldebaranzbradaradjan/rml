@@ -603,6 +603,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rml_doc"
+version = "0.1.0"
+dependencies = [
+ "rml_types",
+ "toml",
+]
+
+[[package]]
 name = "rml_drive"
 version = "0.1.0"
 dependencies = [
@@ -826,6 +834,7 @@ dependencies = [
  "chrono",
  "macroquad",
  "rml_core",
+ "rml_drive",
  "rml_macros",
  "toml",
 ]

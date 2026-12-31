@@ -1,0 +1,6 @@
+font_family = "Noto Sans"
+hours_per_day = 7
+icons = "rml-built-in"
+language = "fr"
+text_size = "11"
+theme = "alucard"

@@ -5,7 +5,6 @@
 # temperature.toml already captures the start and 100 °C.
 app = "7guis_temperature"
 description = "Celsius: negative, decimals, exponent, a lone minus, letters, emptied, too long"
-mask = [{ id = "*_cursor" }]
 
 steps = [
   { click = "celsius_input" },

@@ -272,6 +272,42 @@ fn transform_slice(
 
 /// The id a node was written with: its id, or the one it had before it got another
 /// because it is written in several branches (`p_status` → `status`, see `qualify_ids`).
+/// The Repeater whose delegate `id` is in (the nearest), if any: `id` is then one node per item.
+fn delegate_of<'a>(id: &str, pm: &'a HashMap<String, AbstractValue>) -> Option<&'a str> {
+    match pm.get(&format!("__in_delegate.{id}")) {
+        Some(AbstractValue::String(r)) => Some(r),
+        _ => None,
+    }
+}
+
+/// Whether `id` is under `ancestor`.
+fn is_under(id: &str, ancestor: &str, nh: &[(String, Vec<String>)]) -> bool {
+    let mut at = parent_of(id, nh);
+    while let Some(p) = at {
+        if p == ancestor {
+            return true;
+        }
+        at = parent_of(p, nh);
+    }
+    false
+}
+
+/// `$.node…` written where `node`, a node of a delegate, is not one per item: outside the
+/// delegate (nothing says which item). The error, if so.
+fn outside_delegate(node: &str, this_id: &str, pm: &HashMap<String, AbstractValue>, nh: &[(String, Vec<String>)], span: Span) -> Option<TokenStream> {
+    let repeater = delegate_of(node, pm)?;
+    if this_id == node || is_under(this_id, repeater, nh) {
+        return None;
+    }
+    let (name, rep) = (local_name(node, pm), local_name(repeater, pm));
+    let msg = format!(
+        "`{name}` is in the delegate of the Repeater `{rep}` (or of a ListView, a TableView): there is one per \
+         item, and this code is outside it. Read an item with `$.{rep}.childrens[i].prop`, or the model \
+         with `$.model_name.get(i, \"role\")`"
+    );
+    Some(quote_spanned! { span => compile_error!(#msg) })
+}
+
 fn local_name<'a>(id: &'a str, pm: &'a HashMap<String, AbstractValue>) -> &'a str {
     path_name(id, pm, true)
 }
@@ -535,6 +571,16 @@ fn try_dollar(
     is_punct(t.get(i + 3)?, '.')?;
     let prop = as_ident(t.get(i + 4)?)?;
 
+    // --- the row a ProxyModel tests: only in its `filter` and `sort` ---
+    if prop == "model" && pm.contains_key(&format!("__proxy.{node_id}")) {
+        let view = local_name(&node_id, pm);
+        let msg = format!(
+            "`$.{view}.model.role` is the row the ProxyModel `{view}` tests, in its `filter` and its `sort`: \
+             elsewhere, read its rows with `$.{view}.get(i, \"role\")`"
+        );
+        return Some((quote_spanned! { dollar_span => compile_error!(#msg) }, dollar_path_len(t, i)));
+    }
+
     // --- 7-token model field: $.{repeater_id}.model.{field} ---
     if prop == "model" {
         let field_opt = (|| -> Option<String> {
@@ -548,6 +594,24 @@ fn try_dollar(
                 .and_then(|(_, children)| children.first())
                 .map(|s| s.as_str())
                 .unwrap_or("");
+            // The role of the item the code is in: outside the delegate, no item says which.
+            let is_role = pm.contains_key(&format!("{template_root}.{field}"));
+            if let Some(repeater) = delegate_of(template_root, pm).filter(|_| is_role) {
+                if this_id != template_root && !is_under(this_id, repeater, nh) {
+                    let view = local_name(&node_id, pm);
+                    // The items of a Repeater are its children; a ListView recycles them.
+                    let or_item = if repeater == node_id {
+                        format!(", or what item i shows with `$.{view}.childrens[i].{field}`")
+                    } else {
+                        String::new()
+                    };
+                    let msg = format!(
+                        "`$.{view}.model.{field}` is the role of the item the code is in, and this code is outside \
+                         the delegate of `{view}`: read a row of the model with `$.model_name.get(i, \"{field}\")`{or_item}"
+                    );
+                    return Some((quote_spanned! { dollar_span => compile_error!(#msg) }, 7));
+                }
+            }
             if !template_root.is_empty() {
                 let key = format!("{}.{}", template_root, field);
                 let after7 = i + 7;
@@ -570,6 +634,9 @@ fn try_dollar(
     // they'll be handled later by the per-node transform with the actual ids.
     if node_id.is_empty() {
         return None;
+    }
+    if let Some(error) = outside_delegate(&node_id, this_id, pm, nh, dollar_span) {
+        return Some((error, dollar_path_len(t, i)));
     }
 
     // --- a shared model: $.model.lock::<M>(), $.model.replace(m) ---
@@ -597,14 +664,17 @@ fn try_dollar(
     // --- a model: $.model.add(…), get, set, notify, remove, row_count ---
     // `model` names a table model (`engine.attach_table_model`) when no node has that id.
     if let Some(TokenTree::Group(args)) = t.get(i + 5) {
+        let proxy = pm.contains_key(&format!("__proxy.{node_id}"));
         if args.delimiter() == Delimiter::Parenthesis
-            && MODEL_METHODS.contains(&prop.as_str())
-            && !is_node(&node_id, pm, nh)
+            && (MODEL_METHODS.contains(&prop.as_str()) || proxy && matches!(prop.as_str(), "source_row" | "row_of"))
+            && (proxy || !is_node(&node_id, pm, nh))
         {
             let raw: Vec<TokenTree> = args.stream().into_iter().collect();
             let args: Vec<TokenStream> =
                 split_comma_args(&raw).iter().map(|arg| transform_slice(arg, this_id, parent_id, pm, nh)).collect();
-            return Some((model_call(&node_id, &prop, &args, pm, dollar_span), 6));
+            // In parentheses: a block first in a statement would end it (`{ $.m.row_count() > 0 }`).
+            let call = model_call(&node_id, &prop, &args, pm, dollar_span);
+            return Some((quote! { (#call) }, 6));
         }
     }
 
@@ -688,7 +758,15 @@ fn try_dollar(
                     transform_dollar_tokens(args_ts, this_id, parent_id, pm, nh);
                 // Bool(true) = impure (needs engine), Bool(false) = pure utility
                 let needs_engine = is_own || !matches!(pm.get(&format!("__fn.{}", prop)), Some(AbstractValue::Bool(false)));
-                let ts = if needs_engine {
+                // A component in a delegate: its functions take the id of the item (`new_id`,
+                // in the code of the delegate), to act on the nodes of that item.
+                let ts = if is_own && delegate_of(&node_id, pm).is_some() {
+                    if transformed_args.is_empty() {
+                        quote! { #fn_name_ident(engine, &new_id) }
+                    } else {
+                        quote! { #fn_name_ident(engine, &new_id, #transformed_args) }
+                    }
+                } else if needs_engine {
                     if transformed_args.is_empty() {
                         quote! { #fn_name_ident(engine) }
                     } else {
@@ -745,6 +823,24 @@ fn model_call(model: &str, method: &str, args: &[TokenStream], pm: &HashMap<Stri
     let error = |message: String| quote_spanned! { span => compile_error!(#message) };
     match (method, args) {
         ("row_count", []) => quote! {{ engine.model_track(#model); engine.model_row_count(#model) }},
+        // The row of its source a row of a proxy shows: -1 for none.
+        ("source_row", [r]) => {
+            let r = row(r);
+            quote! {{
+                let _rml_row = #r;
+                engine.model_track(#model);
+                engine.proxy_source_row(#model, _rml_row).map_or(-1.0, |r| r as f32)
+            }}
+        }
+        // The row of a proxy that shows a row of its source: -1 for none.
+        ("row_of", [r]) => {
+            let r = row(r);
+            quote! {{
+                let _rml_row = #r;
+                engine.model_track(#model);
+                engine.proxy_row_of(#model, _rml_row).map_or(-1.0, |r| r as f32)
+            }}
+        }
         ("add", pairs) if !pairs.is_empty() && pairs.len() % 2 == 0 => {
             let roles = pairs.chunks(2).map(|pair| {
                 let (role, value) = (&pair[0], &pair[1]);
@@ -806,6 +902,8 @@ fn model_call(model: &str, method: &str, args: &[TokenStream], pm: &HashMap<Stri
                 "set" => "set(row, \"role\", value)",
                 "notify" => "notify(row)",
                 "remove" => "remove(row)",
+                "source_row" => "source_row(row)",
+                "row_of" => "row_of(source_row)",
                 _ => "row_count()",
             };
             error(format!("`$.{model}.{method}(…)`: expected `$.{model}.{usage}`"))
@@ -1449,6 +1547,70 @@ fn thread_dollar(
     Ok((quote_spanned! { span => #var.get_as::<#ty>() }, 5))
 }
 
+/// The `filter` or the `sort` of ProxyModel `id`, whose source is `source`: each
+/// `$.id.model.role` (or `$.this.model.role`) reads role `role` of the row being tested,
+/// `__rml_proxy_row`, with the type `model.role: type` gives it on the ProxyModel.
+pub fn proxy_rows(ts: TokenStream, id: &str, source: &str, pm: &HashMap<String, AbstractValue>) -> TokenStream {
+    let t: Vec<TokenTree> = ts.into_iter().collect();
+    let names = [id, local_name(id, pm), "this"];
+    let mut out = TokenStream::new();
+    let mut i = 0;
+    while i < t.len() {
+        let role_read = (|| {
+            is_punct(&t[i], '$')?;
+            is_punct(t.get(i + 1)?, '.')?;
+            let node = as_ident(t.get(i + 2)?)?;
+            is_punct(t.get(i + 3)?, '.')?;
+            (as_ident(t.get(i + 4)?)? == "model" && names.contains(&node.as_str())).then_some(())?;
+            is_punct(t.get(i + 5)?, '.')?;
+            as_ident(t.get(i + 6)?)
+        })();
+        if let Some(role) = role_read {
+            let span = t[i].span();
+            let read = match pm.get(&format!("__proxy_role.{id}.{role}")) {
+                // The row of the source, unless a role has this name.
+                None if role == "index" => quote_spanned! { span => (__rml_proxy_row as f32) },
+                Some(value) => {
+                    let (pattern, default) = typed_read(value);
+                    quote_spanned! { span =>
+                        (match engine.model_get_cell(#source, __rml_proxy_row, 0, #role) { #pattern => _rml_v, _ => #default })
+                    }
+                }
+                None => {
+                    let msg = format!(
+                        "`$.{}.model.{role}`: the ProxyModel `{}` declares the roles it reads, with their type: `model.{role}: string`",
+                        names[1], names[1]
+                    );
+                    quote_spanned! { span => compile_error!(#msg) }
+                }
+            };
+            out.extend(read);
+            i += 7;
+            continue;
+        }
+        match &t[i] {
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), proxy_rows(g.stream(), id, source, pm));
+                group.set_span(g.span());
+                out.extend([TokenTree::Group(group)]);
+            }
+            other => out.extend([other.clone()]),
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The pattern that takes a value of the type of `value` (`_rml_v`), and the default.
+fn typed_read(value: &AbstractValue) -> (TokenStream, TokenStream) {
+    match value {
+        AbstractValue::Number(_) => (quote! { AbstractValue::Number(_rml_v) }, quote! { 0.0 }),
+        AbstractValue::Bool(_) => (quote! { AbstractValue::Bool(_rml_v) }, quote! { false }),
+        AbstractValue::Color(_) => (quote! { AbstractValue::Color(_rml_v) }, quote! { RED }),
+        _ => (quote! { AbstractValue::String(_rml_v) }, quote! { String::new() }),
+    }
+}
+
 /// The variable holding shared model `model` in a thread.
 pub fn shared_model_var(model: &str) -> proc_macro2::Ident {
     format_ident!("__rml_model_{}", model)
@@ -1935,7 +2097,20 @@ mod model_tests {
             ("__model.tasks.done".to_string(), AbstractValue::Bool(false)),
             ("row.node_name".to_string(), AbstractValue::String(String::new())),
         ]);
-        squash(transform_dollar_tokens(src.parse().unwrap(), "", "", &pm, &[]))
+        let text = squash(transform_dollar_tokens(src.parse().unwrap(), "", "", &pm, &[]));
+        // A model call is in parentheses (see below): compared without them.
+        match text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+            Some(inner) if src.starts_with("$.tasks.") || src.starts_with("$.sessions.") => inner.to_string(),
+            _ => text,
+        }
+    }
+
+    #[test]
+    fn a_model_call_first_in_a_block_is_an_expression() {
+        // `{ {…} > 0 }` would end the statement at the block: `> 0` expected an expression.
+        let pm = HashMap::new();
+        let code = transform_dollar_tokens("{ $.tasks.row_count() > 0 }".parse().unwrap(), "", "", &pm, &[]);
+        assert!(syn::parse2::<syn::Expr>(code.clone()).is_ok(), "{code}");
     }
 
     #[test]

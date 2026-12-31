@@ -23,6 +23,8 @@ const WAIT_FOR_TIMEOUT: Duration = Duration::from_secs(10);
 /// frame being drawn when a part is done may have read its events already, the next one
 /// handles it.
 const TICK: u32 = 2;
+/// The date the apps read from `rml_core::today`, the same at each run.
+const DATE: &str = "2026-12-15";
 /// Milliseconds standing for a frame, for an app that doesn't publish its frames.
 const FRAME_MS: u64 = 20;
 
@@ -32,12 +34,15 @@ pub struct Options {
     /// The directory of the apps' binaries.
     pub bins: PathBuf,
     /// The working directory of the apps; by default the directory of the nearest
-    /// `Cargo.toml` above the scenario (an example finds its fonts there).
+    /// `Cargo.toml` above the scenario (where an app finds its files).
     pub app_dir: Option<PathBuf>,
     /// Where the captures, the states and the logs go: `<out>/<scenario>/`.
     pub out: PathBuf,
     /// Print each step.
     pub verbose: bool,
+    /// Show the scenario in a window of the desktop (Xephyr), waiting this long after each
+    /// step, instead of on a virtual screen.
+    pub watch: Option<std::time::Duration>,
 }
 
 /// A scenario played.
@@ -80,6 +85,38 @@ fn clean(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The name of the copy of the `files` of a scenario, in the directory of its captures.
+pub const FILES_DIR: &str = "app_files";
+
+/// Where the app of a scenario read from `path` runs: a new copy, in `dir`, of the files the
+/// scenario gives, else `options.app_dir`, else the directory of its crate.
+fn run_dir(path: &Path, scenario: &Scenario, options: &Options, dir: &Path) -> Result<PathBuf, String> {
+    let Some(files) = &scenario.files else {
+        return Ok(options.app_dir.clone().unwrap_or_else(|| crate_dir(path)));
+    };
+    let from = path.parent().unwrap_or(Path::new("")).join(files);
+    let to = dir.join(FILES_DIR);
+    if to.exists() {
+        std::fs::remove_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    copy_dir(&from, &to).map_err(|e| format!("files {}: {e}", from.display()))?;
+    Ok(to)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &to)?;
+        } else {
+            std::fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
 fn log_tail(log: &Path) -> String {
     let tail = tail(log, 15);
     if tail.trim().is_empty() {
@@ -98,8 +135,9 @@ pub fn play(path: &Path, scenario: &Scenario, options: &Options) -> Played {
         played.error = Some(e);
         return played;
     }
-    let app_dir = options.app_dir.clone().unwrap_or_else(|| crate_dir(path));
-    match Session::start(scenario, &name, &options.bins, &app_dir, &dir, options.verbose) {
+    let session = run_dir(path, scenario, options, &dir)
+        .and_then(|app_dir| Session::start(scenario, &name, &options.bins, &app_dir, &dir, options.verbose, options.watch));
+    match session {
         Ok(mut session) => session.play_steps(&mut played),
         Err(e) => played.error = Some(e),
     }
@@ -120,6 +158,8 @@ pub(crate) struct Session<'a> {
     /// The app publishes its frames (an RML app does, see `rml_core::drive`).
     frames: bool,
     verbose: bool,
+    /// Shown in a window: the pause after each step.
+    watch: Option<std::time::Duration>,
     /// Which masks of the scenario matched a node in a capture.
     masks_used: Vec<bool>,
 }
@@ -133,6 +173,7 @@ impl<'a> Session<'a> {
         app_dir: &Path,
         dir: &Path,
         verbose: bool,
+        watch: Option<std::time::Duration>,
     ) -> Result<Session<'a>, String> {
         let program = bins.join(&scenario.app);
         if !program.is_file() {
@@ -144,7 +185,11 @@ impl<'a> Session<'a> {
         let dir = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let (state_path, log_path) = (dir.join("state"), dir.join("app.log"));
         let [width, height] = scenario.screen;
-        let display = Display::start(width, height, &dir.join("xvfb.log"))?;
+        // In a window: no bigger than a desktop, the app's window is what matters.
+        let (width, height) = if watch.is_some() { (width.min(1400), height.min(900)) } else { (width, height) };
+        let title = format!("rml_drive: {name}");
+        let display = Display::start(width, height, &dir.join("xvfb.log"), watch.map(|_| title.as_str()))?;
+        display.add_keys(scenario.steps.iter().filter_map(|step| step.type_text.as_deref()));
         let log = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
         let log_err = log.try_clone().map_err(|e| e.to_string())?;
         let child = display
@@ -152,6 +197,7 @@ impl<'a> Session<'a> {
             .args(&scenario.args)
             .current_dir(app_dir)
             .env(state::STATE_VAR, &state_path)
+            .env(state::DATE_VAR, DATE)
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(log_err)
@@ -173,6 +219,7 @@ impl<'a> Session<'a> {
             dir,
             frames: false,
             verbose,
+            watch,
             masks_used: vec![false; scenario.mask.len()],
         };
         session.wait_start()?;
@@ -289,11 +336,15 @@ impl<'a> Session<'a> {
         }
         for (i, step) in self.scenario.steps.iter().enumerate() {
             let result = step.action().and_then(|action| {
-                if self.verbose {
-                    eprintln!("{}: step {}: {action}", self.name, i + 1);
+                if self.verbose || self.watch.is_some() {
+                    let note = step.note.as_deref().map(|note| format!("  ({note})")).unwrap_or_default();
+                    eprintln!("{}: step {}: {action}{note}", self.name, i + 1);
                 }
                 (0..step.repeat.unwrap_or(1)).try_for_each(|_| self.act(&action, played))
             });
+            if let Some(pause) = self.watch {
+                std::thread::sleep(pause);
+            }
             if let Err(e) = result {
                 let action = step.action().map_or_else(|_| "?".into(), |a| a.to_string());
                 let note = step.note.as_deref().map(|note| format!(" [{note}]")).unwrap_or_default();
@@ -715,16 +766,18 @@ pub fn run_all(files: &[PathBuf], options: &Options, mode: &Mode, jobs: usize, o
 /// a scenario can aim at. `what` is a scenario file (`.toml`) or the name of an app.
 pub fn inspect(what: &str, options: &Options) -> Result<String, String> {
     let path = Path::new(what);
-    let (scenario, name, app_dir) = if what.ends_with(".toml") {
-        let app_dir = options.app_dir.clone().unwrap_or_else(|| crate_dir(path));
-        (Scenario::load(path)?, scenario_name(path), app_dir)
-    } else {
-        (Scenario::new(what), what.to_string(), options.app_dir.clone().unwrap_or_else(|| PathBuf::from(".")))
+    let (scenario, name) = match what.ends_with(".toml") {
+        true => (Scenario::load(path)?, scenario_name(path)),
+        false => (Scenario::new(what), what.to_string()),
     };
     let dir = options.out.join("inspect").join(&name);
     clean(&dir)?;
+    let app_dir = match what.ends_with(".toml") {
+        true => run_dir(path, &scenario, options, &dir)?,
+        false => options.app_dir.clone().unwrap_or_else(|| PathBuf::from(".")),
+    };
     let mut played = Played { name: name.clone(), dir: dir.clone(), ..Played::default() };
-    let mut session = Session::start(&scenario, &name, &options.bins, &app_dir, &dir, options.verbose)?;
+    let mut session = Session::start(&scenario, &name, &options.bins, &app_dir, &dir, options.verbose, options.watch)?;
     session.play_steps(&mut played);
     let screen = std::path::absolute(dir.join("screen.png")).unwrap_or_else(|_| dir.join("screen.png"));
     session.display.capture(&session.window)?.write_png(&screen, &[])?;
@@ -738,4 +791,35 @@ pub fn inspect(what: &str, options: &Options) -> Result<String, String> {
     }
     out.push_str(&state::describe(&state, &scenario.app, &screen, &session.state_path));
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_runs_in_a_new_copy_of_the_files_of_its_scenario() {
+        let root = std::env::temp_dir().join(format!("rml_drive_files_{}", std::process::id()));
+        let data = root.join("scenarios/data/sub");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("a.txt"), "first").unwrap();
+        let options = Options { bins: root.clone(), app_dir: Some(root.clone()), out: root.join("out"), verbose: false, watch: None };
+        let path = root.join("scenarios/s.toml");
+        let mut scenario = Scenario::new("app");
+        let dir = root.join("out/s");
+        assert_eq!(run_dir(&path, &scenario, &options, &dir), Ok(root.clone()));
+        scenario.files = Some("data".into());
+        let copy = run_dir(&path, &scenario, &options, &dir).unwrap();
+        assert_eq!(copy, dir.join(FILES_DIR));
+        // What an earlier run wrote is gone, the files given are untouched.
+        std::fs::write(copy.join("sub/a.txt"), "changed").unwrap();
+        std::fs::write(copy.join("b.txt"), "new").unwrap();
+        run_dir(&path, &scenario, &options, &dir).unwrap();
+        assert_eq!(std::fs::read_to_string(copy.join("sub/a.txt")).unwrap(), "first");
+        assert!(!copy.join("b.txt").exists());
+        assert_eq!(std::fs::read_to_string(data.join("a.txt")).unwrap(), "first");
+        scenario.files = Some("nothing".into());
+        assert!(run_dir(&path, &scenario, &options, &dir).unwrap_err().contains("nothing"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

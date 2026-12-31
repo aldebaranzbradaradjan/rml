@@ -1,3 +1,4 @@
+// doc:begin card
 // A box to put things in: a background, a border and a shadow.
 Rectangle {
     id: root_card
@@ -11,3 +12,4 @@ Rectangle {
     shadow_spread: -2
     shadow_y: 5
 }
+// doc:end card

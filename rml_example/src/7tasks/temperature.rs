@@ -33,6 +33,7 @@ async fn main() {
                 a+b
             }
 
+            // doc:begin temperature-fns
             fn fmt_a(v: f64) -> String {
                 format!("{:.6}", v)
             }
@@ -42,6 +43,7 @@ async fn main() {
                 let s = s.trim_end_matches('0').trim_end_matches('.');
                 s.to_string()
             }
+            // doc:end temperature-fns
 
             Text {
                 id: title
@@ -58,6 +60,7 @@ async fn main() {
                 top_margin: 72
                 spacing: 10
 
+                // doc:begin temperature-field
                 TextField {
                     id: celsius_input
                     width: 130
@@ -75,6 +78,7 @@ async fn main() {
                         }
                     }
                 }
+                // doc:end temperature-field
 
                 Text {
                     id: eq_lbl
@@ -113,7 +117,7 @@ async fn main() {
         }
     );
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 

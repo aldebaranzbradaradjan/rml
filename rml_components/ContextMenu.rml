@@ -1,4 +1,5 @@
-
+// The menu of a text field (TextField, TextArea): Cut, Copy, Paste. Shown by its field at
+// the mouse; choosing an item hides it and emits the item's signal.
 Rectangle {
     id: ctx_menu_root
     z_index: 1
@@ -19,16 +20,7 @@ Rectangle {
     signal copy_chosen
     signal paste_chosen
 
-    MouseArea {
-        anchors: fill
-        consume_mouse_enter: true
-        consume_mouse_down: true
-        consume_mouse_up: true
-        consume_mouse_move: true
-        consume_mouse_wheel: true
-        consume_mouse_leave: true
-        consume_mouse_click: true
-    }
+    MouseShield { anchors: fill }
 
     Rectangle {
         id: ctx_menu_root_cut

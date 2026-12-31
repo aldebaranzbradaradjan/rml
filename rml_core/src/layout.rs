@@ -961,6 +961,9 @@ impl RmlEngine {
             n.max_height, n.elide, n.text, n.font, n.font_size, n.max_width,
             n.line_height, n.rendering, n.computed_x, n.computed_y, n.computed_width,
             n.computed_height,
+            // What a text is shaped with: its lines are measured again.
+            n.bold, n.italic, n.wrap, n.align, n.max_lines, n.letter_spacing, n.underline,
+            n.strikeout,
         ]
         .contains(&name)
         {
@@ -1356,7 +1359,8 @@ impl RmlEngine {
             height: self.number_of(nid, n.height, 0.0),
         };
         // A Row, Column or Repeater is as large as its children; a Row (Column) that
-        // stretches a child keeps its own width (height), which they share.
+        // stretches a child keeps its own width (height), which they share, and one given a
+        // height (width) keeps it: its children are placed across it by their anchors.
         let (mut width, mut height) = match node.node_type {
             ItemTypeEnum::Column | ItemTypeEnum::Row => self.children_extent(nid, true),
             ItemTypeEnum::Repeater => self.children_extent(nid, false),
@@ -1365,6 +1369,11 @@ impl RmlEngine {
         match node.node_type {
             ItemTypeEnum::Row if g.width > 0.0 && self.stretches(nid) => width = None,
             ItemTypeEnum::Column if g.height > 0.0 && self.stretches(nid) => height = None,
+            _ => {}
+        }
+        match node.node_type {
+            ItemTypeEnum::Row if g.height > 0.0 => height = None,
+            ItemTypeEnum::Column if g.width > 0.0 => width = None,
             _ => {}
         }
         if let Some(width) = width {
@@ -1705,6 +1714,30 @@ mod tests {
         assert_same_as_full_layout(&mut engine, "end");
     }
 
+    #[test]
+    fn what_a_text_is_shaped_with_lays_it_out_again() {
+        // Its lines are kept from a layout to the next: a bold text, its face and its width.
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("anchors", anchors("fill"))]);
+        add_with(&mut engine, "t", "root", &[("max_lines", 0.0), ("letter_spacing", 0.0)]);
+        let nid = engine.get_node_id("t").unwrap();
+        for name in ["bold", "italic", "underline", "strikeout"] {
+            engine.create_property(nid, name, AbstractValue::Bool(false));
+        }
+        engine.create_property(nid, "wrap", AbstractValue::String(String::new()));
+        engine.create_property(nid, "align", AbstractValue::String(String::new()));
+        engine.layout(WINDOW);
+        let changes: [(&str, AbstractValue); 8] = [
+            ("bold", true.into()), ("italic", true.into()), ("underline", true.into()), ("strikeout", true.into()),
+            ("wrap", "word".into()), ("align", "right".into()), ("max_lines", 2.0.into()), ("letter_spacing", 1.0.into()),
+        ];
+        for (name, value) in changes {
+            engine.set_property_of_node("t", name, value);
+            engine.layout(WINDOW);
+            assert!(engine.laid_out >= 1, "{name}: not laid out again");
+        }
+    }
+
     /// Add Rectangle `id` under `parent` with properties the engine doesn't create on each
     /// node (`stretch`, `min_width`...), as `rml!` does when they are written.
     fn add_with(engine: &mut RmlEngine, id: &str, parent: &str, props: &[(&str, f32)]) {
@@ -1840,6 +1873,25 @@ mod tests {
         engine.layout(WINDOW);
         assert_eq!(place(&engine, "both"), (40.0, 0.0, 50.0));
         assert_eq!(place(&engine, "bottom"), (20.0, 30.0, 20.0));
+        assert_same_as_full_layout(&mut engine, "end");
+    }
+
+    #[test]
+    fn a_row_keeps_the_height_given_and_a_column_the_width() {
+        // They took those of their children: nothing to center them in.
+        let mut engine = RmlEngine::new();
+        add(&mut engine, "root", None, &[("anchors", anchors("fill"))]);
+        add_kind(&mut engine, ItemTypeEnum::Row, "row", "root", &[("height", 30.0.into())]);
+        add_kind(&mut engine, ItemTypeEnum::Column, "col", "root", &[("width", 50.0.into())]);
+        for (id, parent, a) in [("middle", "row", "vertical_center"), ("bottom", "row", "bottom"), ("right", "col", "right")] {
+            add(&mut engine, id, Some(parent), &[("width", 20.0.into()), ("height", 10.0.into()), ("anchors", anchors(a))]);
+        }
+        engine.layout(WINDOW);
+        assert_eq!(node(&engine, "row").geometry.height, 30.0);
+        assert_eq!(node(&engine, "col").geometry.width, 50.0);
+        assert_eq!(node(&engine, "middle").geometry.y, 10.0);
+        assert_eq!(node(&engine, "bottom").geometry.y, 20.0);
+        assert_eq!(node(&engine, "right").geometry.x, 30.0);
         assert_same_as_full_layout(&mut engine, "end");
     }
 

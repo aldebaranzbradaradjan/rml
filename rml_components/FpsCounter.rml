@@ -1,3 +1,4 @@
+// The frames per second, updated by a Timer: to watch the speed of an application.
 Rectangle {
     id: fps_root
     color: Color::from_rgba(0, 0, 0, 0)

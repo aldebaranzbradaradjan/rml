@@ -117,6 +117,7 @@ async fn main() {
                 Text { x: 20  y: 210  font_size: 15  color: $.palette_color("text", BLACK)  text: "The interface stays fluid:" }
                 Slider { x: 20  y: 240  width: 360  value: 0.5 }
 
+                // doc:begin thread-primes
                 ThreadRunner {
                     id: primes
                     mutex number progress
@@ -138,7 +139,7 @@ async fn main() {
                                 $.primes.progress = n as f32 / limit as f32;
                                 $.primes.found = found as f32;
 
-                                $.bus.said = format!("Pirate: pingpong");
+                                $.bus.said = format!("Pirate: pingpong");  // doc:hide
                             }
                         }
                         $.primes.progress = 1.0;
@@ -146,6 +147,7 @@ async fn main() {
                         Ok(())
                     }
                 }
+                // doc:end thread-primes
             }
 
             // ── 2. Two threads talk ──────────────────────────────────────────────
@@ -169,6 +171,7 @@ async fn main() {
                 }
 
                 // What they share: whose turn it is, the ball, what was said.
+                // doc:begin thread-bus
                 Node {
                     id: bus
                     mutex string turn: "alice"
@@ -181,6 +184,7 @@ async fn main() {
                         $.talk.log = lines[start..].join("\n");
                     }
                 }
+                // doc:end thread-bus
 
                 Row {
                     x: 20
@@ -227,6 +231,7 @@ async fn main() {
                 }
 
                 // Each waits for its turn, then throws the ball to the other.
+                // doc:begin thread-alice
                 ThreadRunner {
                     id: alice
                     run: {
@@ -242,6 +247,7 @@ async fn main() {
                         }
                     }
                 }
+                // doc:end thread-alice
                 ThreadRunner {
                     id: bob
                     run: {
@@ -334,6 +340,7 @@ async fn main() {
                 }
 
                 // Adds a sample every 400 ms; past 30, removes the oldest.
+                // doc:begin shared-sampler
                 ThreadRunner {
                     id: sampler
                     run: {
@@ -353,13 +360,16 @@ async fn main() {
                         Ok(())
                     }
                 }
+                // doc:end shared-sampler
             }
         }
     );
 
+    // doc:begin shared-attach
     engine.attach_shared_model("samples", Samples(Vec::new()));
+    // doc:end shared-attach
 
-    let font = load_ttf_font("./NotoSans-Regular.ttf").await.unwrap();
+    let font = load_ttf_font_from_bytes(include_bytes!("../NotoSans-Regular.ttf")).unwrap();
     engine.add_font("noto_sans".to_string(), font);
     engine.set_default_font("noto_sans");
 

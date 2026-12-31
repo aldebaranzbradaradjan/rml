@@ -3,7 +3,10 @@
 //! names a file, each frame drawn by [`crate::draw::draw_root`] publishes there the nodes
 //! drawn, with their boxes in the window, so that a scenario can click a node by its id;
 //! and the number of the frame, so that the driver knows when what it did has been drawn.
-//! The animations are off (see [`RmlEngine::set_animations_enabled`]).
+//! What depends on the time is fixed, for captures that are the same at each run: the
+//! animations are off (see [`RmlEngine::set_animations_enabled`]), the cursor of a TextEdit
+//! doesn't blink, a key held doesn't repeat ([`RmlEngine::is_key_active`]), and
+//! [`crate::today`] is the date of [`DATE_VAR`].
 //!
 //! Two files, each written whole (a temporary file renamed over it):
 //! - `<path>.frame`: the number of the last frame drawn, written at each frame;
@@ -15,7 +18,7 @@
 //!   its box `x y w h` as drawn, moved to the pixel edges it covers
 //!   ([`Geometry::on_pixels`]), the part of the box shown (clipped by its ancestors, as
 //!   drawn) `x y w h`, in the logical pixels of the window, and its text (Text and
-//!   TextEdit; `\`, tab and new line written `\\`, `\t` and `\n`). A region masked
+//!   TextEdit, the placeholder of an empty one; `\`, tab and new line written `\\`, `\t` and `\n`). A region masked
 //!   from these boxes covers what the node paints: its layout box can be a fraction of a
 //!   pixel off (a child is placed in the box drawn of its parent).
 //!
@@ -31,6 +34,9 @@ use std::path::{Path, PathBuf};
 
 /// The environment variable naming the state file (see the module).
 pub const STATE_VAR: &str = "RML_DRIVE_STATE";
+
+/// The environment variable giving the date of [`crate::today`], "2026-12-15".
+pub const DATE_VAR: &str = "RML_DRIVE_DATE";
 
 #[derive(Debug)]
 pub(crate) struct DriveState {
@@ -97,7 +103,10 @@ impl RmlEngine {
         let g = on_pixels(node.draw_box, self.draw_dpi);
         let shown = clip.map_or(g, |clip| clip.intersection(&g));
         let text = match kind {
-            ItemTypeEnum::Text | ItemTypeEnum::TextEdit => self.str_of(nid, names().text).unwrap_or_default(),
+            ItemTypeEnum::Text => self.str_of(nid, names().text).unwrap_or_default(),
+            ItemTypeEnum::TextEdit => (self.str_of(nid, names().text).filter(|text| !text.is_empty()))
+                .or_else(|| self.str_of(nid, names().placeholder))
+                .unwrap_or_default(),
             _ => "".into(),
         };
         let _ = writeln!(
@@ -199,5 +208,30 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(std::fs::read_to_string(dir.join("state.frame")).unwrap(), "2\n");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_key_held_does_not_repeat_and_an_empty_text_edit_shows_its_placeholder_when_driven() {
+        use macroquad::prelude::KeyCode;
+        let mut engine = RmlEngine::new();
+        engine.drive = None;
+        engine.frame_keys_pressed.push(KeyCode::Right);
+        engine.frame_keys_down.push(KeyCode::Right);
+        assert!(engine.is_key_active(KeyCode::Right, 0.0));
+        engine.frame_keys_pressed.clear();
+        assert!(engine.is_key_active(KeyCode::Right, 1.0), "a key held repeats");
+        engine.drive = Some(Box::new(DriveState { path: PathBuf::new(), frame: 0, written: None }));
+        assert!(!engine.is_key_active(KeyCode::Right, 2.0));
+
+        let field = engine.create_node("field".to_string(), ItemTypeEnum::TextEdit).unwrap();
+        engine.set_property_of_node("field", "placeholder", AbstractValue::String("Name".into()));
+        let shown = |engine: &RmlEngine| {
+            let mut out = String::new();
+            engine.drive_node(field, None, &mut out);
+            out.trim_end().rsplit('\t').next().unwrap().to_string()
+        };
+        assert_eq!(shown(&engine), "Name");
+        engine.set_property_of_node("field", "text", AbstractValue::String("Ada".into()));
+        assert_eq!(shown(&engine), "Ada");
     }
 }

@@ -6,7 +6,7 @@ fn main() {
     let _ = rml!(
         Node {
             id: root
-            Text { id: label  string text: "a" }
+            Text { id: label  text: "a" }
             MouseArea {
                 id: ma
                 on_click: { $.labl.text = "b"; }

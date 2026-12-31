@@ -1,0 +1,11 @@
+[[report]]
+name = "Coopérative Verger"
+description = "Application mobile de commande"
+times = "verger_{yyyy}-{mm}.csv"
+tasks = "verger.toml"
+
+[[report]]
+name = "Interne"
+description = "Administration et formation"
+times = "interne.csv"
+tasks = "interne.toml"

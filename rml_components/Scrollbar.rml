@@ -1,7 +1,9 @@
-
+// A scroll bar, vertical or `horizontal`: `value` from 0 to `content_size - page_size`,
+// moved by dragging the thumb or clicking the track (a page). Used by Flickable, ListView,
+// TableView.
 Rectangle {
     id: scrollbar_root
-    color: $.palette_color("surface_hover", Color::from_rgba(240, 241, 246, 255))
+    color: { let c = $.palette_color("surface_hover", Color::from_rgba(240, 241, 246, 255)); Color::new(c.r, c.g, c.b, 0.2) }
     radius: 0
 
     number value: 0
@@ -84,6 +86,9 @@ Rectangle {
     MouseArea {
         id: scrollbar_root_overlay
         z_index: 100
+        // Nothing under it is hovered while dragging.
+        consume_mouse_enter: true
+        consume_mouse_move: true
         enabled: false
         width: 20000
         height: 20000

@@ -7,6 +7,8 @@ use std::path::Path;
 
 /// The environment variable naming the file where the app publishes its state.
 pub const STATE_VAR: &str = "RML_DRIVE_STATE";
+/// The environment variable giving the app the date of the day ("2026-12-15").
+pub const DATE_VAR: &str = "RML_DRIVE_DATE";
 
 /// A rectangle, in pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -288,7 +290,7 @@ impl State {
     }
 
     /// The regions a mask leaves out: a rect, or the parts shown of the nodes it finds (all
-    /// of them, unless `index` chooses one: `{ id = "*_cursor" }` masks every caret).
+    /// of them, unless `index` chooses one: `{ id = "clock_*" }` masks every clock).
     pub fn regions(&self, target: &Target) -> Result<Vec<Rect>, String> {
         let spec = target.spec();
         if let Some([x, y, w, h]) = spec.rect {
@@ -297,7 +299,9 @@ impl State {
         if spec.at.is_some() {
             return Err("a region is a node or a `rect`, not a point".into());
         }
-        Ok(self.find_all(&spec)?.into_iter().map(|node| node.shown.scaled(self.dpi)).collect())
+        // A pixel more on each side: the edge of a glyph can go past the box of its text.
+        let grown = |r: Rect| Rect { x: r.x - 1.0, y: r.y - 1.0, w: r.w + 2.0, h: r.h + 2.0 };
+        Ok(self.find_all(&spec)?.into_iter().map(|node| grown(node.shown.scaled(self.dpi))).collect())
     }
 
     /// A target a scenario can use for `node`, the most robust first: the id of the highest
@@ -480,9 +484,9 @@ mod tests {
                 .unwrap();
             state.regions(&target).map(|rects| rects.iter().map(|r| (r.x, r.y)).collect::<Vec<_>>())
         };
-        assert_eq!(regions("{ type = \"MouseArea\" }"), Ok(vec![(10.0, 10.0), (0.0, 100.0)]));
-        assert_eq!(regions("{ type = \"MouseArea\", index = -1 }"), Ok(vec![(0.0, 100.0)]));
-        assert_eq!(regions("{ type = \"MouseArea\", up = 1 }"), Ok(vec![(10.0, 10.0), (0.0, 100.0)]));
+        assert_eq!(regions("{ type = \"MouseArea\" }"), Ok(vec![(9.0, 9.0), (-1.0, 99.0)]));
+        assert_eq!(regions("{ type = \"MouseArea\", index = -1 }"), Ok(vec![(-1.0, 99.0)]));
+        assert_eq!(regions("{ type = \"MouseArea\", up = 1 }"), Ok(vec![(9.0, 9.0), (-1.0, 99.0)]));
         assert_eq!(regions("{ rect = [1, 2, 3, 4] }"), Ok(vec![(1.0, 2.0)]));
         assert!(regions("{ id = \"clock\" }").is_err());
     }

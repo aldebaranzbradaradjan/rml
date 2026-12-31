@@ -15,12 +15,14 @@ pub mod model;
 pub mod names;
 mod paint_list;
 mod polyline;
+mod proxy;
 pub mod properties;
 #[cfg(feature = "system")]
 pub mod system;
 pub mod text_edit;
 pub mod thread;
 mod timing;
+pub use timing::BindingStats;
 pub mod window;
 
 use arena::ArenaNodeId;
@@ -40,6 +42,7 @@ use model::{FixedCountModel, ModelView, StoredModel, VirtualView};
 use names::names;
 pub use names::{PropName, PropertyMap};
 pub use properties::{AbstractValue, IntoNumber, IntoText, Property};
+pub use proxy::{IntoSortKey, RmlFilterFn, RmlProxy, RmlSortFn, SortKey};
 pub use thread::{ModelGuard, SharedGuard, SharedModel, SharedProp, ThreadJob, ThreadResult};
 
 use macroquad::color::Color;
@@ -176,16 +179,24 @@ pub fn emit(engine: &mut RmlEngine, node: &str, signal: &str) {
     engine.set_property_of_node(node, signal, AbstractValue::Bool(!current_value));
 }
 
-/// The local date of the day: (year, month 1 to 12, day 1 to 31), as numbers of RML.
 /// The preset of Palette that looks like the desktop: "kde_breeze", "gnome3", "windows10",
 /// "macos", or "" (see [`look::preset`]).
 pub fn system_preset() -> String {
     look::preset(look::system_look().platform).to_string()
 }
 
+/// The local date and time. A test driver gives the date ([`drive::DATE_VAR`]), not the time.
+pub fn local_now() -> chrono::NaiveDateTime {
+    let now = chrono::Local::now().naive_local();
+    let given = std::env::var(drive::DATE_VAR).ok().and_then(|date| date.parse::<chrono::NaiveDate>().ok());
+    given.map_or(now, |date| date.and_time(now.time()))
+}
+
+/// The local date of the day: (year, month 1 to 12, day 1 to 31), as numbers of RML. A test
+/// driver gives its own ([`drive::DATE_VAR`]).
 pub fn today() -> (f32, f32, f32) {
     use chrono::Datelike;
-    let date = chrono::Local::now().date_naive();
+    let date = local_now().date();
     (date.year() as f32, date.month() as f32, date.day() as f32)
 }
 
@@ -276,6 +287,8 @@ pub struct RmlEngine {
     threads: HashMap<NodeId, thread::ThreadState>,
     /// The shared models, by name (see [`RmlEngine::attach_shared_model`]).
     shared_models: HashMap<String, thread::SharedModel>,
+    /// The proxy models, by name (see [`RmlEngine::attach_proxy_model`]).
+    proxies: HashMap<String, proxy::Proxy>,
 
     event_manager: EventManager,
     pub current_event: Option<SystemEvent>,
@@ -386,6 +399,10 @@ pub struct RmlEngine {
     pub t_draw_pass1: u64,
     pub t_draw_pass2: u64,
     pub t_layout: u64, // layout, with the bindings it triggers
+    /// What the bindings cost (see [`Self::take_binding_stats`]).
+    pub(crate) binding_stats: timing::BindingStats,
+    #[cfg(feature = "timing")]
+    pub(crate) frame_report: Option<Box<timing::FrameReport>>,
 }
 
 impl Default for RmlEngine {
@@ -419,6 +436,7 @@ impl RmlEngine {
             from_shared: false,
             threads: HashMap::new(),
             shared_models: HashMap::new(),
+            proxies: HashMap::new(),
             event_manager: EventManager::new(),
             current_event: None,
             current_event_consumed: false,
@@ -473,12 +491,63 @@ impl RmlEngine {
             t_draw_pass1: 0,
             t_draw_pass2: 0,
             t_layout: 0,
+            binding_stats: Default::default(),
+            #[cfg(feature = "timing")]
+            frame_report: timing::FrameReport::from_env(),
         }
     }
 
     /// Take and reset all timing accumulators. Returns (input, enter, events, callbacks, pass1, pass2) in μs;
     /// the layout time (`t_layout`) is reset too. Measured with the `timing` feature only:
     /// all 0 without it.
+    /// Take and reset what the bindings cost: evaluations, waves, time (the time with the
+    /// `timing` feature only).
+    pub fn take_binding_stats(&mut self) -> timing::BindingStats {
+        std::mem::take(&mut self.binding_stats)
+    }
+
+    /// The report line of the last frames, when `RML_FRAME_STATS` is set (`timing` feature):
+    /// called by `draw_root`.
+    #[cfg(feature = "timing")]
+    pub(crate) fn report_frames(&mut self) {
+        let stats = &self.binding_stats;
+        let Some(report) = self.frame_report.as_mut() else {
+            return;
+        };
+        let Some(frame_ms) = report.frame(stats) else {
+            return;
+        };
+        let (worst_ns, worst_evaluations) = std::mem::take(&mut report.worst);
+        let n = f64::from(timing::FrameReport::FRAMES);
+        let (input, enter, events, callbacks, pass1, pass2) = (
+            self.t_ev_input, self.t_ev_enter, self.t_ev_events, self.t_ev_callbacks, self.t_draw_pass1, self.t_draw_pass2,
+        );
+        let layout = self.t_layout;
+        self.take_timing();
+        let b = self.take_binding_stats();
+        let ms = |us: u64| us as f64 / n / 1000.0;
+        let ns_ms = |ns: u64| ns as f64 / 1e6;
+        eprintln!(
+            "rml frame stats: frame {frame_ms:.2}ms | events {:.3} callbacks {:.3} layout {:.3} paint {:.3} (ms/frame) | \
+             bindings {} in {:.3}ms ({} created in {:.3}ms), worst frame {} in {:.3}ms | \
+             waves {} largest {} sizes 1:{} 2-15:{} 16-127:{} 128-1023:{} 1024+:{} | slowest {}",
+            ms(input + enter + events),
+            ms(callbacks),
+            ms(layout),
+            ms(pass1 + pass2),
+            b.evaluations,
+            ns_ms(b.time_ns),
+            b.created,
+            ns_ms(b.created_ns),
+            worst_evaluations,
+            ns_ms(worst_ns),
+            b.waves,
+            b.largest_wave,
+            b.wave_sizes[0], b.wave_sizes[1], b.wave_sizes[2], b.wave_sizes[3], b.wave_sizes[4],
+            b.slowest.as_ref().map_or("-".to_string(), |(what, ns)| format!("{what} {:.3}ms", ns_ms(*ns))),
+        );
+    }
+
     pub fn take_timing(&mut self) -> (u64, u64, u64, u64, u64, u64) {
         let r = (
             self.t_ev_input,
@@ -523,7 +592,8 @@ impl RmlEngine {
 
     /// Returns true on first press and then repeatedly after repeat_delay, every
     /// repeat_rate seconds. The state of the key is the one of the events dispatched in this
-    /// frame (see [`Self::is_key_pressed`]); `now` is the time, e.g. [`Self::now`].
+    /// frame (see [`Self::is_key_pressed`]); `now` is the time, e.g. [`Self::now`]. No repeat
+    /// in an app driven by a test (see [`drive`]).
     pub fn is_key_active(&mut self, key: macroquad::prelude::KeyCode, now: f64) -> bool {
         const REPEAT_DELAY: f64 = 0.4;
         const REPEAT_RATE: f64 = 0.04;
@@ -531,6 +601,10 @@ impl RmlEngine {
         if self.is_key_pressed(key) {
             self.key_repeat_state.insert(key_id, (now, now));
             return true;
+        }
+        // Not for a test driver: how long it holds a key depends on the load of the machine.
+        if self.drive.is_some() {
+            return false;
         }
         if self.frame_keys_down.contains(&key) {
             if let Some((first, last)) = self.key_repeat_state.get_mut(&key_id) {
@@ -1080,6 +1154,7 @@ impl RmlEngine {
         let same = matches!(next, Some(thread::Post::ModelChanged(n) | thread::Post::ModelRows(n, _)) if n == name);
         if !same {
             self.model_resync(name);
+            self.proxies_follow(name);
             self.run_callbacks();
         }
     }
@@ -1250,6 +1325,14 @@ impl RmlEngine {
     /// If a model was already attached under this name, its nodes are deleted first.
     /// Call after `rml!` so the Repeater view is wired.
     pub fn attach_table_model(&mut self, name: &str, model: Box<dyn RmlTableModel>) {
+        // A proxy replaced by a model of its own.
+        self.proxies.remove(name);
+        self.attach_model(name, model);
+    }
+
+    /// [`Self::attach_table_model`], a proxy kept: the model in the cell its proxies read.
+    pub(crate) fn attach_model(&mut self, name: &str, model: Box<dyn RmlTableModel>) {
+        let model = self.source_model(name, model);
         // Delete any existing nodes from a prior attach.
         let old_keys: Vec<u32> = self
             .models
@@ -1299,6 +1382,7 @@ impl RmlEngine {
 
         // The views whose actual model was just (re)attached show it from its start.
         self.refresh_views_of(name, true);
+        self.proxies_follow(name);
     }
 
     /// Wake the bindings that measured model `name` (see [`Self::model_text_width`]).
@@ -1332,6 +1416,10 @@ impl RmlEngine {
     /// Calls `model.insert_row`, creates the new UI node and notifies it. A row the model
     /// refuses (`insert_row` returns false) changes nothing.
     pub fn model_insert_row(&mut self, name: &str, roles: &[(&str, AbstractValue)]) {
+        // A row added to a proxy goes to its source (shown if accepted).
+        if let Some((source, _)) = self.proxy_target(name, 0) {
+            return self.model_insert_row(&source, roles);
+        }
         {
             let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) else {
                 return;
@@ -1359,6 +1447,7 @@ impl RmlEngine {
 
         // Refresh virtual lists tracking this model
         self.refresh_views_of(name, false);
+        self.proxies_follow(name);
     }
 
     /// Remove the row at `row` (position in the keys array) from a 1-D model.
@@ -1366,6 +1455,9 @@ impl RmlEngine {
     /// A row outside the model, or one the model refuses to remove (`remove_row` returns
     /// false), is left alone.
     pub fn model_remove_row(&mut self, name: &str, row: usize) {
+        if let Some((source, source_row)) = self.proxy_target(name, row) {
+            return self.model_remove_row(&source, source_row.unwrap_or(usize::MAX));
+        }
         {
             let Some(StoredModel { kind: Some(m), .. }) = self.models.get_mut(name) else {
                 return;
@@ -1395,11 +1487,15 @@ impl RmlEngine {
 
         // Refresh virtual lists tracking this model
         self.refresh_views_of(name, false);
+        self.proxies_follow(name);
     }
 
     /// Delete all UI nodes and recreate them from the model's current state.
     /// Use after structural changes to 2-D models, or for bulk 1-D rebuilds.
     pub fn model_reset_table(&mut self, name: &str) {
+        if self.is_proxy_model(name) {
+            return self.proxy_invalidate(name);
+        }
         let (views, old_keys) = {
             let Some(entry) = self.models.get(name) else {
                 return;
@@ -1434,6 +1530,7 @@ impl RmlEngine {
             self.model_notify(name, key);
         }
         self.model_changed(name);
+        self.proxies_follow(name);
     }
 
     // ── Notifications ─────────────────────────────────────────────────────────
@@ -1508,6 +1605,10 @@ impl RmlEngine {
     /// Push updated data for one cell (`row`, `col`) of a 2-D model. A cell outside the
     /// model is left alone.
     pub fn model_notify_cell(&mut self, name: &str, row: usize, col: usize) {
+        // The row of a proxy is that of its source: the proxy follows it (tests it again).
+        if let Some((source, source_row)) = self.proxy_target(name, row) {
+            return self.model_notify_cell(&source, source_row.unwrap_or(usize::MAX), col);
+        }
         let cols = match self.models.get(name) {
             Some(StoredModel { kind: Some(m), .. })
                 if row < m.row_count() && col < m.col_count() =>
@@ -1529,6 +1630,7 @@ impl RmlEngine {
         }
         // Refresh the virtual views of this model
         self.refresh_views_of(name, false);
+        self.proxies_follow(name);
     }
 
     /// Call `set_data` on the model for one cell. Does NOT notify the UI. A cell outside the
@@ -1567,6 +1669,11 @@ impl RmlEngine {
     /// Insert a row before row `at` (at the end past it) in a 1-D model, through
     /// [`RmlTableModel::insert_row`]: false when the model refuses it. Its views follow.
     pub fn model_insert_row_at(&mut self, name: &str, at: usize, roles: &[(&str, AbstractValue)]) -> bool {
+        if let Some((source, source_row)) = self.proxy_target(name, at) {
+            // Before the row of the source that row `at` shows, at its end past the proxy.
+            let at = source_row.unwrap_or(usize::MAX);
+            return self.model_insert_row_at(&source, at, roles);
+        }
         let rows = self.model_row_count(name);
         if at >= rows {
             self.model_insert_row(name, roles);
@@ -1599,6 +1706,25 @@ impl RmlEngine {
     }
 
     fn model_rows(&mut self, name: &str, change: ModelChange) {
+        if self.is_proxy_model(name) {
+            // The rows of a proxy are those of its source: changed there, others tested
+            // again.
+            return match change {
+                ModelChange::Changed { at, count } => {
+                    let rows: Vec<usize> = (at..at + count).filter_map(|row| self.proxy_source_row(name, row)).collect();
+                    let source = self.proxy_target(name, 0).map(|t| t.0).unwrap_or_default();
+                    for row in rows {
+                        self.model_rows(&source, ModelChange::Changed { at: row, count: 1 });
+                    }
+                }
+                _ => self.proxy_invalidate(name),
+            };
+        }
+        self.model_rows_inner(name, change);
+    }
+
+    /// The views of model `name` follow a change of its rows, then its proxies.
+    pub(crate) fn model_rows_inner(&mut self, name: &str, change: ModelChange) {
         let Some(entry) = self.models.get_mut(name) else {
             return;
         };
@@ -1606,6 +1732,7 @@ impl RmlEngine {
         if entry.kind.is_some() {
             self.model_views_follow_change(name, change);
         }
+        self.proxies_follow(name);
     }
 
     /// The Repeaters of model `name` follow one change of its rows, reading again only the
@@ -2796,24 +2923,37 @@ impl RmlEngine {
     /// again, call the `on_<prop>_changed` watchers and signal handlers. A chain of bindings
     /// settles within a single call instead of advancing one level per frame.
     ///
-    /// A binding is evaluated once per pass however many of its dependencies changed; a
-    /// watcher queued N times runs N times (each signal emission is delivered). A binding
-    /// loop is cut after `MAX_CALLBACK_PASSES` passes: what is still pending is kept for the
-    /// next call, i.e. the next frame, and the loop is reported once on stderr (see
-    /// [`Self::binding_loop`]).
+    /// A binding is evaluated its sources first, once however many of its dependencies
+    /// changed (see the `binding` module). The watchers and signal handlers run once the
+    /// bindings have settled, in the order they were queued; a watcher queued N times runs N
+    /// times (each signal emission is delivered). A binding loop is cut after
+    /// `MAX_CALLBACK_PASSES` passes: what is still pending is kept for the next call, i.e.
+    /// the next frame, and the loop is reported once on stderr with its path when bindings
+    /// alone make it (see [`Self::binding_loop`]).
     pub fn run_callbacks(&mut self) {
         // The jobs of the last passes, to name the bindings of a loop: they take turns, so
         // the pending ones alone may be only part of it.
         const TRACED_PASSES: usize = 10;
         let mut traced: Vec<Job> = Vec::new();
+        // The handlers queued, in their order, waiting for the bindings to settle.
+        let mut handlers: Vec<Job> = Vec::new();
         for pass in 0..MAX_CALLBACK_PASSES {
-            if self.jobs.is_empty() {
-                return;
+            let mut jobs = std::mem::take(&mut self.jobs);
+            handlers.extend(jobs.iter().filter(|job| matches!(job, Job::Callback(_))));
+            jobs.retain(|job| matches!(job, Job::Binding(_)));
+            if jobs.is_empty() {
+                if handlers.is_empty() {
+                    break;
+                }
+                // The bindings have settled: the handlers, in one pass. What they change is
+                // settled in the next passes, before the handlers it queues.
+                jobs = std::mem::take(&mut handlers);
             }
-            let jobs = std::mem::take(&mut self.jobs);
             if pass + TRACED_PASSES >= MAX_CALLBACK_PASSES && self.binding_loop.is_none() {
                 traced.extend_from_slice(&jobs);
             }
+            let wave = jobs.iter().filter(|job| matches!(job, Job::Binding(_))).count();
+            self.binding_stats.wave(wave as u64);
             for job in jobs {
                 match job {
                     Job::Callback(id) => {
@@ -2821,14 +2961,27 @@ impl RmlEngine {
                             callback.run(self);
                         }
                     }
-                    Job::Binding(id) => self.evaluate_binding(id),
+                    // Its sources first; skipped when brought up to date already, by a
+                    // binding that read it.
+                    Job::Binding(id) => self.update_binding(id),
                 }
             }
         }
-        if !self.jobs.is_empty() && self.binding_loop.is_none() {
+        if self.jobs.is_empty() && handlers.is_empty() {
+            self.binds.clear_checks();
+            return;
+        }
+        // Kept for the next frame, the handlers after the bindings.
+        self.jobs.append(&mut handlers);
+        if self.binding_loop.is_none() {
             traced.extend_from_slice(&self.jobs);
             let names = self.binding_names(&traced);
-            let report = if names.is_empty() {
+            let report = if let Some(cycle) = self.binding_cycle(&traced) {
+                format!(
+                    "binding loop: {cycle} still changing after {MAX_CALLBACK_PASSES} passes, \
+                     deferred to the next frame"
+                )
+            } else if names.is_empty() {
                 format!(
                     "binding loop: {} callbacks still pending after {} passes, deferred to the next frame",
                     self.jobs.len(),
@@ -3800,6 +3953,9 @@ pub mod prelude {
         Property,
         RmlEngine,
         RmlTableModel,
+        RmlProxy,
+        IntoSortKey,
+        SortKey,
         SystemEvent,
         ThreadJob,
         SharedProp,

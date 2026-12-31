@@ -1,3 +1,7 @@
+// The theme: the colors, the sizes of the texts and of the controls, the corners, read by the
+// components with `$.palette_color("name", fallback)` (or `$.palette.name`). One instance with
+// the id `palette`, at the root of the application. It starts with the look of the desktop
+// (`preset_system`); the presets (`preset("dracula")`…) and any property can change it.
 Node {
     id: palette
 
