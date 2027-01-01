@@ -903,10 +903,14 @@ impl RmlEngine {
             self.detach_callbacks(nid);
         }
         for sid in &owned_str_ids {
-            self.clip_render_targets.remove(sid);
             if let Some(view) = self.virtual_views.remove(sid) {
                 self.models.remove(&view.pool_model);
             }
+        }
+        // The textures of a node: its id, or its id, a null character and what it is for.
+        if !self.clip_render_targets.is_empty() {
+            let gone: std::collections::HashSet<&str> = owned_str_ids.iter().map(String::as_str).collect();
+            self.clip_render_targets.retain(|key, _| !gone.contains(key.split('\0').next().unwrap_or(key)));
         }
         // The models keep their rows, not the views of the removed Repeaters.
         let arena = &self.arena;

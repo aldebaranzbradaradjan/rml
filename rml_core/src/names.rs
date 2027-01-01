@@ -164,7 +164,7 @@ known_names!(
     shadow_blur, shadow_spread, shadow_x, shadow_y, shadow_color,
     gradient_color, gradient_angle, gradient_length,
     inner_shadow_blur, inner_shadow_spread, inner_shadow_x, inner_shadow_y, inner_shadow_color,
-    layer, layer_shadow_blur, layer_shadow_x, layer_shadow_y, layer_shadow_color, cut,
+    layer, layer_blur, backdrop_blur, layer_shadow_blur, layer_shadow_x, layer_shadow_y, layer_shadow_color, cut,
     stretch, min_width, max_width, min_height, max_height,
     text, font, font_size, bold, italic, line_height, elide, wrap, align, max_lines, truncated,
     letter_spacing, underline, strikeout, rendering, debug, debug_color, source,

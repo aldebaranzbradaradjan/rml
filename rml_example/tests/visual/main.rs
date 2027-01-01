@@ -762,6 +762,44 @@ async fn main() {
     }
 
     // -----------------------------------------------------------------------
+    // Scene – blur
+    // What is under a Rectangle blurred: over the nodes, in a rounded clip, over
+    // a translucent node only (its alpha is blurred too); and a layer blurred.
+    // -----------------------------------------------------------------------
+    {
+        let mut engine = rml!(
+            Node {
+                id: scene
+                Rectangle { x: 20  y: 20  width: 170  height: 110  color: rgba(230, 60, 60, 255) }
+                Rectangle { x: 70  y: 60  width: 60  height: 110  color: rgba(250, 200, 40, 255) }
+                Rectangle { x: 40  y: 40  width: 130  height: 110  radius: 20  backdrop_blur: 16  color: rgba(255, 255, 255, 40) }
+                Rectangle {
+                    x: 210  y: 20  width: 170  height: 110
+                    radius: 30
+                    clip: true
+                    color: rgba(50, 90, 220, 255)
+                    Rectangle { x: 60  width: 40  height: 110  color: rgba(250, 200, 40, 255) }
+                    Rectangle { y: 50  width: 170  height: 60  backdrop_blur: 16  color: rgba(0, 0, 0, 0) }
+                }
+                Rectangle { x: 20  y: 200  width: 90  height: 80  color: rgba(80, 220, 120, 128) }
+                Rectangle { x: 60  y: 180  width: 120  height: 80  backdrop_blur: 16  color: rgba(0, 0, 0, 0) }
+                Node {
+                    x: 230  y: 180  width: 130  height: 80
+                    layer: true
+                    layer_blur: 12
+                    Rectangle { anchors: fill  radius: 14  color: rgba(80, 160, 255, 255) }
+                    Rectangle { x: 45  y: 20  width: 40  height: 40  radius: 20  cut: true }
+                }
+            }
+        );
+        snaps.push(Snap {
+            name: "blur",
+            image: capture(&mut engine, "scene").await,
+            tolerance: GEO_TOLERANCE,
+        });
+    }
+
+    // -----------------------------------------------------------------------
     // Scene – nested_clip
     // A clipped node inside a clipped node: the content drawn after the inner
     // clipped node must still be clipped by the outer one.

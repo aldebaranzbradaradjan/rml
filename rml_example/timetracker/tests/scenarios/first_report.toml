@@ -30,7 +30,8 @@ steps = [
   { click = "tracker_page_start_btn" },
   { capture = "running" },
   { click = "tracker_page_start_btn" },
-  { capture = "what_was_done" },
+  # The times are blurred under the popup, past their nodes.
+  { capture = "what_was_done", mask = [{ rect = [30, 465, 585, 110] }] },
   { key = "Escape", note = "the clock goes on" },
   { wait_for = "tracker_page_start_btn" },
   { click = "tracker_page_start_btn" },

@@ -5,7 +5,7 @@
 //! the functions that need it do nothing. The feature needs the fork of miniquad which
 //! adds them (`[patch.crates-io]`); without the fork, it doesn't compile.
 
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 #[cfg(feature = "borderless")]
 use macroquad::miniquad::window as native;
@@ -23,6 +23,10 @@ pub const SHADOW_MARGIN: f32 = 30.0;
 static TRANSPARENT: AtomicBool = AtomicBool::new(false);
 /// The frame of the system is removed ([`set_borderless`]).
 static FRAMELESS: AtomicBool = AtomicBool::new(false);
+
+/// The margin of [`set_frame_extents`] and the radius of [`set_frame_corner`] (bits of `f32`).
+static FRAME_MARGIN: AtomicU32 = AtomicU32::new(0);
+static FRAME_CORNER: AtomicU32 = AtomicU32::new(0);
 
 /// The configuration of the window for [`BorderlessWindow`]: without the frame of the
 /// system from the start, with an alpha channel for the rounded corners and the shadow, and
@@ -60,12 +64,27 @@ pub fn set_borderless(borderless: bool) {
 
 /// The transparent margin around what is seen of the window, which the system leaves out
 /// to place, tile and maximize it.
-pub fn set_frame_extents(_margin: f32) {
+pub fn set_frame_extents(margin: f32) {
+    FRAME_MARGIN.store(margin.max(0.0).to_bits(), Relaxed);
     #[cfg(feature = "borderless")]
     {
-        let m = _margin.round().max(0.0) as u32;
+        let m = margin.round().max(0.0) as u32;
         native::set_frame_extents(m, m, m, m);
     }
+}
+
+/// The radius of the corners of what is seen of the window.
+pub fn set_frame_corner(radius: f32) {
+    FRAME_CORNER.store(radius.max(0.0).to_bits(), Relaxed);
+}
+
+/// What is seen of a transparent window: the margin around it ([`set_frame_extents`]) and the
+/// radius of its corners; zeros for the other windows. A `backdrop_blur` stops there.
+pub(crate) fn frame_shape() -> (f32, f32) {
+    if !transparent() {
+        return (0.0, 0.0);
+    }
+    (f32::from_bits(FRAME_MARGIN.load(Relaxed)), f32::from_bits(FRAME_CORNER.load(Relaxed)))
 }
 
 /// Whether the window is maximized (false without the feature `borderless`).

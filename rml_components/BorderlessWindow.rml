@@ -115,6 +115,7 @@ Node {
     }
     // Where the system sees the window.
     on_shadow_margin_changed: ::rml_core::window::set_frame_extents($.root_window.shadow_margin)
+    on_corner_changed: ::rml_core::window::set_frame_corner($.root_window.corner)
 
     fn grab(edge: &str) {
         ::rml_core::window::start_resize(edge);

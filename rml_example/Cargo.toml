@@ -16,6 +16,10 @@ path = "tests/compile_error_tests.rs"
 name = "regression_tests"
 path = "tests/regression_tests.rs"
 
+[[bin]]
+name = "blur"
+path = "src/blur_example.rs"
+
 # ThreadRunner and `mutex` properties (docs/THREADS.md).
 [[test]]
 name = "thread_tests"

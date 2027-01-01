@@ -1,0 +1,21 @@
+# The blurs (example `blur`): `backdrop_blur` of a glass, in a rounded clip and over the
+# whole window, `layer_blur` of a node.
+app = "blur"
+description = "A glass moved over a picture, a text and the edge of the window; the blur changed to none and to the most; a dialog over a blurred window"
+
+steps = [
+  { capture = "start" },
+  { drag = { from = { id = "glass", point = [0.5, 0.2] }, to = { id = "root", point = [0.78, 0.5] } }, note = "over the layer and the rounded clip" },
+  { capture = "over_the_layer_and_the_clip" },
+  { drag = { from = { id = "glass", point = [0.5, 0.2] }, to = { id = "root", point = [0.02, 0.05] } }, note = "half out of the window" },
+  { capture = "cut_by_the_window" },
+  { click = "amount" },
+  { key = "Home" },
+  { capture = "no_blur" },
+  { key = "End" },
+  { capture = "the_most" },
+  { click = "open" },
+  { capture = "dialog" },
+  { click = "close" },
+  { capture = "closed" },
+]

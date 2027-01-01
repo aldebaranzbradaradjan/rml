@@ -50,6 +50,8 @@ pub(crate) struct PaintList {
     pub(crate) ops: Vec<PaintOp>,
     /// Where the second pass, the overlays, starts in `ops`.
     pub(crate) overlays_start: usize,
+    /// Whether a Rectangle drawn has a `backdrop_blur`.
+    pub(crate) blurs_backdrop: bool,
     /// The enabled nodes taking the mouse events among those drawn, in drawing order.
     hits: Vec<Hit>,
 }
@@ -71,6 +73,7 @@ impl RmlEngine {
         } else {
             list.overlays_start = 0;
         }
+        list.blurs_backdrop = self.blurs_backdrop(&list.ops);
         // The clipping each node is drawn in: the intersection of the clips around it.
         let mut clips: Vec<Geometry> = Vec::new();
         for &op in &list.ops {
@@ -95,6 +98,21 @@ impl RmlEngine {
         }
         list.seen = Some(self.changes);
         self.paint = list;
+    }
+
+    /// Whether one of `ops` draws a Rectangle with a `backdrop_blur`.
+    pub(crate) fn blurs_backdrop(&self, ops: &[PaintOp]) -> bool {
+        ops.iter().any(|op| matches!(*op, PaintOp::Node(nid, opacity) if self.backdrop_blur_of(nid, opacity).is_some()))
+    }
+
+    /// The `backdrop_blur` of a node drawn with `opacity`, `None` when it blurs nothing.
+    pub(crate) fn backdrop_blur_of(&self, nid: NodeId, opacity: f32) -> Option<f32> {
+        let n = names();
+        if opacity <= 0.0 || self.arena.get_node(nid)?.node_type != ItemTypeEnum::Rectangle {
+            return None;
+        }
+        let blur = self.number_of(nid, n.backdrop_blur, 0.0);
+        (blur > 0.0 && !self.bool_of(nid, n.cut, false)).then_some(blur)
     }
 
     /// The `opacity` of the node itself, 0 to 1.
@@ -270,6 +288,30 @@ mod tests {
         engine.set_property_of_node("shape", "layer", AbstractValue::Bool(false));
         engine.refresh_paint_list();
         assert!(!engine.paint.ops.contains(&PaintOp::Layer(shape, 0.5)));
+    }
+
+    #[test]
+    fn a_backdrop_is_blurred_only_by_a_rectangle_that_is_drawn() {
+        use ItemTypeEnum::{Node, Rectangle};
+        let all = [0.0, 0.0, 100.0, 100.0];
+        let mut engine = tree(&[
+            ("root", Node, None, 0.0, false, all),
+            ("glass", Rectangle, Some("root"), 1.0, false, all),
+        ]);
+        let glass = engine.get_node_id("glass").unwrap();
+        let mut blurs = |name: &str, value: AbstractValue| {
+            engine.create_property(glass, name, value.clone());
+            engine.set_property_of_node("glass", name, value);
+            engine.refresh_paint_list();
+            engine.paint.blurs_backdrop
+        };
+        assert!(!blurs("color", AbstractValue::Color(macroquad::prelude::WHITE)));
+        assert!(blurs("backdrop_blur", 20.0.into()));
+        assert!(!blurs("opacity", 0.0.into()));
+        assert!(blurs("opacity", 0.5.into()));
+        assert!(!blurs("visible", AbstractValue::Bool(false)));
+        assert!(blurs("visible", AbstractValue::Bool(true)));
+        assert!(!blurs("backdrop_blur", 0.0.into()));
     }
 
     #[test]

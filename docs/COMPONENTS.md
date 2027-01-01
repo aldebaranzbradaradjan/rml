@@ -132,7 +132,7 @@ Button { text: "Save"  icon: "document-save"  on_click: $.root.save() }
 
 - `click`
 
-Used in: [circles.rs](../rml_example/src/7tasks/circles.rs), [counter.rs](../rml_example/src/7tasks/counter.rs), [crud.rs](../rml_example/src/7tasks/crud.rs), [flight.rs](../rml_example/src/7tasks/flight.rs), [timer.rs](../rml_example/src/7tasks/timer.rs), [animations.rs](../rml_example/src/animations.rs), [component_test.rs](../rml_example/src/component_test.rs), [fancy_button.rs](../rml_example/src/fancy_button.rs), [gallery.rs](../rml_example/src/gallery.rs), [graph_example.rs](../rml_example/src/graph_example.rs), [main.rs](../rml_example/src/main.rs), [main_example.rs](../rml_example/src/main_example.rs), [outch_test.rs](../rml_example/src/outch_test.rs), [repeater_test.rs](../rml_example/src/repeater_test.rs), [smiley_example.rs](../rml_example/src/smiley_example.rs), [text_area.rs](../rml_example/src/text_area.rs), [threads_example.rs](../rml_example/src/threads_example.rs), [todo_model_test.rs](../rml_example/src/todo_model_test.rs), [Reports.rml](../rml_example/timetracker/screens/Reports.rml), [SettingsPage.rml](../rml_example/timetracker/screens/SettingsPage.rml), [Summary.rml](../rml_example/timetracker/screens/Summary.rml), [Times.rml](../rml_example/timetracker/screens/Times.rml), [TimesChart.rml](../rml_example/timetracker/screens/TimesChart.rml), [Tracker.rml](../rml_example/timetracker/screens/Tracker.rml), [Popup.rml](../rml_components/Popup.rml)
+Used in: [circles.rs](../rml_example/src/7tasks/circles.rs), [counter.rs](../rml_example/src/7tasks/counter.rs), [crud.rs](../rml_example/src/7tasks/crud.rs), [flight.rs](../rml_example/src/7tasks/flight.rs), [timer.rs](../rml_example/src/7tasks/timer.rs), [animations.rs](../rml_example/src/animations.rs), [blur_example.rs](../rml_example/src/blur_example.rs), [component_test.rs](../rml_example/src/component_test.rs), [fancy_button.rs](../rml_example/src/fancy_button.rs), [gallery.rs](../rml_example/src/gallery.rs), [graph_example.rs](../rml_example/src/graph_example.rs), [main.rs](../rml_example/src/main.rs), [main_example.rs](../rml_example/src/main_example.rs), [outch_test.rs](../rml_example/src/outch_test.rs), [repeater_test.rs](../rml_example/src/repeater_test.rs), [smiley_example.rs](../rml_example/src/smiley_example.rs), [text_area.rs](../rml_example/src/text_area.rs), [threads_example.rs](../rml_example/src/threads_example.rs), [todo_model_test.rs](../rml_example/src/todo_model_test.rs), [Reports.rml](../rml_example/timetracker/screens/Reports.rml), [SettingsPage.rml](../rml_example/timetracker/screens/SettingsPage.rml), [Summary.rml](../rml_example/timetracker/screens/Summary.rml), [Times.rml](../rml_example/timetracker/screens/Times.rml), [TimesChart.rml](../rml_example/timetracker/screens/TimesChart.rml), [Tracker.rml](../rml_example/timetracker/screens/Tracker.rml), [Popup.rml](../rml_components/Popup.rml)
 
 
 ## Card
@@ -632,7 +632,7 @@ Rectangle { id: panel  z_index: 1  MouseShield { anchors: fill } }
 | `consume_mouse_leave` | bool | `true` |  |
 | `consume_mouse_click` | bool | `true` |  |
 
-Used in: [ComboBox.rml](../rml_components/ComboBox.rml), [ContextMenu.rml](../rml_components/ContextMenu.rml), [Popup.rml](../rml_components/Popup.rml)
+Used in: [blur_example.rs](../rml_example/src/blur_example.rs), [ComboBox.rml](../rml_components/ComboBox.rml), [ContextMenu.rml](../rml_components/ContextMenu.rml), [Popup.rml](../rml_components/Popup.rml)
 
 
 ## Palette
@@ -700,14 +700,14 @@ The theme: the colors, the sizes of the texts and of the controls, the corners, 
 - `fn preset_desktop()`: The preset of the desktop (KDE, GNOME, Windows, macOS), else the colors of RML.
 - `fn preset(name: String) -> bool`: The preset named `name` (dracula, alucard, warm, windows10, kde_breeze, gnome3, macos, system, or a theme of the system "system:…"): false for another name, nothing changed (but for a theme of the system not found).
 
-Used in: [circles.rs](../rml_example/src/7tasks/circles.rs), [counter.rs](../rml_example/src/7tasks/counter.rs), [crud.rs](../rml_example/src/7tasks/crud.rs), [flight.rs](../rml_example/src/7tasks/flight.rs), [temperature.rs](../rml_example/src/7tasks/temperature.rs), [timer.rs](../rml_example/src/7tasks/timer.rs), [animations.rs](../rml_example/src/animations.rs), [fancy_button.rs](../rml_example/src/fancy_button.rs), [gallery.rs](../rml_example/src/gallery.rs), [graph_example.rs](../rml_example/src/graph_example.rs), [text_area.rs](../rml_example/src/text_area.rs), [threads_example.rs](../rml_example/src/threads_example.rs), [todo_model_test.rs](../rml_example/src/todo_model_test.rs), [todo_test.rs](../rml_example/src/todo_test.rs), [main.rs](../rml_example/timetracker/src/main.rs)
+Used in: [circles.rs](../rml_example/src/7tasks/circles.rs), [counter.rs](../rml_example/src/7tasks/counter.rs), [crud.rs](../rml_example/src/7tasks/crud.rs), [flight.rs](../rml_example/src/7tasks/flight.rs), [temperature.rs](../rml_example/src/7tasks/temperature.rs), [timer.rs](../rml_example/src/7tasks/timer.rs), [animations.rs](../rml_example/src/animations.rs), [blur_example.rs](../rml_example/src/blur_example.rs), [fancy_button.rs](../rml_example/src/fancy_button.rs), [gallery.rs](../rml_example/src/gallery.rs), [graph_example.rs](../rml_example/src/graph_example.rs), [text_area.rs](../rml_example/src/text_area.rs), [threads_example.rs](../rml_example/src/threads_example.rs), [todo_model_test.rs](../rml_example/src/todo_model_test.rs), [todo_test.rs](../rml_example/src/todo_test.rs), [main.rs](../rml_example/timetracker/src/main.rs)
 
 
 ## Popup
 
 `rml_components/Popup.rml` · base type `Rectangle`
 
-A dialog over the window: a dark backdrop, a box with a title, its children, and two buttons that emit `confirm` and `cancel`. Shown by `visible: true`; the application hides it.
+A dialog over the window: a dark backdrop over the window blurred (`backdrop_blur`, 0 for none), a box with a title, its children, and two buttons that emit `confirm` and `cancel`. Shown by `visible: true`; the application hides it.
 
 | Property | Type | Default | |
 |---|---|---|---|
@@ -725,6 +725,7 @@ A dialog over the window: a dark backdrop, a box with a title, its children, and
 | `z_index` | number | `1` |  |
 | `tab_scope` | bool | `true` |  |
 | `color` | color | `$.palette_color("overlay", Color::from_rgba(0, 0, 0, 90))` |  |
+| `backdrop_blur` | number | `12` |  |
 | `visible` | bool | `false` |  |
 | `opacity` | number | `if $.popup_root.visible { 1.0 } else { 0.0 }` | Fades in; hidden at once. |
 
@@ -890,7 +891,7 @@ Slider { id: volume  min: 0  max: 100  on_change: $.root.volume = $.volume.value
 
 - `fn focus()`
 
-Used in: [timer.rs](../rml_example/src/7tasks/timer.rs), [animations.rs](../rml_example/src/animations.rs), [gallery.rs](../rml_example/src/gallery.rs), [threads_example.rs](../rml_example/src/threads_example.rs)
+Used in: [timer.rs](../rml_example/src/7tasks/timer.rs), [animations.rs](../rml_example/src/animations.rs), [blur_example.rs](../rml_example/src/blur_example.rs), [gallery.rs](../rml_example/src/gallery.rs), [threads_example.rs](../rml_example/src/threads_example.rs)
 
 
 ## TableView

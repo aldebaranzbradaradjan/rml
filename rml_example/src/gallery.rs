@@ -983,6 +983,94 @@ async fn main() {
                             }
                         }
                     }
+
+                    // The blurs: a node blurred with what it contains, and a glass over the page.
+                    Rectangle {
+                        anchors: horizontal_center | top
+                        top_margin: 632
+                        width: 820
+                        height: 72
+                        radius: 8
+                        color: $.palette.surface
+                        border_width: 1
+                        border_color: $.palette.border
+
+                        Text {
+                            anchors: top | left
+                            left_margin: 14
+                            top_margin: 10
+                            text: format!("Flou : {:.0}", $.gallery_blur.value)
+                            font_size: 12
+                            color: $.palette.text_muted
+                        }
+                        Slider {
+                            id: gallery_blur
+                            anchors: left | bottom
+                            left_margin: 14
+                            bottom_margin: 10
+                            width: 220
+                            max: 40
+                            value: 12
+                        }
+                        Node {
+                            x: 270
+                            anchors: vertical_center
+                            width: 170
+                            height: 40
+                            layer: true
+                            layer_blur: $.gallery_blur.value / 3.0
+                            Rectangle { anchors: fill  radius: 10  color: $.palette.accent }
+                            Text { anchors: center  font_size: 17  color: WHITE  text: "layer_blur" }
+                        }
+                    }
+
+                    Rectangle {
+                        id: gallery_glass
+                        x: 620
+                        y: 560
+                        width: 230
+                        height: 96
+                        radius: 16
+                        backdrop_blur: $.gallery_blur.value
+                        color: { let c = $.palette.surface; Color::new(c.r, c.g, c.b, 0.35) }
+                        border_width: 1
+                        border_color: rgba(255, 255, 255, 120)
+                        shadow_blur: 18
+                        shadow_y: 5
+
+                        Text { anchors: center  font_size: 15  align: center  color: $.palette.text  text: "backdrop_blur\nà déplacer à la souris" }
+
+                        MouseArea {
+                            id: gallery_glass_area
+                            anchors: fill
+                            // What is under the glass doesn't see the mouse; the wheel still
+                            // scrolls it.
+                            consume_mouse_enter: true
+                            consume_mouse_leave: true
+                            consume_mouse_move: true
+                            consume_mouse_down: true
+                            consume_mouse_up: true
+                            consume_mouse_click: true
+                            // Where the mouse took it.
+                            number grip_x: 0
+                            number grip_y: 0
+                            bool is_dragging: false
+                            on_mouse_down: {
+                                let (x, y) = engine.get_mouse_position();
+                                $.gallery_glass_area.grip_x = x - $.gallery_glass.x;
+                                $.gallery_glass_area.grip_y = y - $.gallery_glass.y;
+                                $.gallery_glass_area.is_dragging = true;
+                            }
+                            on_mouse_move: if $.gallery_glass_area.is_dragging {
+                                // It stays on the page.
+                                let (x, y) = engine.get_mouse_position();
+                                let most_x = ($.page_effects.computed_width - $.gallery_glass.width).max(0.0);
+                                let most_y = ($.page_effects.computed_height - $.gallery_glass.height).max(0.0);
+                                $.gallery_glass.x = (x - $.gallery_glass_area.grip_x).clamp(0.0, most_x);
+                                $.gallery_glass.y = (y - $.gallery_glass_area.grip_y).clamp(0.0, most_y);
+                            }
+                        }
+                    }
                 }
 
                 Popup {

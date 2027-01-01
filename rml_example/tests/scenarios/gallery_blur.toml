@@ -1,0 +1,21 @@
+# The blurs of the gallery: a glass (`backdrop_blur`) dragged over the page, the slider that
+# gives its blur and that of a node (`layer_blur`).
+app = "gallery"
+description = "The glass dragged over a field, over the calendar and against the corner of the window; the blur set by the slider"
+mask = [{ text = "FPS: *", up = 1 }, "turning"]
+
+steps = [
+  { click = { text = "Effets & divers" } },
+  { capture = "start" },
+  { drag = { from = { id = "gallery_glass", point = [0.5, 0.2] }, to = { id = "gallery_date" } } },
+  { capture = "over_the_calendar" },
+  { click = { id = "gallery_glass", point = [0.5, 0.2] }, note = "the day under the glass isn't chosen" },
+  { capture = "the_calendar_not_clicked" },
+  { drag = { from = { id = "gallery_glass", point = [0.5, 0.2] }, to = [960, 800] }, note = "it stops at the corner of the window" },
+  { capture = "in_the_corner" },
+  { click = "gallery_blur" },
+  { key = "End" },
+  { capture = "the_most" },
+  { key = "Home" },
+  { capture = "no_blur" },
+]

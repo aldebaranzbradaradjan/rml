@@ -6,6 +6,7 @@ Run them from `rml_example/` (they load `NotoSans-Regular.ttf` from the current 
 
 | Example | File | What it shows | Components |
 |---|---|---|---|
+| `cargo run -p rml_example --bin blur` | [blur_example.rs](../rml_example/src/blur_example.rs) | `backdrop_blur`, what is under a Rectangle blurred, and `layer_blur`, a node blurred with all it contains. The glass is dragged with the mouse. | Button, MouseShield, Palette, Slider |
 | `cargo run -p rml_example --bin main` | [main.rs](../rml_example/src/main.rs) | The first example: a texture and a column. | Button |
 | `cargo run -p rml_example --bin main_example` | [main_example.rs](../rml_example/src/main_example.rs) | A tour of the syntax: properties, a signal and its handler, a function, a Repeater, a texture. | Button |
 | `cargo run -p rml_example --bin mousearea` | [mousearea_test.rs](../rml_example/src/mousearea_test.rs) | MouseArea: the mouse wheel, its delta and direction, scrolling and resizing. |  |

@@ -38,9 +38,10 @@ steps = [
 
   { click = { text = "Ouvrir le Popup" } },
   { move = "gallery_popup_cancel_bg" },
-  { capture = "popup" },
+  # The frame rate is blurred under the popup, past its node.
+  { capture = "popup", mask = [{ rect = [855, 60, 95, 60] }] },
   { click = [180, 650], note = "out of the popup, which is modal: it stays" },
-  { capture = "popup_click_outside" },
+  { capture = "popup_click_outside", mask = [{ rect = [855, 60, 95, 60] }] },
   { click = "gallery_popup_cancel_bg" },
   { capture = "popup_cancelled" },
 ]

@@ -159,6 +159,8 @@ impl ItemTypeEnum {
                     // (degrees, as in CSS: 180 from top to bottom, 135 from top left to bottom right),
                     // from corner to corner, or over `gradient_length` pixels when given.
                     "gradient_color", "gradient_angle", "gradient_length",
+                    // What is drawn under the box, blurred (seen through a translucent `color`).
+                    "backdrop_blur",
                     // A shadow inside the box, as `box-shadow: inset` in CSS.
                     "inner_shadow_blur", "inner_shadow_spread", "inner_shadow_x", "inner_shadow_y", "inner_shadow_color",
                 ]
@@ -215,8 +217,9 @@ pub const OPTIONAL_PROPS: &[&str] = &[
     "opacity",
     "clip",
     // Drawn into a texture with its subtree, which `cut` Rectangles hollow out, under a
-    // shadow of the shape they leave (`layer_shadow_*`).
+    // shadow of the shape they leave (`layer_shadow_*`), blurred over `layer_blur`.
     "layer",
+    "layer_blur",
     "layer_shadow_blur",
     "layer_shadow_x",
     "layer_shadow_y",
@@ -237,6 +240,7 @@ pub const OPTIONAL_PROPS: &[&str] = &[
 pub const OPTIONAL_NUMBERS: &[&str] = &[
     "z_index", "opacity", "stretch", "min_width", "max_width", "min_height", "max_height", "radius", "line_height",
     "max_lines", "letter_spacing",
+    "backdrop_blur", "layer_blur",
     "shadow_blur", "shadow_spread", "shadow_x", "shadow_y", "layer_shadow_blur", "layer_shadow_x", "layer_shadow_y",
     "gradient_angle", "gradient_length", "inner_shadow_blur", "inner_shadow_spread", "inner_shadow_x", "inner_shadow_y",
 ];

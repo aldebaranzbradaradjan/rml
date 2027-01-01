@@ -35,11 +35,15 @@ pub fn draw_root(engine: &mut RmlEngine) {
     let g = draw_box(engine, root);
     let color = faded(engine.color_of(root, names().color, RED), engine.opacity_of(root));
     let mut painter = Painter::new();
+    engine.refresh_paint_list();
+    if engine.paint.blurs_backdrop {
+        begin_scene(engine, &mut painter);
+    }
     if !transparent {
+        painter.use_shapes_material();
         draw_rectangle(g.x, g.y, g.width, g.height, color);
     }
 
-    engine.refresh_paint_list();
     let (overlays, end) = (engine.paint.overlays_start, engine.paint.ops.len());
     // Drawing runs no user code: the list doesn't change while it is drawn.
     let pass1 = Stopwatch::start();
@@ -51,6 +55,7 @@ pub fn draw_root(engine: &mut RmlEngine) {
     for i in overlays..end {
         paint_op(engine, engine.paint.ops[i], &mut painter);
     }
+    end_scene(engine, &mut painter);
     pass2.add_to(&mut engine.t_draw_pass2);
     painter.finish();
     engine.publish_drive_state();
@@ -76,14 +81,21 @@ pub fn draw_childs(engine: &mut RmlEngine, node_id: &str, parent_pos: (f32, f32)
     engine.paint_ops(nid, opacity, false, &mut ops);
     engine.paint_ops(nid, opacity, true, &mut ops);
     let mut painter = Painter::new();
+    if engine.blurs_backdrop(&ops) {
+        begin_scene(engine, &mut painter);
+    }
     for op in ops {
         paint_op(engine, op, &mut painter);
     }
+    end_scene(engine, &mut painter);
     painter.finish();
 }
 
 /// The state of a drawing from one step to the next.
 struct Painter {
+    /// The texture all is drawn into, when a `backdrop_blur` reads what is drawn under it: a
+    /// window can't be read.
+    scene: Option<RoundedClip>,
     /// The rounded clips being drawn, the innermost last.
     rounded_clips: Vec<RoundedClip>,
     /// The material in use. It is switched only when it changes: what follows with the same
@@ -116,7 +128,7 @@ impl Painter {
     fn new() -> Self {
         gl_use_default_material();
         let transparent = crate::window::transparent();
-        Self { rounded_clips: Vec::new(), material: InUse::Macroquad, transparent }
+        Self { scene: None, rounded_clips: Vec::new(), material: InUse::Macroquad, transparent }
     }
 
     /// End the drawing: macroquad's material again, for what the application draws after.
@@ -126,7 +138,7 @@ impl Painter {
 
     /// Draw shapes, texts and textures from now on.
     fn use_shapes_material(&mut self) {
-        let in_window = self.rounded_clips.is_empty() && !self.transparent;
+        let in_window = self.scene.is_none() && self.rounded_clips.is_empty() && !self.transparent;
         let wanted = if in_window { InUse::Macroquad } else { InUse::TextureShapes };
         if self.material == wanted {
             return;
@@ -156,6 +168,9 @@ struct RoundedClip {
     /// Where the target is in the window, in pixels.
     origin: (i32, i32),
     clips: Vec<(i32, i32, i32, i32)>,
+    /// For a rounded clip, the pixels of the window that are surely in it, its corners left
+    /// out: what a `backdrop_blur` in it reads. `None`: a layer, which cuts nothing.
+    inside: Option<(i32, i32, i32, i32)>,
 }
 
 /// The shadow of a layer: that of the shape its texture shows, blurred over `blur` (twice the
@@ -176,6 +191,9 @@ fn paint_op(engine: &mut RmlEngine, op: PaintOp, painter: &mut Painter) {
                 if opacity > 0.0 && kind == ItemTypeEnum::TextEdit {
                     paint_text_edit(engine, nid, g, opacity, painter);
                 } else if opacity > 0.0 {
+                    if let Some(blur) = engine.backdrop_blur_of(nid, opacity) {
+                        paint_backdrop(engine, nid, g, blur, opacity, painter);
+                    }
                     paint_node(engine, nid, kind, g, opacity, painter);
                 }
             }
@@ -206,8 +224,8 @@ fn paint_op(engine: &mut RmlEngine, op: PaintOp, painter: &mut Painter) {
         }
         PaintOp::Layer(nid, opacity) => {
             painter.use_shapes_material();
-            let region = layer_region(draw_box(engine, nid), layer_shadow_of(engine, nid, opacity).as_ref());
-            let key = format!("{}\u{0}layer", engine.arena.get_node(nid).map_or("", |n| n.id.as_str()));
+            let region = layer_region(draw_box(engine, nid), layer_blur_of(engine, nid), layer_shadow_of(engine, nid, opacity).as_ref());
+            let key = target_key(engine, nid, "layer");
             let layer = begin_target(engine, &key, region);
             painter.rounded_clips.push(layer);
         }
@@ -492,7 +510,8 @@ fn paint_text_lines(lines: &TextLines, x: f32, y: f32, underline: bool, strikeou
 fn begin_rounded_clip(engine: &mut RmlEngine, nid: NodeId) -> RoundedClip {
     let str_id = engine.arena.get_node(nid).map(|n| n.id.clone()).unwrap_or_default();
     let g = draw_box(engine, nid);
-    begin_target(engine, &str_id, g)
+    let inside = without_corners(g, engine.number_of(nid, names().radius, 0.0), screen_dpi_scale());
+    RoundedClip { inside: Some(inside), ..begin_target(engine, &str_id, g) }
 }
 
 /// Start drawing into the texture `key` of the engine what is drawn in `region` of the window
@@ -518,7 +537,7 @@ fn begin_target(engine: &mut RmlEngine, key: &str, region: Geometry) -> RoundedC
     set_scissor(None);
     clear_background(Color::from_rgba(0, 0, 0, 0));
     let origin = ((x * dpi).round() as i32, (y * dpi).round() as i32);
-    RoundedClip { target, origin, clips }
+    RoundedClip { target, origin, clips, inside: None }
 }
 
 /// Draw the texture of a rounded clip in the node's box, with rounded corners
@@ -557,19 +576,32 @@ fn layer_shadow_of(engine: &RmlEngine, nid: NodeId, opacity: f32) -> Option<Laye
     (color.a > 0.0).then_some(LayerShadow { blur, x, y, color })
 }
 
+/// The blur of the layer `nid` itself (twice the standard deviation), 0 without.
+fn layer_blur_of(engine: &RmlEngine, nid: NodeId) -> f32 {
+    engine.number_of(nid, names().layer_blur, 0.0).max(0.0)
+}
+
+/// The key of a texture of node `nid`, for `what` (see `clip_render_targets`).
+fn target_key(engine: &RmlEngine, nid: NodeId, what: &str) -> String {
+    format!("{}\u{0}{what}", engine.arena.get_node(nid).map_or("", |n| n.id.as_str()))
+}
+
 /// What a layer of box `g` draws into its texture: the box, and around it as far as its
-/// shadow goes (three deviations, and its offset).
-fn layer_region(g: Geometry, shadow: Option<&LayerShadow>) -> Geometry {
-    let pad = shadow.map_or(0.0, |s| (1.5 * s.blur + s.x.abs().max(s.y.abs())).ceil() + 1.0);
+/// `blur` and its shadow go (three deviations, and the offset of the shadow).
+fn layer_region(g: Geometry, blur: f32, shadow: Option<&LayerShadow>) -> Geometry {
+    let (shadow_blur, offset) = shadow.map_or((0.0, 0.0), |s| (s.blur, s.x.abs().max(s.y.abs())));
+    let pad = if blur == 0.0 && shadow.is_none() { 0.0 } else { (1.5 * blur.hypot(shadow_blur) + offset).ceil() + 1.0 };
     Geometry { x: g.x - pad, y: g.y - pad, width: g.width + 2.0 * pad, height: g.height + 2.0 * pad }
 }
 
 /// Draw the texture of a layer in the window ([`PaintOp::EndLayer`]): first the shadow of
-/// what it shows, its alpha blurred along x, then along y, and tinted.
+/// what it shows, its alpha blurred along x, then along y, and tinted; then the texture,
+/// blurred over `layer_blur`.
 fn end_layer(engine: &mut RmlEngine, nid: NodeId, opacity: f32, layer: RoundedClip, painter: &Painter) {
     let dpi = screen_dpi_scale();
     let shadow = layer_shadow_of(engine, nid, opacity);
-    let region = layer_region(draw_box(engine, nid), shadow.as_ref()).on_pixels(dpi);
+    let blur = layer_blur_of(engine, nid);
+    let region = layer_region(draw_box(engine, nid), blur, shadow.as_ref()).on_pixels(dpi);
     pop_camera_state();
     engine.clip_stack = layer.clips;
     let material = PREMULTIPLIED.get_or_init(|| load_premultiplied_material(TEXTURED_VERTEX, TEXTURED_FRAGMENT, Vec::new()));
@@ -579,27 +611,213 @@ fn end_layer(engine: &mut RmlEngine, nid: NodeId, opacity: f32, layer: RoundedCl
             DrawTextureParams { dest_size: Some(vec2(region.width, region.height)), flip_y: true, ..Default::default() });
     };
     if let Some(shadow) = shadow {
-        let key = engine.arena.get_node(nid).map(|n| n.id.clone()).unwrap_or_default();
+        let (across, blurred) = (target_key(engine, nid, "across"), target_key(engine, nid, "shadow"));
         let (w, h) = (layer.target.texture.width(), layer.target.texture.height());
-        let across = engine.get_or_create_clip_render_target(&format!("{key}\u{0}across"), w as u32, h as u32);
-        let blurred = engine.get_or_create_clip_render_target(&format!("{key}\u{0}shadow"), w as u32, h as u32);
-        let deviation = (shadow.blur / 2.0 * dpi).max(0.01);
+        let across = engine.get_or_create_clip_render_target(&across, w as u32, h as u32);
+        let blurred = engine.get_or_create_clip_render_target(&blurred, w as u32, h as u32);
+        // The shadow of the blurred shape: the deviations of two blurs add up so.
+        let deviation = (shadow.blur.hypot(blur) / 2.0 * dpi).max(0.01);
         blur_pass(&layer.target.texture, &across, vec2(1.0 / w, 0.0), deviation, None);
         blur_pass(&across.texture, &blurred, vec2(0.0, 1.0 / h), deviation, Some(shadow.color));
         painter.apply_scissor(engine);
         draw(&blurred.texture, region.x + shadow.x, region.y + shadow.y);
     }
-    painter.apply_scissor(engine);
-    draw(&layer.target.texture, region.x, region.y);
+    let deviation = blur / 2.0 * dpi;
+    if deviation > 0.0 {
+        let (w, h) = (layer.target.texture.width(), layer.target.texture.height());
+        let factor = blur_reduction(deviation);
+        let blurred = blur_reduced(engine, nid, "layer_blur", &layer.target.texture, factor, deviation / factor as f32);
+        painter.apply_scissor(engine);
+        gl_use_material(material);
+        let f = factor as f32;
+        draw_target(&blurred.texture, Rect::new(region.x, region.y, region.width, region.height), Rect::new(0.0, 0.0, w / f, h / f));
+    } else {
+        painter.apply_scissor(engine);
+        draw(&layer.target.texture, region.x, region.y);
+    }
     gl_use_default_material();
 }
 
-/// The taps of a pass of blur on each side of a texel: more deviations take a texel in more.
-const BLUR_TAPS: f32 = 24.0;
+/// Draw all that follows into a texture of the size of the window, for the nodes that blur
+/// what is under them.
+fn begin_scene(engine: &mut RmlEngine, painter: &mut Painter) {
+    let window = Geometry { x: 0.0, y: 0.0, width: screen_width(), height: screen_height() };
+    painter.scene = Some(begin_target(engine, "\u{0}scene", window));
+}
 
-/// Draw the alpha of `source` blurred along `step` (a texel along x or y) into `into`, of the
-/// same size: as a gray of that alpha, or tinted by `tint`.
-fn blur_pass(source: &Texture2D, into: &RenderTarget, step: Vec2, deviation: f32, tint: Option<Color>) {
+/// Draw the texture of [`begin_scene`], if any, in the window.
+fn end_scene(engine: &mut RmlEngine, painter: &mut Painter) {
+    let Some(scene) = painter.scene.take() else {
+        return;
+    };
+    pop_camera_state();
+    engine.clip_stack = scene.clips;
+    painter.apply_scissor(engine);
+    gl_use_material(PREMULTIPLIED.get_or_init(|| load_premultiplied_material(TEXTURED_VERTEX, TEXTURED_FRAGMENT, Vec::new())));
+    let (dpi, texture) = (screen_dpi_scale(), &scene.target.texture);
+    let (w, h) = (texture.width(), texture.height());
+    draw_target(texture, Rect::new(0.0, 0.0, w / dpi, h / dpi), Rect::new(0.0, 0.0, w, h));
+    gl_use_default_material();
+    painter.material = InUse::Macroquad;
+}
+
+/// Replace what is drawn under the box `g` of node `nid`, in its rounded corners, by the same
+/// blurred over `blur` (twice the standard deviation): all that was drawn before it, in the
+/// window and in the textures (rounded clips, layers) it is drawn in.
+fn paint_backdrop(engine: &mut RmlEngine, nid: NodeId, g: Geometry, blur: f32, opacity: f32, painter: &mut Painter) {
+    let Some(scene) = &painter.scene else {
+        return;
+    };
+    let dpi = screen_dpi_scale();
+    let radius = engine.number_of(nid, names().radius, 0.0);
+    let Some(quad) = rounded_rect_quad(g, dpi, radius, None, Fill::Plain(WHITE)) else {
+        return;
+    };
+    // What may be read: the window, without the transparent margin of its shadow, in the clips
+    // around the node. Past it, its last pixels go on, as for the edges of a window.
+    let (margin, corner) = crate::window::frame_shape();
+    let frame = Geometry { x: margin, y: margin, width: screen_width() - 2.0 * margin, height: screen_height() - 2.0 * margin };
+    let mut inside = without_corners(frame, corner, dpi);
+    for clip in &painter.rounded_clips {
+        for rect in clip.clips.last().copied().into_iter().chain(clip.inside) {
+            inside = intersect_rects(inside, rect);
+        }
+    }
+    if let Some(&clip) = engine.clip_stack.last() {
+        inside = intersect_rects(inside, clip);
+    }
+    let shown = intersect_rects(without_corners(g, 0.0, dpi), inside);
+    if shown.2 == 0 || shown.3 == 0 {
+        return;
+    }
+    let deviation = blur / 2.0 * dpi;
+    let factor = blur_reduction(deviation);
+    let (rx, ry, rw, rh) = backdrop_region(shown, inside, deviation, factor);
+
+    // What is under the box, at half the size when it is reduced: a texel for four pixels.
+    let half = factor.min(2);
+    let (tw, th) = (rw / half, rh / half);
+    let under = engine.get_or_create_clip_render_target(&target_key(engine, nid, "under"), tw as u32, th as u32);
+    begin_pass(&under);
+    gl_use_material(PREMULTIPLIED.get_or_init(|| load_premultiplied_material(TEXTURED_VERTEX, TEXTURED_FRAGMENT, Vec::new())));
+    draw_target(&scene.target.texture, Rect::new(0.0, 0.0, tw as f32, th as f32), Rect::new(rx as f32, ry as f32, rw as f32, rh as f32));
+    let to_texels = |v: i32| v as f32 / half as f32;
+    for clip in &painter.rounded_clips {
+        // Shown only in the clips around it.
+        set_scissor(clip.clips.last().map(|&(x, y, w, h)| {
+            let (x0, y0) = ((x - rx).div_euclid(half), (y - ry).div_euclid(half));
+            (x0, y0, (x + w - rx).div_euclid(half) - x0, (y + h - ry).div_euclid(half) - y0)
+        }));
+        let (w, h) = (clip.target.texture.width(), clip.target.texture.height());
+        let place = Rect::new(to_texels(clip.origin.0 - rx), to_texels(clip.origin.1 - ry), w / half as f32, h / half as f32);
+        draw_target(&clip.target.texture, place, Rect::new(0.0, 0.0, w, h));
+    }
+    end_pass();
+    let blurred = blur_reduced(engine, nid, "backdrop", &under.texture, factor / half, deviation / factor as f32);
+
+    // It takes the place of what is there, which its alpha alone wouldn't hide in a
+    // transparent window: erased, then added.
+    painter.apply_scissor(engine);
+    let load = |blend: BlendState| {
+        let uniforms = vec![
+            UniformDesc::new("u_dpi", UniformType::Float1),
+            UniformDesc::new("u_opacity", UniformType::Float1),
+            UniformDesc::new("u_part", UniformType::Float4),
+            UniformDesc::new("u_frame", UniformType::Float4),
+            UniformDesc::new("u_corner", UniformType::Float1),
+            UniformDesc::new("u_erase", UniformType::Float1),
+        ];
+        load_material_blending(BACKDROP_VERTEX, BACKDROP_FRAGMENT, uniforms, blend.clone(), blend)
+    };
+    let erase = BACKDROP_ERASE.get_or_init(|| {
+        load(BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::OneMinusValue(BlendValue::SourceAlpha)))
+    });
+    let add = BACKDROP.get_or_init(|| load(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::One)));
+    let (rx, ry, rw, rh) = (rx as f32, ry as f32, rw as f32, rh as f32);
+    for (material, erases) in [(erase, 1.0f32), (add, 0.0)] {
+        material.set_uniform("u_dpi", dpi);
+        material.set_uniform("u_opacity", opacity);
+        // From a position in the window to the texture, whose rows go up.
+        material.set_uniform("u_part", vec4(-rx / rw, 1.0 + ry / rh, dpi / rw, -dpi / rh));
+        // The center of what is seen of the window, and half its size.
+        let (half_w, half_h) = (frame.width / 2.0, frame.height / 2.0);
+        material.set_uniform("u_frame", vec4(frame.x + half_w, frame.y + half_h, half_w, half_h));
+        material.set_uniform("u_corner", corner);
+        material.set_uniform("u_erase", erases);
+        gl_use_material(material);
+        // SAFETY: no other reference to macroquad's context is held here.
+        let gl = unsafe { get_internal_gl() }.quad_gl;
+        gl.texture(Some(&blurred.texture));
+        gl.draw_mode(DrawMode::Triangles);
+        gl.geometry(&quad, &[0, 1, 2, 0, 2, 3]);
+    }
+    gl_use_default_material();
+    painter.material = InUse::Macroquad;
+}
+
+/// The pixels of box `g`, less on each side what its rounded corners cut of it on their
+/// diagonal: a rectangle that is all inside.
+fn without_corners(g: Geometry, radius: f32, dpi: f32) -> (i32, i32, i32, i32) {
+    let Geometry { x, y, width, height } = g.on_pixels(dpi);
+    let pixels = |v: f32| (v * dpi).round() as i32;
+    let cut = (radius.min(width / 2.0).min(height / 2.0).max(0.0) * dpi * (1.0 - std::f32::consts::FRAC_1_SQRT_2)).ceil() as i32;
+    (pixels(x) + cut, pixels(y) + cut, (pixels(width) - 2 * cut).max(0), (pixels(height) - 2 * cut).max(0))
+}
+
+/// The pixels of the window to blur for a box of which `shown` is seen: as far around as the
+/// blur reads (three deviations), in `inside`, and on multiples of `factor`, so that what is
+/// blurred doesn't shimmer when the box moves.
+fn backdrop_region(shown: (i32, i32, i32, i32), inside: (i32, i32, i32, i32), deviation: f32, factor: i32) -> (i32, i32, i32, i32) {
+    let pad = (3.0 * deviation).ceil() as i32;
+    let down = |v: i32| v.div_euclid(factor) * factor;
+    let up = |v: i32| down(v + factor - 1);
+    // Along x or y: the texels of the box, those that are all inside, one at least.
+    let side = |from: i32, length: i32, first: i32, all: i32| {
+        let start = down(from - pad).max(up(first));
+        let end = up(from + length + pad).min(down(first + all));
+        if start < end { (start, end - start) } else { (down(from), factor) }
+    };
+    let ((x, w), (y, h)) = (side(shown.0, shown.2, inside.0, inside.2), side(shown.1, shown.3, inside.1, inside.3));
+    (x, y, w, h)
+}
+
+/// How many times smaller a texture is blurred: what a blur of `deviation` pixels erases
+/// doesn't need its pixels. 1, 2, 4… up to 16, with a deviation of 2 to 4 texels left.
+fn blur_reduction(deviation: f32) -> i32 {
+    let mut factor = 1;
+    while factor < 16 && deviation / factor as f32 > 4.0 {
+        factor *= 2;
+    }
+    factor
+}
+
+/// `source` made `factor` times smaller, then blurred by `deviation` (in texels of the
+/// result). The textures used are those of node `nid`, for `what`.
+fn blur_reduced(engine: &mut RmlEngine, nid: NodeId, what: &str, source: &Texture2D, factor: i32, deviation: f32) -> RenderTarget {
+    let mut source = source.clone();
+    let mut left = factor;
+    while left > 1 {
+        left /= 2;
+        // Halved each time: a texel is the average of four, none is left out.
+        let (w, h) = ((source.width() / 2.0).ceil(), (source.height() / 2.0).ceil());
+        let smaller = engine.get_or_create_clip_render_target(&target_key(engine, nid, &format!("{what}/{left}")), w as u32, h as u32);
+        begin_pass(&smaller);
+        gl_use_material(PREMULTIPLIED.get_or_init(|| load_premultiplied_material(TEXTURED_VERTEX, TEXTURED_FRAGMENT, Vec::new())));
+        draw_target(&source, Rect::new(0.0, 0.0, w, h), Rect::new(0.0, 0.0, 2.0 * w, 2.0 * h));
+        end_pass();
+        source = smaller.texture.clone();
+    }
+    let (w, h) = (source.width(), source.height());
+    let across = engine.get_or_create_clip_render_target(&target_key(engine, nid, &format!("{what}/x")), w as u32, h as u32);
+    let blurred = engine.get_or_create_clip_render_target(&target_key(engine, nid, &format!("{what}/y")), w as u32, h as u32);
+    let deviation = deviation.max(0.01);
+    blur_pass(&source, &across, vec2(1.0 / w, 0.0), deviation, None);
+    blur_pass(&across.texture, &blurred, vec2(0.0, 1.0 / h), deviation, None);
+    blurred
+}
+
+/// Draw into `into`, cleared, until [`end_pass`]: a unit per texel, from its top left corner.
+fn begin_pass(into: &RenderTarget) {
     let (w, h) = (into.texture.width(), into.texture.height());
     push_camera_state();
     set_camera(&Camera2D {
@@ -610,6 +828,36 @@ fn blur_pass(source: &Texture2D, into: &RenderTarget, step: Vec2, deviation: f32
     });
     set_scissor(None);
     clear_background(Color::from_rgba(0, 0, 0, 0));
+}
+
+fn end_pass() {
+    gl_use_default_material();
+    pop_camera_state();
+}
+
+/// Draw the part `source` (in texels, from the top left corner of what it shows) of the
+/// texture of a render target, whose rows go up, in `place`, with the material in use.
+fn draw_target(texture: &Texture2D, place: Rect, source: Rect) {
+    let (w, h) = (texture.width(), texture.height());
+    let corner = |x: f32, y: f32| {
+        let (u, v) = ((source.x + x * source.w) / w, 1.0 - (source.y + y * source.h) / h);
+        Vertex::new(place.x + x * place.w, place.y + y * place.h, 0.0, u, v, WHITE)
+    };
+    // SAFETY: no other reference to macroquad's context is held here.
+    let gl = unsafe { get_internal_gl() }.quad_gl;
+    gl.texture(Some(texture));
+    gl.draw_mode(DrawMode::Triangles);
+    gl.geometry(&[corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)], &[0, 1, 2, 0, 2, 3]);
+}
+
+/// The taps of a pass of blur on each side of a texel: more deviations take a texel in more.
+const BLUR_TAPS: f32 = 24.0;
+
+/// Draw `source` blurred along `step` (a texel along x or y) into `into`, of the same size: its
+/// colors, or with `tint`, this color by its alpha.
+fn blur_pass(source: &Texture2D, into: &RenderTarget, step: Vec2, deviation: f32, tint: Option<Color>) {
+    let (w, h) = (into.texture.width(), into.texture.height());
+    begin_pass(into);
     // Three deviations on each side, a texel in `stride`.
     let stride = (3.0 * deviation / BLUR_TAPS).ceil().max(1.0);
     let material = BLUR.get_or_init(|| {
@@ -629,8 +877,7 @@ fn blur_pass(source: &Texture2D, into: &RenderTarget, step: Vec2, deviation: f32
     gl_use_material(material);
     draw_texture_ex(source, 0.0, 0.0, WHITE,
         DrawTextureParams { dest_size: Some(vec2(w, h)), flip_y: true, ..Default::default() });
-    gl_use_default_material();
-    pop_camera_state();
+    end_pass();
 }
 
 /// Erase a box with rounded corners from the texture being drawn, by `amount` (0 to 1).
@@ -994,6 +1241,71 @@ static TEXTURE_SHAPES: OnceLock<Material> = OnceLock::new();
 static PREMULTIPLIED: OnceLock<Material> = OnceLock::new();
 static BLUR: OnceLock<Material> = OnceLock::new();
 static ERASE: OnceLock<Material> = OnceLock::new();
+static BACKDROP: OnceLock<Material> = OnceLock::new();
+static BACKDROP_ERASE: OnceLock<Material> = OnceLock::new();
+
+/// The vertex shader of a blurred backdrop, a quad as those of [`ROUNDED_RECT_VERTEX`]: where
+/// the texture is read comes from the position (`u_part`: an offset, then a scale).
+const BACKDROP_VERTEX: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+
+uniform mat4 Model;
+uniform mat4 Projection;
+uniform vec4 u_part;
+
+varying vec2 v_pos;
+varying vec3 v_shape;
+varying vec2 v_uv;
+varying vec2 v_at;
+
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    v_at = position.xy;
+    v_pos = texcoord;
+    v_shape = vec3(abs(texcoord), normal.x);
+    v_uv = u_part.xy + position.xy * u_part.zw;
+}
+"#;
+
+/// The fragment shader of a blurred backdrop: the texture (premultiplied) inside the box, whose
+/// edge is that of [`ROUNDED_RECT_FRAGMENT`], and inside what is seen of the window (`u_frame`,
+/// `u_corner`: a node over the window doesn't show in its cut corners). With `u_erase` 1, only
+/// how much of the pixel is inside.
+const BACKDROP_FRAGMENT: &str = r#"#version 100
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+varying vec2 v_pos;
+varying vec3 v_shape;
+varying vec2 v_uv;
+varying vec2 v_at;
+
+uniform sampler2D Texture;
+uniform float u_dpi;
+uniform float u_opacity;
+uniform vec4 u_frame;
+uniform float u_corner;
+uniform float u_erase;
+
+// How much of the pixel is in the box of half size `half_size`, `p` from its center.
+float covered(vec2 p, vec2 half_size, float radius) {
+    vec2 q = abs(p) - half_size + radius;
+    float d = (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius) * u_dpi;
+    return clamp(0.5 - d, 0.0, 1.0);
+}
+
+void main() {
+    float inside = covered(v_pos, v_shape.xy, v_shape.z) * covered(v_at - u_frame.xy, u_frame.zw, u_corner);
+    vec4 color = u_erase > 0.5 ? vec4(1.0) : texture2D(Texture, v_uv);
+    gl_FragColor = color * inside * u_opacity;
+}
+"#;
 
 /// The vertex shader of the boxes with rounded corners, one quad per box. Each corner has its
 /// position from the center of the box in `texcoord` (so the half size of the box, once its
@@ -1335,9 +1647,9 @@ void main() {
     gl_FragColor = texture2D(Texture, uv) * alpha;
 }"#;
 
-/// The fragment shader of a pass of the blur of a layer's shadow: the alpha of the texture
-/// around the texel along `u_step`, weighted by a Gaussian of `u_deviation` steps; given as a
-/// gray, or as `u_color` (premultiplied) by that alpha when `u_tint` is 1.
+/// The fragment shader of a pass of a blur: the texture (premultiplied) around the texel
+/// along `u_step`, weighted by a Gaussian of `u_deviation` steps; or `u_color` (premultiplied)
+/// by its alpha when `u_tint` is 1.
 const BLUR_FRAGMENT: &str = r#"#version 100
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -1353,16 +1665,16 @@ uniform vec4 u_color;
 uniform float u_tint;
 
 void main() {
-    float sum = 0.0;
+    vec4 sum = vec4(0.0);
     float total = 0.0;
     for (int i = -24; i <= 24; i++) {
         float x = float(i);
         float weight = exp(-(x * x) / (2.0 * u_deviation * u_deviation));
-        sum += weight * texture2D(Texture, uv + u_step * x).a;
+        sum += weight * texture2D(Texture, uv + u_step * x);
         total += weight;
     }
-    float alpha = sum / total;
-    gl_FragColor = u_tint > 0.5 ? u_color * alpha : vec4(alpha);
+    vec4 blurred = sum / total;
+    gl_FragColor = u_tint > 0.5 ? u_color * blurred.a : blurred;
 }
 "#;
 
@@ -1550,11 +1862,13 @@ mod tests {
     #[test]
     fn a_layer_draws_as_far_as_its_shadow_goes() {
         let g = Geometry { x: 10.0, y: 20.0, width: 50.0, height: 30.0 };
-        assert_eq!(layer_region(g, None), g);
+        assert_eq!(layer_region(g, 0.0, None), g);
         // Three deviations of 5 (a blur of 10), the offset of 4, and a pixel more.
         let shadow = LayerShadow { blur: 10.0, x: -4.0, y: 2.0, color: BLACK };
-        let region = layer_region(g, Some(&shadow));
+        let region = layer_region(g, 0.0, Some(&shadow));
         assert_eq!(region, Geometry { x: -10.0, y: 0.0, width: 90.0, height: 70.0 });
+        // Its own blur, without a shadow.
+        assert_eq!(layer_region(g, 10.0, None), Geometry { x: -6.0, y: 4.0, width: 82.0, height: 62.0 });
 
         let mut engine = RmlEngine::new();
         let node = engine.create_node("shape", ItemTypeEnum::Node).unwrap();
@@ -1562,6 +1876,23 @@ mod tests {
         engine.create_property(node, "layer_shadow_blur", crate::AbstractValue::Number(12.0));
         let shadow = layer_shadow_of(&engine, node, 0.5).unwrap();
         assert_eq!((shadow.blur, shadow.x, shadow.color.a), (12.0, 0.0, 80.0 / 255.0 * 0.5));
+    }
+
+    #[test]
+    fn a_backdrop_is_blurred_from_around_what_is_seen_of_it_on_fixed_texels() {
+        let window = (0, 0, 401, 300);
+        // A deviation of 10: a texel for 4 pixels, 30 pixels more on each side.
+        assert_eq!(blur_reduction(10.0), 4);
+        assert_eq!(backdrop_region((101, 102, 50, 50), window, 10.0, 4), (68, 72, 116, 112));
+        // In the window: its last column, not a whole texel, is left out.
+        assert_eq!(backdrop_region((0, 0, 401, 20), window, 10.0, 4), (0, 0, 400, 52));
+        // In a clip: the texels that are all in it, one at least.
+        assert_eq!(backdrop_region((101, 102, 50, 50), (99, 99, 60, 60), 10.0, 4), (100, 100, 56, 56));
+        assert_eq!(backdrop_region((101, 102, 2, 50), (101, 99, 2, 60), 10.0, 4), (100, 100, 4, 56));
+        // The corners of a radius of 10 cut 2.9 pixels on each side.
+        let g = Geometry { x: 10.0, y: 20.0, width: 50.0, height: 30.0 };
+        assert_eq!((without_corners(g, 10.0, 1.0), without_corners(g, 0.0, 2.0)), ((13, 23, 44, 24), (20, 40, 100, 60)));
+        assert_eq!((blur_reduction(0.5), blur_reduction(4.0), blur_reduction(5.0), blur_reduction(1000.0)), (1, 1, 2, 16));
     }
 
     #[test]

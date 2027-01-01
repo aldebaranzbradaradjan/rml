@@ -1,4 +1,4 @@
-// A dialog over the window: a dark backdrop, a box with a title, its children, and two
+// A dialog over the window: a dark backdrop over the window blurred (`backdrop_blur`, 0 for none), a box with a title, its children, and two
 // buttons that emit `confirm` and `cancel`. Shown by `visible: true`; the application hides it.
 Rectangle {
     id: popup_root
@@ -6,6 +6,7 @@ Rectangle {
     tab_scope: true
     anchors: fill
     color: $.palette_color("overlay", Color::from_rgba(0, 0, 0, 90))
+    backdrop_blur: 12
     visible: false
     // Fades in; hidden at once.
     opacity: if $.popup_root.visible { 1.0 } else { 0.0 }
