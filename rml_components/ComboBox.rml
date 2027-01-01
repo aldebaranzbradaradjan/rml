@@ -32,10 +32,11 @@ Rectangle {
 
     // The item under the mouse, or reached with the arrows.
     number _current: -1
-    // The list shows at most `max_items` items, and scrolls (wheel, arrows) through the
+    // The list shows at most `max_items` items, and scrolls (wheel, arrows, scroll bar) through the
     // others: `_scroll`, in pixels.
     number max_items: 10
     number _scroll: 0
+    bool scrolls: $.root_combo_rep.computed_height > $.root_combo_drop.height + 0.5
     // The arrows keep the current item in sight.
     on__current_changed: $.root_combo.show_current()
 
@@ -217,7 +218,7 @@ Rectangle {
                 Text {
                     anchors: vertical_center | left
                     left_margin: 10
-                    max_width: $.root_combo.computed_width - 20.0
+                    max_width: $.root_combo.computed_width - if $.root_combo.scrolls { 28.0 } else { 20.0 }
                     elide: right
                     font_size: $.palette_number("font_size_md", 15.0)
                     color: $.palette_color("text", Color::from_rgba(28, 28, 34, 255))
@@ -233,6 +234,21 @@ Rectangle {
             }
         }
 
+        // To scroll through the list with the mouse, when there are more items than shown:
+        // its thumb dragged, its track clicked. Over the items, under the area of the wheel.
+        Scrollbar {
+            id: root_combo_bar
+            visible: $.root_combo.scrolls
+            x: $.root_combo_drop.computed_width - 13.0
+            y: 1
+            width: 12
+            height: $.root_combo_drop.height - 2.0
+            value: $.root_combo._scroll
+            page_size: $.root_combo_drop.height
+            content_size: $.root_combo_rep.computed_height
+            on_value_changed: $.root_combo.scroll_to($.root_combo_bar.value)
+        }
+
         // The wheel scrolls the list; the clicks go to the items. Over them by its place (a
         // z_index would leave it out of the rounded clip).
         MouseArea {
@@ -244,26 +260,6 @@ Rectangle {
                     $.root_combo.scroll_to($.root_combo._scroll - dy.signum() * 3.0 * $.root_combo.item_height);
                 }
             }
-        }
-
-        // Where the items shown are in the list, when there are more.
-        Rectangle {
-            id: root_combo_thumb
-            bool needed: $.root_combo_rep.computed_height > $.root_combo_drop.height + 0.5
-            visible: $.root_combo_thumb.needed
-            anchors: right
-            right_margin: 2
-            width: 4
-            radius: 2
-            height: if $.root_combo_thumb.needed {
-                    ($.root_combo_drop.height * $.root_combo_drop.height / $.root_combo_rep.computed_height).max(16.0)
-                } else { 0.0 }
-            y: if $.root_combo_thumb.needed {
-                    $.root_combo._scroll / ($.root_combo_rep.computed_height - $.root_combo_drop.height)
-                        * ($.root_combo_drop.height - $.root_combo_thumb.height)
-                } else { 0.0 }
-            color: $.palette_color("text_muted", Color::from_rgba(128, 128, 144, 255))
-            opacity: 0.6
         }
     }
 }

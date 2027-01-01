@@ -1,0 +1,27 @@
+# The scroll bar of the list of a ComboBox, with the mouse: the list stays open.
+app = "timetracker"
+files = "data"
+description = "The sizes of the text: the bar dragged out of the list, its track pressed, the wheel, a size chosen"
+
+steps = [
+  { click = "reports_page_settings_btn" },
+  { click = "settings_page_size" },
+  { capture = "open" },
+  { press = "settings_page_size_bar_thumb" },
+  { move = [500, 440], note = "up" },
+  { capture = "dragged_up" },
+  { move = [500, 560] },
+  { capture = "dragged_out_of_the_list" },
+  { release = [500, 560], note = "no click there: the list stays open" },
+  { capture = "released" },
+  { click = { id = "settings_page_size_bar", point = [0.5, 0.05] }, note = "the track: a page" },
+  { capture = "a_page_up" },
+  { click = "settings_page_size_bar_thumb", note = "not moved" },
+  { scroll = [690, 480], lines = 1 },
+  { capture = "the_wheel_after_the_bar" },
+  { click = { text = "13 pt" } },
+  { capture = "chosen" },
+  { click = "settings_page_size" },
+  { click = [300, 550], note = "elsewhere: closed" },
+  { capture = "closed" },
+]

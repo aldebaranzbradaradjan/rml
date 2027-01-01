@@ -250,7 +250,8 @@ ComboBox { id: lang  model_name: "languages"  on_change: $.root.set_language($.l
 | `model_name` | string | `""` |  |
 | `open` | bool | `false` |  |
 | `hovered` | bool | `false` |  |
-| `max_items` | number | `10` | The list shows at most `max_items` items, and scrolls (wheel, arrows) through the others: `_scroll`, in pixels. |
+| `max_items` | number | `10` | The list shows at most `max_items` items, and scrolls (wheel, arrows, scroll bar) through the others: `_scroll`, in pixels. |
+| `scrolls` | bool | `$.root_combo_rep.computed_height > $.root_combo_drop.height…` |  |
 | `focused` | bool | `false` |  |
 
 **Set on `Rectangle`** (its values here, which an instance can change)
@@ -748,7 +749,7 @@ Used in: [animations.rs](../rml_example/src/animations.rs), [gallery.rs](../rml_
 
 `rml_components/Scrollbar.rml` · base type `Rectangle`
 
-A scroll bar, vertical or `horizontal`: `value` from 0 to `content_size - page_size`, moved by dragging the thumb or clicking the track (a page). Used by Flickable, ListView, TableView.
+A scroll bar, vertical or `horizontal`: `value` from 0 to `content_size - page_size`, moved by dragging the thumb or pressing the track (a page). The focus stays where it is, and what is behind isn't hovered. Used by Flickable, ListView, TableView, TextArea, ComboBox.
 
 | Property | Type | Default | |
 |---|---|---|---|
@@ -768,7 +769,7 @@ A scroll bar, vertical or `horizontal`: `value` from 0 to `content_size - page_s
 
 - `value_changed`
 
-Used in: [Flickable.rml](../rml_components/Flickable.rml), [ListView.rml](../rml_components/ListView.rml), [TableView.rml](../rml_components/TableView.rml), [TextArea.rml](../rml_components/TextArea.rml)
+Used in: [ComboBox.rml](../rml_components/ComboBox.rml), [Flickable.rml](../rml_components/Flickable.rml), [ListView.rml](../rml_components/ListView.rml), [TableView.rml](../rml_components/TableView.rml), [TextArea.rml](../rml_components/TextArea.rml)
 
 
 ## Settings

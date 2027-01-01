@@ -1,6 +1,6 @@
 // A scroll bar, vertical or `horizontal`: `value` from 0 to `content_size - page_size`,
-// moved by dragging the thumb or clicking the track (a page). Used by Flickable, ListView,
-// TableView.
+// moved by dragging the thumb or pressing the track (a page). The focus stays where it is, and
+// what is behind isn't hovered. Used by Flickable, ListView, TableView, TextArea, ComboBox.
 Rectangle {
     id: scrollbar_root
     color: { let c = $.palette_color("surface_hover", Color::from_rgba(240, 241, 246, 255)); Color::new(c.r, c.g, c.b, 0.2) }
@@ -28,13 +28,15 @@ Rectangle {
     number _drag_start_mouse: 0
     number _drag_start_value: 0
 
-    // Track — page-jump on click outside the thumb
+    // Track — page-jump when pressed outside the thumb. `is_dragging`, here and for the thumb:
+    // the release is no click, which would take the focus.
     MouseArea {
         id: scrollbar_root_track_ma
+        bool is_dragging: false
         anchors: fill
-        on_click: {
-            use macroquad::prelude::MouseButton;
-            if !matches!(engine.current_event, Some(rml_core::SystemEvent::Click { button, .. }) if button == MouseButton::Left) { return; }
+        consume_mouse_enter: true
+        on_mouse_down: {
+            $.scrollbar_root_track_ma.is_dragging = true;
             let (mx, my) = engine.get_mouse_position();
             let pos = if $.scrollbar_root.horizontal { mx - $.scrollbar_root.computed_x } else { my - $.scrollbar_root.computed_y };
             let track_len = if $.scrollbar_root.horizontal { $.scrollbar_root.computed_width } else { $.scrollbar_root.computed_height };
@@ -67,55 +69,44 @@ Rectangle {
 
         MouseArea {
             id: scrollbar_root_thumb_ma
+            bool is_dragging: false
             anchors: fill
             on_mouse_down: {
-                use macroquad::prelude::{MouseButton, is_mouse_button_pressed};
-                if !is_mouse_button_pressed(MouseButton::Left) { return; }
+                $.scrollbar_root_thumb_ma.is_dragging = true;
                 $.scrollbar_root._dragging = true;
                 $.scrollbar_root._drag_start_value = $.scrollbar_root.value;
                 let (mx, my) = engine.get_mouse_position();
                 $.scrollbar_root._drag_start_mouse = if $.scrollbar_root.horizontal { mx } else { my };
                 $.scrollbar_root_overlay.x = -$.scrollbar_root.computed_x;
                 $.scrollbar_root_overlay.y = -$.scrollbar_root.computed_y;
-                $.scrollbar_root_overlay.enabled = true;
             }
+            // Pressed, it gets the moves and the release wherever the mouse is.
+            on_mouse_move: {
+                if !$.scrollbar_root._dragging { return; }
+                let (mx, my) = engine.get_mouse_position();
+                let mouse_pos = if $.scrollbar_root.horizontal { mx } else { my };
+                let delta = mouse_pos - $.scrollbar_root._drag_start_mouse;
+                let track_len = if $.scrollbar_root.horizontal { $.scrollbar_root.computed_width } else { $.scrollbar_root.computed_height };
+                let travel = track_len - $.scrollbar_root._ratio * track_len;
+                if travel > 0.0 {
+                    let new_v = ($.scrollbar_root._drag_start_value + delta / travel * $.scrollbar_root._max)
+                        .clamp(0.0, $.scrollbar_root._max);
+                    $.scrollbar_root.value = new_v;
+                    emit(engine, $.scrollbar_root.id, "value_changed");
+                }
+            }
+            on_mouse_up: $.scrollbar_root._dragging = false
         }
     }
 
-    // Full-screen drag overlay — only active while dragging
+    // Over the whole window while dragging: nothing under it is hovered.
     MouseArea {
         id: scrollbar_root_overlay
         z_index: 100
-        // Nothing under it is hovered while dragging.
         consume_mouse_enter: true
         consume_mouse_move: true
-        enabled: false
+        enabled: $.scrollbar_root._dragging
         width: 20000
         height: 20000
-        on_mouse_move: {
-            if !$.scrollbar_root._dragging { return; }
-            use macroquad::prelude::{MouseButton, is_mouse_button_down};
-            if !is_mouse_button_down(MouseButton::Left) {
-                $.scrollbar_root._dragging = false;
-                $.scrollbar_root_overlay.enabled = false;
-                return;
-            }
-            let (mx, my) = engine.get_mouse_position();
-            let mouse_pos = if $.scrollbar_root.horizontal { mx } else { my };
-            let delta = mouse_pos - $.scrollbar_root._drag_start_mouse;
-            let track_len = if $.scrollbar_root.horizontal { $.scrollbar_root.computed_width } else { $.scrollbar_root.computed_height };
-            let thumb_len = $.scrollbar_root._ratio * track_len;
-            let travel = track_len - thumb_len;
-            if travel > 0.0 {
-                let new_v = ($.scrollbar_root._drag_start_value + delta / travel * $.scrollbar_root._max)
-                    .clamp(0.0, $.scrollbar_root._max);
-                $.scrollbar_root.value = new_v;
-                emit(engine, $.scrollbar_root.id, "value_changed");
-            }
-        }
-        on_mouse_up: {
-            $.scrollbar_root._dragging = false;
-            $.scrollbar_root_overlay.enabled = false;
-        }
     }
 }
