@@ -134,6 +134,8 @@ async fn main() {
             // The frame of the window, drawn by the application (rml_core with the feature
             // `borderless`), in the look of the palette's desktop; the content is its children.
             BorderlessWindow {
+                id: gallery_window
+                blur_behind: $.gallery_behind.checked
                 title: "RML Gallery"
                 icon: "applications-graphics"
 
@@ -1021,6 +1023,21 @@ async fn main() {
                             layer_blur: $.gallery_blur.value / 3.0
                             Rectangle { anchors: fill  radius: 10  color: $.palette.accent }
                             Text { anchors: center  font_size: 17  color: WHITE  text: "layer_blur" }
+                        }
+                        // The desktop through the window, where the system blurs it.
+                        CheckBox {
+                            id: gallery_behind
+                            checked: true
+                            x: 470
+                            anchors: vertical_center
+                            on_change: $.gallery_behind.checked = !$.gallery_behind.checked
+                        }
+                        Text {
+                            x: 502
+                            anchors: vertical_center
+                            font_size: 13
+                            color: $.palette.text
+                            text: if $.gallery_behind.checked && !$.gallery_window.blurred { "Bureau flou : pas disponible" } else { "Bureau flou derrière" }
                         }
                     }
 

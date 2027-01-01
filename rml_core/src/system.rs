@@ -309,16 +309,35 @@ pub fn render_svg(data: &[u8], size: u32) -> Option<Pixels> {
     Some(Pixels { width: size as u16, height: size as u16, rgba })
 }
 
-/// The pixels of the icon `name` at `size`: the system's, else the built-in one. `tint`:
+/// The icons of the application, by name ([`add_icon`]).
+fn added_icons() -> &'static Mutex<HashMap<String, Vec<u8>>> {
+    static ADDED: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
+    ADDED.get_or_init(Default::default)
+}
+
+/// Add an icon of the application, an SVG or PNG file (`include_bytes!`), found by `name`
+/// before those of the system. See [`crate::RmlEngine::add_icon`], which shows it where it
+/// is already used.
+pub fn add_icon(name: &str, file: &[u8]) {
+    added_icons().lock().unwrap().insert(name.to_string(), file.to_vec());
+}
+
+/// An SVG file drawn at `size`, or a PNG one as it is.
+fn image_pixels(file: &[u8], size: u32) -> Option<Pixels> {
+    if !file.starts_with(b"\x89PNG") {
+        return render_svg(file, size);
+    }
+    let image = macroquad::texture::Image::from_file_with_format(file, None).ok()?;
+    Some(Pixels { width: image.width, height: image.height, rgba: image.bytes })
+}
+
+/// The pixels of the icon `name` at `size`: the one added ([`add_icon`]), else the system's,
+/// else the built-in one. `tint`:
 /// the color given to every pixel, their opacity kept (for a monochrome icon).
 pub fn icon_pixels(name: &str, size: u32, tint: Option<Color>) -> Option<Pixels> {
-    let mut pixels = match icon_file(name, size) {
-        Some(file) if file.extension().is_some_and(|e| e == "svg") => render_svg(&std::fs::read(&file).ok()?, size),
-        Some(file) => {
-            let bytes = std::fs::read(&file).ok()?;
-            let image = macroquad::texture::Image::from_file_with_format(&bytes, None).ok()?;
-            Some(Pixels { width: image.width, height: image.height, rgba: image.bytes })
-        }
+    let added = added_icons().lock().unwrap().get(name).cloned();
+    let mut pixels = match added.or_else(|| std::fs::read(icon_file(name, size)?).ok()) {
+        Some(file) => Some(image_pixels(&file, size)?),
         None => None,
     };
     if pixels.is_none() {
@@ -568,6 +587,14 @@ mod tests {
         assert_eq!(theme.dirs.len(), 2);
         assert_eq!((theme.dirs[0].distance(16), theme.dirs[0].distance(22)), (0, 6));
         assert_eq!((theme.dirs[1].distance(64), theme.dirs[1].distance(4)), (0, 4));
+    }
+
+    #[test]
+    fn an_icon_added_is_found_by_its_name() {
+        assert!(icon_pixels("rml-test-logo", 16, None).is_none());
+        add_icon("rml-test-logo", br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#ff8000"/></svg>"##);
+        let icon = icon_pixels("rml-test-logo", 16, None).unwrap();
+        assert_eq!((icon.width, icon.height, &icon.rgba[..4]), (16, 16, &[255, 128, 0, 255][..]));
     }
 
     #[test]

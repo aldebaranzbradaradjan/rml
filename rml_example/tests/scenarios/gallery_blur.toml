@@ -18,4 +18,6 @@ steps = [
   { capture = "the_most" },
   { key = "Home" },
   { capture = "no_blur" },
+  { click = "gallery_behind", note = "no compositor here: the window was opaque already, its label said so" },
+  { capture = "the_desktop_not_blurred" },
 ]

@@ -28,6 +28,8 @@ pub fn draw_root(engine: &mut RmlEngine) {
     engine.set_draw_dpi(screen_dpi_scale());
     engine.layout(miniquad::window::screen_size());
     layout.add_to(&mut engine.t_layout);
+    #[cfg(feature = "borderless")]
+    crate::window::update_blur_region(screen_width(), screen_height(), screen_dpi_scale());
 
     let Some(root) = engine.get_root_node_id() else {
         return;

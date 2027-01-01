@@ -111,10 +111,10 @@ impl Display {
         let _ = self.run("xmodmap", &["-"], Some(&key_lines(&keys, &chars)));
     }
 
-    /// The visible top-level windows of a miniquad app (there is no window manager: they
-    /// are children of the root).
+    /// The visible top-level windows of the app, alone on its screen: those with a class,
+    /// whichever it is (there is no window manager: they are children of the root).
     pub fn app_windows(&self) -> Result<Vec<String>, String> {
-        let args = ["search", "--onlyvisible", "--maxdepth", "1", "--class", "miniquad-application"];
+        let args = ["search", "--onlyvisible", "--maxdepth", "1", "--class", "."];
         let output = self.command("xdotool").args(args).stdin(Stdio::null()).output();
         let output = output.map_err(|e| format!("xdotool: {e} (is it installed?)"))?;
         // xdotool exits with 1, saying nothing, when it finds no window.

@@ -10,6 +10,11 @@
 // of its children. The clicks in the margin don't go through to what is under it. Without
 // the feature, the system keeps its frame and this is only a container of the children.
 //
+// Where the system blurs what is behind the windows (KWin for now, with its effect « Blur »
+// on), the background and the title bar are translucent and the desktop shows blurred through
+// them; elsewhere, the window is opaque (`blurred` says which). `blur_behind: false`: always
+// opaque.
+//
 // Its look follows the palette: its colors, and `window_style` and `window_buttons` (see
 // Palette), which the presets of the desktops set, Palette's system look included: the
 // buttons of Windows (squares against the right side), those of KDE Breeze (circles shown
@@ -20,8 +25,9 @@ Node {
     anchors: fill
 
     string title: ""
-    // The icon of the application in the title bar, by its freedesktop name (see Icon), where
-    // the layout of the buttons has `icon` (KDE, Windows); "": none.
+    // The icon of the application, by its freedesktop name (see Icon) or that of
+    // `engine.add_icon`: of the window in the task bar, and in the title bar where the layout
+    // of the buttons has `icon` (KDE, Windows); "": none.
     string icon: ""
     bool framed: ::rml_core::window::BORDERLESS
     // The title bar with its buttons; without it, the application moves the window and
@@ -29,6 +35,14 @@ Node {
     bool title_bar: true
     // The window is transparent (`rml_core::window::conf`): rounded corners, a shadow.
     bool transparent: false
+    // The desktop blurred behind the window, where the system does it; how opaque the
+    // background then is.
+    bool blur_behind: true
+    number blur_opacity: 0.7
+    // The system does it (it may change: the user turns the effect on and off).
+    bool blur_available: false
+    bool blurred: $.root_window.blur_behind && $.root_window.transparent && $.root_window.blur_available
+    on_blurred_changed: ::rml_core::window::set_blur_behind($.root_window.blurred)
     // Maximized: no frame around, square corners, no shadow.
     bool maximized: false
     bool floating: $.root_window.framed && !$.root_window.maximized
@@ -146,7 +160,16 @@ Node {
             if active != $.root_window.active {
                 $.root_window.active = active;
             }
+            let blur = $.root_window.blur_behind && ::rml_core::window::blur_available();
+            if blur != $.root_window.blur_available {
+                $.root_window.blur_available = blur;
+            }
         }
+    }
+
+    // `c`, translucent when the desktop shows through the window.
+    fn see_through(c: Color) -> Color {
+        if $.root_window.blurred { Color { a: c.a * $.root_window.blur_opacity, ..c } } else { c }
     }
 
     // What is seen of the window: the frame, this color around the background.
@@ -154,7 +177,9 @@ Node {
         id: root_window_frame
         anchors: fill
         margins: $.root_window.shadow_margin
-        color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
+        color: if $.root_window.blurred { rgba(0, 0, 0, 0) } else { $.palette_color("border", Color::from_rgba(209, 211, 220, 255)) }
+        border_width: if $.root_window.blurred { $.root_window.frame_width } else { 0.0 }
+        border_color: $.palette_color("border", Color::from_rgba(209, 211, 220, 255))
         radius: $.root_window.corner
         shadow_blur: if $.root_window.shadow_margin > 0.0 { 18.0 } else { 0.0 }
         shadow_y: 5
@@ -165,6 +190,7 @@ Node {
             anchors: fill
             margins: $.root_window.frame_width
             radius: $.root_window.inner_corner
+            visible: !$.root_window.blurred
             color: $.palette_color("background", Color::from_rgba(239, 241, 245, 255))
         }
 
@@ -177,6 +203,15 @@ Node {
             color: rgba(0, 0, 0, 0)
             radius: $.root_window.inner_corner
             clip: $.root_window.inner_corner > 0.0
+
+            // The background of a translucent window: not under the title bar, which has its
+            // own, as translucent.
+            Rectangle {
+                visible: $.root_window.blurred
+                anchors: fill
+                top_margin: $.root_window.bar_height
+                color: $.root_window.see_through($.palette_color("background", Color::from_rgba(239, 241, 245, 255)))
+            }
 
             Children {
                 id: root_window_content
@@ -193,7 +228,7 @@ Node {
 
                 Rectangle {
                     anchors: fill
-                    color: $.root_window.bar_color
+                    color: $.root_window.see_through($.root_window.bar_color)
                 }
                 // GNOME and macOS: a line under it.
                 Rectangle {
@@ -238,6 +273,8 @@ Node {
                     id: root_window_icon
                     name: $.root_window.icon
                     size: $.root_window.icon_size
+                    // Found, or another one: the theme of the icons changed.
+                    on_texture_changed: if $.root_window.framed { engine.set_window_icon(&$.root_window.icon); }
                     x: ::rml_core::window::button_x(&$.root_window.layout, "icon", $.root_window_bar.computed_width, $.root_window.button_size, $.root_window.icon_slot, $.root_window.button_gap, $.root_window.button_margin)
                         + ($.root_window.icon_slot - $.root_window.icon_size) / 2.0
                     y: ($.root_window.bar_height - $.root_window.icon_size) / 2.0

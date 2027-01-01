@@ -3870,11 +3870,53 @@ impl RmlEngine {
         #[cfg(feature = "system")]
         {
             system::set_icon_theme((!theme.is_empty()).then_some(theme));
-            self.textures.retain(|name, _| !name.starts_with("icon:"));
-            self.binds.notify_name(ICONS, &mut self.jobs);
-            self.changes += 1;
+            self.icons_changed();
         }
         let _ = theme;
+    }
+
+    /// The icons are made again where they are shown.
+    #[cfg(feature = "system")]
+    fn icons_changed(&mut self) {
+        self.textures.retain(|name, _| !name.starts_with("icon:"));
+        self.binds.notify_name(ICONS, &mut self.jobs);
+        self.changes += 1;
+    }
+
+    /// Add an icon of the application, an SVG or PNG file (`include_bytes!("logo.svg")`), for
+    /// the component Icon, the `icon` of Button and BorderlessWindow…: found by `name` before
+    /// those of the system. Without the feature `system`: nothing.
+    pub fn add_icon(&mut self, name: &str, file: &[u8]) {
+        #[cfg(feature = "system")]
+        {
+            system::add_icon(name, file);
+            self.icons_changed();
+        }
+        let _ = (name, file);
+    }
+
+    /// Give the window the icon `name` (see [`Self::icon`]), in the task bar and the window
+    /// switcher: false when there is none. BorderlessWindow does it with its `icon`. Needs the
+    /// features `system` and `borderless`; only on X11 for now (see [`window::set_icon`]).
+    pub fn set_window_icon(&mut self, name: &str) -> bool {
+        #[cfg(feature = "system")]
+        {
+            let mut images: Vec<(u32, u32, Vec<u8>)> = Vec::new();
+            for size in [16, 24, 32, 48, 64, 128] {
+                if let Some(icon) = system::icon_pixels(name, size, None) {
+                    let (w, h) = (u32::from(icon.width), u32::from(icon.height));
+                    if !images.iter().any(|image| (image.0, image.1) == (w, h)) {
+                        images.push((w, h, icon.rgba));
+                    }
+                }
+            }
+            if !images.is_empty() {
+                window::set_icon(images);
+                return true;
+            }
+        }
+        let _ = name;
+        false
     }
 
     /// Load the font of the system for `family` (`sans-serif`, `monospace`, a family name),

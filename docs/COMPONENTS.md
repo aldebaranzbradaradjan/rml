@@ -39,15 +39,21 @@ The frame of the window, drawn by the application: a title bar to move the windo
 
 Only with the feature `borderless` of rml_core, which needs the fork of miniquad (`rml_core::window`); give `rml_core::window::conf(…)` to `#[macroquad::main]`, for the rounded corners and the shadow: the window is transparent, larger than what is seen by the margin of the shadow, and the root of the application isn't painted, so this is one of its children. The clicks in the margin don't go through to what is under it. Without the feature, the system keeps its frame and this is only a container of the children.
 
+Where the system blurs what is behind the windows (KWin for now, with its effect « Blur » on), the background and the title bar are translucent and the desktop shows blurred through them; elsewhere, the window is opaque (`blurred` says which). `blur_behind: false`: always opaque.
+
 Its look follows the palette: its colors, and `window_style` and `window_buttons` (see Palette), which the presets of the desktops set, Palette's system look included: the buttons of Windows (squares against the right side), those of KDE Breeze (circles shown when the mouse is over them, chevrons), GNOME (a gray circle, only close by default) or macOS (three colored dots on the left), at the place the desktop gives them.
 
 | Property | Type | Default | |
 |---|---|---|---|
 | `title` | string | `""` |  |
-| `icon` | string | `""` | The icon of the application in the title bar, by its freedesktop name (see Icon), where the layout of the buttons has `icon` (KDE, Windows); "": none. |
+| `icon` | string | `""` | The icon of the application, by its freedesktop name (see Icon) or that of `engine.add_icon`: of the window in the task bar, and in the title bar where the layout of the buttons has `icon` (KDE, Windows); "": none. |
 | `framed` | bool | `::rml_core::window::BORDERLESS` |  |
 | `title_bar` | bool | `true` | The title bar with its buttons; without it, the application moves the window and gives its buttons (`rml_core::window::start_move`, `minimize`, `toggle_maximize`, `close`). |
 | `transparent` | bool | `false` | The window is transparent (`rml_core::window::conf`): rounded corners, a shadow. |
+| `blur_behind` | bool | `true` | The desktop blurred behind the window, where the system does it; how opaque the background then is. |
+| `blur_opacity` | number | `0.7` |  |
+| `blur_available` | bool | `false` | The system does it (it may change: the user turns the effect on and off). |
+| `blurred` | bool | `$.root_window.blur_behind && $.root_window.transparent && $…` |  |
 | `maximized` | bool | `false` | Maximized: no frame around, square corners, no shadow. |
 | `floating` | bool | `$.root_window.framed && !$.root_window.maximized` |  |
 | `shadow_margin` | number | `if $.root_window.floating && $.root_window.transparent { ::…` |  |
@@ -89,6 +95,7 @@ Its look follows the palette: its colors, and `window_style` and `window_buttons
 - `fn grab(edge: &str)`
 - `fn hover(area: &str)`
 - `fn unhover(area: &str)`: The mouse left the area: the default cursor, unless it is already on another one.
+- `fn see_through(c: Color) -> Color`: `c`, translucent when the desktop shows through the window.
 
 Used in: [gallery.rs](../rml_example/src/gallery.rs), [main.rs](../rml_example/timetracker/src/main.rs)
 

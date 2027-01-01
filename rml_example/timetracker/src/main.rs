@@ -149,7 +149,7 @@ async fn main() {
             // The frame of the window, drawn here (rml_core with the feature `borderless`).
             BorderlessWindow {
                 title: tr("Suivi du temps")
-                icon: "chronometer"
+                icon: "timetracker" // added below
 
                 Loader {
                     id: reports_loader
@@ -245,6 +245,9 @@ async fn main() {
     let saved = engine.get_string_property_of_node("settings", "language", String::new());
     engine.set_language(language(&saved));
     // doc:end tt-languages
+
+    // Its own icon, in the title bar and the task bar.
+    engine.add_icon("timetracker", include_bytes!("../icon.svg"));
 
     loop {
         engine.process_events();
