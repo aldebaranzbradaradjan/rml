@@ -729,7 +729,7 @@ fn paint_backdrop(engine: &mut RmlEngine, nid: NodeId, g: Geometry, blur: f32, o
             UniformDesc::new("u_corner", UniformType::Float1),
             UniformDesc::new("u_erase", UniformType::Float1),
         ];
-        load_material_blending(BACKDROP_VERTEX, BACKDROP_FRAGMENT, uniforms, blend.clone(), blend)
+        load_material_blending(BACKDROP_VERTEX, BACKDROP_FRAGMENT, uniforms, blend, blend)
     };
     let erase = BACKDROP_ERASE.get_or_init(|| {
         load(BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::OneMinusValue(BlendValue::SourceAlpha)))
@@ -1786,7 +1786,7 @@ mod tests {
         let square = vec2(140.0, 140.0);
         for angle in [0.0, 30.0, 45.0, 135.0, 200.0] {
             let fixed = Fill::Gradient { from, to, angle, length: Some(140.0) };
-            let r = (angle as f32).to_radians();
+            let r = angle.to_radians();
             let edge = vec2(r.sin(), -r.cos()) * 70.0;
             near(fixed.at(-edge, square), from);
             near(fixed.at(edge, square), to);

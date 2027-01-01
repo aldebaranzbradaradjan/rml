@@ -1171,7 +1171,7 @@ fn the_area_drawn_on_top_gets_the_mouse_first() {
     engine.run_callbacks();
     // Created after `top`, but in `early`: drawn below `top`.
     let early = engine.get_node_id("early").unwrap();
-    let late = engine.create_node("late".to_string(), ItemTypeEnum::MouseArea).unwrap();
+    let late = engine.create_node("late", ItemTypeEnum::MouseArea).unwrap();
     engine.add_child(early, late);
     let cb = engine.add_callback(|engine| {
         let clicks = engine.get_number_property_of_node("root", "late_clicks", 0.0);

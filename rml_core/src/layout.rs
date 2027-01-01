@@ -1637,7 +1637,7 @@ mod tests {
 
     /// Add Rectangle `id` under `parent`, with properties.
     fn add(engine: &mut RmlEngine, id: &str, parent: Option<&str>, props: &[(&str, AbstractValue)]) {
-        let nid = engine.create_node(id.to_string(), ItemTypeEnum::Rectangle).unwrap();
+        let nid = engine.create_node(id, ItemTypeEnum::Rectangle).unwrap();
         if let Some(parent) = parent {
             let pid = engine.get_node_id(parent).unwrap();
             engine.add_child(pid, nid);
@@ -1657,7 +1657,7 @@ mod tests {
 
     /// Add a node of type `kind` under `parent`, with properties.
     fn add_kind(engine: &mut RmlEngine, kind: ItemTypeEnum, id: &str, parent: &str, props: &[(&str, AbstractValue)]) {
-        let nid = engine.create_node(id.to_string(), kind).unwrap();
+        let nid = engine.create_node(id, kind).unwrap();
         let pid = engine.get_node_id(parent).unwrap();
         engine.add_child(pid, nid);
         for (name, value) in props {

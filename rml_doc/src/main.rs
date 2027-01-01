@@ -345,7 +345,7 @@ fn declaration(c: &mut Component, code: &str, delta: i32, about: String) -> bool
 /// ones (`_`), what the layout computes.
 fn set_on_base(components: &mut [Component]) {
     // The declared properties of each component, and its base.
-    let bases: HashMap<String, (String, Vec<(String, String)>)> = components
+    let bases: Bases = components
         .iter()
         .map(|c| (c.name.clone(), (c.base.clone(), c.properties.iter().map(|p| (p.name.clone(), p.ty.clone())).collect())))
         .collect();
@@ -380,8 +380,11 @@ fn literal_type(value: &str) -> &'static str {
     }
 }
 
+/// By component: the type of its root, and its properties with their types.
+type Bases = HashMap<String, (String, Vec<(String, String)>)>;
+
 /// The type of property `name` on the nodes of type `base`, a built-in type or a component.
-fn base_property_type(base: &str, name: &str, bases: &HashMap<String, (String, Vec<(String, String)>)>) -> Option<String> {
+fn base_property_type(base: &str, name: &str, bases: &Bases) -> Option<String> {
     use rml_types::{DefaultValue, ItemTypeEnum, COMMON_PROPS, OPTIONAL_COLORS, OPTIONAL_NUMBERS};
     if let Some(kind) = ItemTypeEnum::from_name(base) {
         if !kind.knows(name) || ["node_name", "node_id"].contains(&name) {

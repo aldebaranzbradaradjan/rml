@@ -131,10 +131,8 @@ impl ThemeDir {
     fn distance(&self, size: u32) -> u32 {
         if size < self.min {
             self.min - size
-        } else if size > self.max {
-            size - self.max
         } else {
-            0
+            size.saturating_sub(self.max)
         }
     }
 }
@@ -209,7 +207,8 @@ fn theme_chain(name: &str) -> Vec<(String, Theme)> {
 /// Linux (and the BSDs).
 pub fn icon_file(name: &str, size: u32) -> Option<PathBuf> {
     // By theme and name.
-    static FOUND: OnceLock<Mutex<HashMap<(String, u32), Option<PathBuf>>>> = OnceLock::new();
+    type Found = HashMap<(String, u32), Option<PathBuf>>;
+    static FOUND: OnceLock<Mutex<Found>> = OnceLock::new();
     let found = FOUND.get_or_init(Default::default);
     let key = (format!("{}/{name}", icon_theme()), size);
     if let Some(file) = found.lock().unwrap().get(&key) {
@@ -507,7 +506,8 @@ impl CharSet {
 /// remembered, when none has it.
 pub fn fallback_file(ch: char) -> Option<PathBuf> {
     static FOUND: OnceLock<Mutex<HashMap<char, Option<PathBuf>>>> = OnceLock::new();
-    static SETS: OnceLock<Mutex<Vec<(PathBuf, Option<CharSet>)>>> = OnceLock::new();
+    type Sets = Vec<(PathBuf, Option<CharSet>)>;
+    static SETS: OnceLock<Mutex<Sets>> = OnceLock::new();
     let found = FOUND.get_or_init(Default::default);
     if let Some(file) = found.lock().unwrap().get(&ch) {
         return file.clone();

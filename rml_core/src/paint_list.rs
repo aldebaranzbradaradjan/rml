@@ -205,7 +205,7 @@ mod tests {
     fn tree(rows: &[Row]) -> RmlEngine {
         let mut engine = RmlEngine::new();
         for &(id, kind, parent, z, clip, [x, y, w, h]) in rows {
-            let nid = engine.create_node(id.to_string(), kind).unwrap();
+            let nid = engine.create_node(id, kind).unwrap();
             if let Some(parent) = parent {
                 let pid = engine.get_node_id(parent).unwrap();
                 engine.add_child(pid, nid);

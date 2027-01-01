@@ -223,6 +223,27 @@ pub enum ModelChange {
     Changed { at: usize, count: usize },
 }
 
+/// A list of texts, as a model of one column whose role `label` is the text: the items of a
+/// ComboBox.
+pub struct LabelModel(pub Vec<String>);
+
+impl RmlTableModel for LabelModel {
+    fn row_count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn col_count(&self) -> usize {
+        1
+    }
+
+    fn data(&self, row: usize, _col: usize, role: &str) -> AbstractValue {
+        match (role, self.0.get(row)) {
+            ("label" | "display", Some(text)) => AbstractValue::String(text.clone()),
+            _ => AbstractValue::Null,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::GridColumns;
@@ -275,26 +296,5 @@ mod tests {
         let same = GridColumns::new("", 90.0);
         assert_eq!((same.x(3), same.at(185.0), same.to_fill(1018.0)), (270.0, 2, 12));
         assert_eq!(same.to_string(), "");
-    }
-}
-
-/// A list of texts, as a model of one column whose role `label` is the text: the items of a
-/// ComboBox.
-pub struct LabelModel(pub Vec<String>);
-
-impl RmlTableModel for LabelModel {
-    fn row_count(&self) -> usize {
-        self.0.len()
-    }
-
-    fn col_count(&self) -> usize {
-        1
-    }
-
-    fn data(&self, row: usize, _col: usize, role: &str) -> AbstractValue {
-        match (role, self.0.get(row)) {
-            ("label" | "display", Some(text)) => AbstractValue::String(text.clone()),
-            _ => AbstractValue::Null,
-        }
     }
 }

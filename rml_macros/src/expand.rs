@@ -1020,6 +1020,15 @@ pub fn declared_props(root: &ENode) -> HashSet<String> {
     out
 }
 
+/// The code of two handlers of the same event, the component's then its instance's: each in
+/// a closure called at once, so that a `return` in the first one doesn't skip the second.
+fn chained_handlers(own: &TokenStream, given: &TokenStream) -> TokenStream {
+    quote::quote! {
+        (|| { #own })();
+        (|| { #given })();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1219,13 +1228,4 @@ mod tests {
         check("Node { id: root  Rectangle { id: r  string model: \"m\" } }").unwrap();
     }
 
-}
-
-/// The code of two handlers of the same event, the component's then its instance's: each in
-/// a closure called at once, so that a `return` in the first one doesn't skip the second.
-fn chained_handlers(own: &TokenStream, given: &TokenStream) -> TokenStream {
-    quote::quote! {
-        (|| { #own })();
-        (|| { #given })();
-    }
 }

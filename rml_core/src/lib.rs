@@ -4041,7 +4041,7 @@ mod tests {
     #[test]
     fn declared_properties_leave_out_those_of_the_type() {
         let mut engine = RmlEngine::new();
-        let nid = engine.create_node("s".to_string(), ItemTypeEnum::Node).unwrap();
+        let nid = engine.create_node("s", ItemTypeEnum::Node).unwrap();
         engine.create_property(nid, "theme", AbstractValue::String("dracula".into()));
         engine.create_property(nid, "font_size", AbstractValue::Number(14.0));
         engine.create_property(nid, "id", AbstractValue::String("s".into()));
@@ -4054,7 +4054,7 @@ mod tests {
     fn create_node_gives_the_default_properties() {
         let mut engine = RmlEngine::new();
         engine
-            .create_node("t".to_string(), ItemTypeEnum::Text)
+            .create_node("t", ItemTypeEnum::Text)
             .unwrap();
         assert_eq!(
             engine.get_string_property_of_node("t", "node_name", String::new()),
@@ -4184,7 +4184,7 @@ mod tests {
     #[test]
     fn a_grid_shows_its_model_attached_again_as_a_grid_from_its_start() {
         let mut engine = RmlEngine::new();
-        let grid = engine.create_node("g".to_string(), ItemTypeEnum::Node).unwrap();
+        let grid = engine.create_node("g", ItemTypeEnum::Node).unwrap();
         for name in ["_total_rows", "_total_cols", "scroll_x", "scroll_y"] {
             let property = engine.add_property(Property::new(AbstractValue::Number(0.0)));
             engine.add_property_to_node(grid, name, property);
@@ -4203,7 +4203,7 @@ mod tests {
     #[test]
     fn a_cell_notified_refreshes_the_grids_even_in_a_row_inserted() {
         let mut engine = RmlEngine::new();
-        let grid = engine.create_node("g".to_string(), ItemTypeEnum::Node).unwrap();
+        let grid = engine.create_node("g", ItemTypeEnum::Node).unwrap();
         let property = engine.add_property(Property::new(AbstractValue::Number(0.0)));
         engine.add_property_to_node(grid, "_total_rows", property);
         engine.register_virtual_grid("g", "m", "pool", 2, 2, 100.0, 24.0);

@@ -175,7 +175,7 @@ mod tests {
             ("label", Text, Some("root"), false, [100.4, 0.6, 30.2, 12.0]),
         ];
         for (id, kind, parent, clip, [x, y, w, h]) in rows {
-            let nid = engine.create_node(id.to_string(), kind).unwrap();
+            let nid = engine.create_node(id, kind).unwrap();
             if let Some(parent) = parent {
                 let pid = engine.get_node_id(parent).unwrap();
                 engine.add_child(pid, nid);
@@ -223,7 +223,7 @@ mod tests {
         engine.drive = Some(Box::new(DriveState { path: PathBuf::new(), frame: 0, written: None }));
         assert!(!engine.is_key_active(KeyCode::Right, 2.0));
 
-        let field = engine.create_node("field".to_string(), ItemTypeEnum::TextEdit).unwrap();
+        let field = engine.create_node("field", ItemTypeEnum::TextEdit).unwrap();
         engine.set_property_of_node("field", "placeholder", AbstractValue::String("Name".into()));
         let shown = |engine: &RmlEngine| {
             let mut out = String::new();

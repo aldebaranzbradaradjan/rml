@@ -450,7 +450,7 @@ impl RmlEngine {
     fn proxy_test(&mut self, proxy: &mut Proxy, row: usize) -> bool {
         let accepted = match &proxy.rule {
             Rule::Rust(rule) => proxy.rows.with_source(false, |m| row < m.row_count() && rule.accepts(m, row)),
-            Rule::Rml { filter, .. } => filter.map_or(true, |f| f(self, row)),
+            Rule::Rml { filter, .. } => filter.is_none_or(|f| f(self, row)),
         };
         if let Rule::Rml { sort: Some(sort), .. } = proxy.rule {
             let key = accepted.then(|| sort(self, row));
