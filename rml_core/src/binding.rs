@@ -22,30 +22,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use slotmap::{SecondaryMap, SlotMap};
 
+use crate::code::Code;
 use crate::{AbstractValue, CallbackId, NodeId, PropName, Property, PropertyId, RmlEngine};
 
 slotmap::new_key_type! {
     /// Id of a property binding. The id of a removed binding resolves to nothing.
     pub struct BindingId;
-}
-
-type BindingFn = Arc<dyn Eval>;
-
-/// The code of a binding. A trait of its own rather than `dyn Fn`: the table of a `dyn Fn`
-/// also holds `call_mut` and `call_once`, a copy of each closure that is never called, and
-/// `rml!` makes a closure per binding.
-pub(crate) trait Eval: Send + Sync {
-    fn eval(&self, engine: &mut RmlEngine) -> AbstractValue;
-}
-
-impl<F: Fn(&mut RmlEngine) -> AbstractValue + Send + Sync> Eval for F {
-    fn eval(&self, engine: &mut RmlEngine) -> AbstractValue {
-        self(engine)
-    }
 }
 
 /// Something a binding read during its last evaluation.
@@ -63,7 +48,7 @@ struct Binding {
     node: NodeId,
     name: PropName,
     target: PropertyId,
-    eval: BindingFn,
+    eval: Code<AbstractValue>,
     /// What the last evaluation read, sorted and without duplicates.
     deps: Vec<Dep>,
     /// Bumped when the binding subscribes again. A subscription made for an older epoch is
@@ -344,17 +329,30 @@ impl RmlEngine {
     where
         F: Fn(&mut RmlEngine) -> AbstractValue + Send + Sync + 'static,
     {
-        // Generic only to box `f`: the work is done once in the binary, not once per
-        // binding of the application (the macro emits a closure per binding). A `Box` of a
-        // closure that captures nothing doesn't allocate: the `Arc` is made in shared code.
-        self.bind_property_dyn(node, name, Box::new(f))
+        // Generic only to store `f`: the work is done once in the binary, not once per
+        // binding of the application (the macro emits a closure per binding).
+        match Code::new(f) {
+            Code::Plain(f) => self.bind_property_plain(node, name, f),
+            code => self.bind_property_code(node, name, code),
+        }
     }
 
-    fn bind_property_dyn(
+    /// Most of the bindings: the function in a register, less code for each in the application.
+    #[inline(never)]
+    fn bind_property_plain(
         &mut self,
         node: NodeId,
         name: &str,
-        eval: Box<dyn Eval>,
+        f: fn(&mut RmlEngine) -> AbstractValue,
+    ) -> Option<BindingId> {
+        self.bind_property_code(node, name, Code::Plain(f))
+    }
+
+    fn bind_property_code(
+        &mut self,
+        node: NodeId,
+        name: &str,
+        eval: Code<AbstractValue>,
     ) -> Option<BindingId> {
         let target = match self.arena.get_node(node)?.get_property(name) {
             Some(target) => target,
@@ -371,7 +369,7 @@ impl RmlEngine {
             node,
             name: PropName::intern(name),
             target,
-            eval: Arc::from(eval),
+            eval,
             deps: Vec::new(),
             epoch: 0,
             resubscribe: true,
@@ -543,7 +541,7 @@ impl RmlEngine {
         let outer = !self.binds.evaluating();
         let clock = crate::timing::Stopwatch::start();
         self.binds.begin();
-        let value = eval.eval(self);
+        let value = eval.call(self);
         let mut deps = self.binds.end();
         self.binding_stats.evaluations += 1;
         if outer {

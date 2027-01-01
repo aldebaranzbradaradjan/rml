@@ -1,6 +1,7 @@
 mod animation;
 pub mod arena;
 mod binding;
+mod code;
 pub mod chart;
 pub mod look;
 pub mod color;
@@ -62,18 +63,7 @@ slotmap::new_key_type! {
     pub struct PropertyId;
 }
 //pub type Closure = Box<dyn Fn(&mut RmlEngine) + Send + Sync>;
-type Callback = Arc<dyn Run>;
-
-/// The code of a callback: see [`binding::Eval`], for the same reason.
-trait Run: Send + Sync {
-    fn run(&self, engine: &mut RmlEngine);
-}
-
-impl<F: Fn(&mut RmlEngine) + Send + Sync> Run for F {
-    fn run(&self, engine: &mut RmlEngine) {
-        self(engine)
-    }
-}
+type Callback = code::Code<()>;
 
 #[macro_export]
 macro_rules! get_mouse_wheel_delta_x {
@@ -2415,6 +2405,7 @@ impl RmlEngine {
             .unwrap_or(default_value)
     }
 
+    #[inline(never)]
     pub fn get_property_id_of_node(
         &self,
         node_name: &str,
@@ -2615,6 +2606,9 @@ impl RmlEngine {
         }
     }
 
+    // `inline(never)`, on these and the setter: `rml!` writes a call for each `$.node.prop`,
+    // thousands in an application, which would each hold a copy of the code.
+    #[inline(never)]
     pub fn get_number_property_of_node(
         &self,
         node_name: &str,
@@ -2624,6 +2618,7 @@ impl RmlEngine {
         self.get_property_of_node(node_name, property_name, default_value, |v| v.to_number())
     }
 
+    #[inline(never)]
     pub fn get_string_property_of_node(
         &self,
         node_name: &str,
@@ -2639,6 +2634,7 @@ impl RmlEngine {
         })
     }
 
+    #[inline(never)]
     pub fn get_bool_property_of_node(
         &self,
         node_name: &str,
@@ -2648,6 +2644,7 @@ impl RmlEngine {
         self.get_property_of_node(node_name, property_name, default_value, |v| v.to_bool())
     }
 
+    #[inline(never)]
     pub fn get_color_property_of_node(
         &self,
         node_name: &str,
@@ -2659,6 +2656,7 @@ impl RmlEngine {
 
     // Palette shortcuts — read from the "palette" node with an explicit fallback.
     // Safe to call whether or not Palette { id: palette } is declared.
+    #[inline(never)]
     pub fn palette_color(&self, name: &str, fallback: Color) -> Color {
         self.get_color_property_of_node("palette", name, fallback)
     }
@@ -2763,19 +2761,23 @@ impl RmlEngine {
         }
     }
 
+    #[inline(never)]
     pub fn palette_number(&self, name: &str, fallback: f32) -> f32 {
         self.get_number_property_of_node("palette", name, fallback)
     }
 
+    #[inline(never)]
     pub fn palette_bool(&self, name: &str, fallback: bool) -> bool {
         self.get_bool_property_of_node("palette", name, fallback)
     }
 
+    #[inline(never)]
     pub fn palette_string(&self, name: &str, fallback: String) -> String {
         self.get_string_property_of_node("palette", name, fallback)
     }
 
     /// Set a property of the node with string id `node_name` (see [`Self::set_prop_nid`]).
+    #[inline(never)]
     pub fn set_property_of_node(
         &mut self,
         node_name: &str,
@@ -2791,16 +2793,18 @@ impl RmlEngine {
         }
     }
 
-    /// Give `node` the properties of `props`, with these values: what `rml!` writes for the
-    /// constant properties of a node, a table in the binary rather than code for each.
     /// Give `node` a string property: what `rml!` writes for the `id` of a node.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn add_string_prop(&mut self, node: NodeId, name: &str, value: &str) {
         let id = self.add_property(Property::new(AbstractValue::String(value.to_string())));
         self.add_property_to_node(node, name, id);
     }
 
+    /// Give `node` the properties of `props`, with these values: what `rml!` writes for the
+    /// constant properties of a node, a table in the binary rather than code for each.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn add_literal_props(&mut self, node: NodeId, props: &[(&str, PropLiteral)]) {
         for &(name, value) in props {
             let value = match value {
@@ -2883,14 +2887,23 @@ impl RmlEngine {
     where
         F: Fn(&mut RmlEngine) + Send + Sync + 'static,
     {
-        // Generic only to box: see `bind_property`.
-        self.add_callback_dyn(Box::new(callback))
+        // Generic only to store it: see `bind_property`.
+        match Callback::new(callback) {
+            Callback::Plain(f) => self.add_callback_plain(f),
+            code => self.add_callback_code(code),
+        }
     }
 
-    fn add_callback_dyn(&mut self, callback: Box<dyn Run>) -> CallbackId {
+    /// Most of the callbacks: see `bind_property_plain`.
+    #[inline(never)]
+    fn add_callback_plain(&mut self, f: fn(&mut RmlEngine)) -> CallbackId {
+        self.add_callback_code(Callback::Plain(f))
+    }
+
+    fn add_callback_code(&mut self, callback: Callback) -> CallbackId {
         let id = self.next_callback_id;
         self.next_callback_id += 1;
-        self.callbacks.insert(id, Arc::from(callback));
+        self.callbacks.insert(id, callback);
         id
     }
 
@@ -2962,7 +2975,7 @@ impl RmlEngine {
                 match job {
                     Job::Callback(id) => {
                         if let Some(callback) = self.callbacks.get(&id).cloned() {
-                            callback.run(self);
+                            callback.call(self);
                         }
                     }
                     // Its sources first; skipped when brought up to date already, by a
@@ -3470,7 +3483,7 @@ impl RmlEngine {
                     prop.set(AbstractValue::Number(dt));
                 }
                 if let Some(cb) = self.callbacks.get(&cb_id).cloned() {
-                    cb.run(self);
+                    cb.call(self);
                 }
                 self.run_callbacks();
             }
@@ -3600,7 +3613,7 @@ impl RmlEngine {
             if let Some(callback) = self.callbacks.get(&callback_id).cloned() {
                 // Set the specific event for this callback
                 self.current_event = Some(event);
-                callback.run(self);
+                callback.call(self);
                 // Clear immediately after callback execution
                 self.current_event = None;
             }

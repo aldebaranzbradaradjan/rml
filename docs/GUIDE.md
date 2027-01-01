@@ -710,7 +710,7 @@ Loader {
     }
 }
 ```
-<sub>[main.rs:184](../rml_example/timetracker/src/main.rs#L184)</sub>
+<sub>[main.rs:180](../rml_example/timetracker/src/main.rs#L180)</sub>
 <!-- /example -->
 
 `on_loaded` s'exécute quand l'enfant vient d'être créé : ici, on lui dit quel rapport ouvrir.
@@ -888,7 +888,7 @@ for (language, texts) in [
 let saved = engine.get_string_property_of_node("settings", "language", String::new());
 engine.set_language(language(&saved));
 ```
-<sub>[main.rs:238](../rml_example/timetracker/src/main.rs#L238)</sub>
+<sub>[main.rs:234](../rml_example/timetracker/src/main.rs#L234)</sub>
 <!-- /example -->
 
 `cargo run -p rml_tr -- rml_example/timetracker` ajoute aux fichiers de langue les textes qui

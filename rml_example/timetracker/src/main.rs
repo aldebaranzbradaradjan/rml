@@ -111,16 +111,12 @@ async fn main() {
                 on_font_family_changed: $.settings.apply_font()
 
                 // The font chosen, else that of the desktop, else the sans-serif of the
-                // system, else Noto Sans, built in.
+                // system; none is built in (without any, that of macroquad).
                 fn apply_font() {
                     let family = $.settings.font_family;
-                    let loaded = (!family.is_empty() && engine.load_system_font("ui", &family))
+                    let _ = (!family.is_empty() && engine.load_system_font("ui", &family))
                         || (family.is_empty() && engine.load_system_ui_font("ui"))
                         || engine.load_system_font("ui", "sans-serif");
-                    if !loaded {
-                        let font = load_ttf_font_from_bytes(include_bytes!("../../NotoSans-Regular.ttf")).unwrap();
-                        engine.add_font("ui".to_string(), font);
-                    }
                     engine.set_default_font("ui");
                 }
 
